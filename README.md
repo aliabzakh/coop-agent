@@ -22,8 +22,8 @@ Your own internship auto-applier. It runs on your Mac and applies from your own 
 - A banner at the top right of the page it's working on, the extension popup, and the dashboard's top bar all say what it's doing right now (and the countdown while it paces itself between jobs).
 
 **What comes to you:**
-- A factual question your profile doesn't answer (answer once in the dashboard and it's reused forever).
-- CAPTCHAs.
+- A factual question your profile doesn't answer (answer once in the dashboard and it's reused forever). Claude tries every new question first (see "Claude answers its own questions" below), so only facts it can't know reach you.
+- CAPTCHAs you actually have to solve, and sign-ins / account creation. Solve or sign in on that tab and the agent notices and carries on by itself; you don't need to press Continue.
 - Workday and other ATSs, which it fills for you to finish.
 - Forms that showed errors.
 
@@ -32,7 +32,7 @@ Your own internship auto-applier. It runs on your Mac and applies from your own 
 - Claude never presses the final Submit; the code refuses that click. Only you do, or the extension itself in Auto mode on Greenhouse, Lever and Ashby.
 - It never signs in or creates accounts; login walls go to "Needs you".
 - It never rewrites your résumé bullets; it only reorders them.
-- It never touches CAPTCHAs.
+- It never clicks or solves CAPTCHAs. It does tell real ones apart from invisible ones (the "Protected by hCaptcha" badge on every iCIMS form), waits for "Checking your browser" pages and self-ticking checks to clear, and turns down cookie banners (reject / necessary only).
 
 ---
 
@@ -97,7 +97,7 @@ python -m agent serve       # prints the dashboard URL and the pairing token; le
 ## Daily use
 - **Week 1, Review mode.** It fills each form and highlights every field: green means filled, orange means it needs you, red means it couldn't fill. Finished forms wait as tabs in the agent window's **Ready to submit** group; open one (or press **Open tab** in the dashboard), check it and press Submit, and it logs the confirmation. After about 10–15 forms look right, switch to **Auto**.
 - **Handing a job back.** A "Needs you" tab shows what it's waiting for (sign in, a CAPTCHA, a question) and a **Continue** button; the dashboard's Stuck cards have one too. Do the thing, press Continue, and the agent takes the tab back and carries on from that page, keeping everything you filled (it only fills empty fields). If it's busy, your job goes next. **Retry** instead starts over in a new tab.
-- **Waiting tabs.** The queue pauses when 10 jobs are waiting for you (`navigator.park_limit` in `targets.yaml`). Tabs don't survive a browser restart; the jobs stay in the dashboard with the posting link.
+- **Waiting tabs.** The queue pauses when 10 jobs are waiting for you (`navigator.park_limit` in `targets.yaml`). Waiting tabs are saved (job, the page they were on, why they're waiting), so after Chrome restarts they come back in the waiting window under their groups. A restart reloads the forms, so the agent fills each one again (keeping anything still there) before it waits for you. Close a single waiting tab yourself and it stays closed.
 - **Auto mode.** It submits on Greenhouse, Lever and Ashby. Everything else stays in assist mode: it fills the page and you finish.
 - **Dashboard** at http://127.0.0.1:8765:
   - Answer "Needs you" questions there; the job retries automatically.
@@ -106,6 +106,7 @@ python -m agent serve       # prints the dashboard URL and the pairing token; le
 - **Fill this page** in the popup works on any application page you opened yourself.
 - **History tab**: every job you applied to (or tried), with date, status, email confirmation, the tailored résumé and cover letter that were sent, a screenshot, and every answer submitted. Filter, search, or export CSV.
 - **Question bank tab**: every question seen on a form, grouped by wording, with how the agent answers it. "Needs an answer" lists the required ones nothing covers yet; answer once and every later form reuses it.
+- **Claude answers its own questions.** Whenever a form turns up questions nothing answers (and every 15 minutes), Claude works through the question bank and the open "Needs you" questions on its own, from your profile and résumé only. Answers true on any form are saved to the bank (marked "Claude (from your profile)", so you can edit or forget them). Answers tied to one job are saved for that job, which goes back in the queue. Open-ended or follow-up questions are written on each form. Facts only you know stay with you, with a note saying what's needed. Every saved answer must quote its evidence from your profile or résumé, or be a plain "No / None" for something your record doesn't have; anything else is thrown out. Demographic questions only ever use your profile's EEO choices. **✦ Let Claude answer** in the dashboard runs it right away; `python -m agent selfanswer [--redo]` from the terminal.
 - **Where Claude is used**: (1) open-ended screening questions ("Why us?") the rules can't answer, (2) reordering résumé bullets per job, (3) cover letters when a form requires one, and (4) the dashboard's **✦ Suggest** button, which looks the company up on the web and drafts a 1–3 sentence answer from your profile and résumé (only facts you've given it). **Ask in Claude ↗** opens a new claude.ai chat with the question and copies your profile to the clipboard to paste.
 - **Cover letters tab**: press **Cover letter** on any queued job. Claude writes only a short opening (one web lookup per company, saved and reused for that company's other jobs) and picks paragraphs from your library in `config/letter_blocks.yaml`, copied word for word, within the word budget (`cover_letter.words` in `targets.yaml`). Edit, then **Approve**; select any paragraph you like and **Save selected text to library** to reuse it. Set `cover_letter.require_approval: true` to make forms wait for an approved letter.
 - `python -m agent harvest [N]` reads the forms of the top N Greenhouse/Lever jobs into the question bank without applying. After editing rules or `profile.yaml`, run `python -m agent harvest --reclassify`.
@@ -122,7 +123,7 @@ The profile is set to the strictly accurate answer, "Yes". Where a form has a te
 ## When something goes wrong
 - **"couldn't fill: …"** in the dashboard: a form used a widget the filler didn't recognise. Open the job, finish by hand, and click **I applied**. If a site keeps failing, add it to `exclude_companies` or tell me which ATS and I'll adapt the filler.
 - **"couldn't find the application form"**: the page needs a login (Workday) or hides the form. Apply by hand from the dashboard link.
-- **Tests:** `python tests/test_core.py`, and for the form filler: `npm i jsdom && node tests/content_test.js`
+- **Tests:** `python tests/test_core.py`, and for the extension: `npm i jsdom && node tests/content_test.js && node tests/checkpoints_test.js`
 
 ## Files
 | Path | What |

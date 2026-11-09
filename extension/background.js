@@ -16,15 +16,31 @@ const setState = async (patch) => { const st = { ...(await getState()), ...patch
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const GROUPS = { ready: { title: "Ready to submit", color: "green" }, needs_you: { title: "Needs you", color: "orange" } };
 
-async function api(path, { method = "GET", body } = {}) {
+// Retries when the local server is briefly unreachable (restarting, busy), which used to drop a
+// job half-filled with "agent error: Failed to fetch".
+async function api(path, { method = "GET", body, tries = 4 } = {}) {
   const c = await cfg();
-  const r = await fetch(c.server + path, {
-    method, headers: { "X-Agent-Token": c.token, "Content-Type": "application/json" },
-    body: body ? JSON.stringify(body) : undefined,
-  });
-  if (!r.ok) throw new Error(`${path} → ${r.status}`);
-  return path.startsWith("/api/file") ? r : r.json();
+  for (let i = 1; ; i++) {
+    let r;
+    try {
+      r = await fetch(c.server + path, {
+        method, headers: { "X-Agent-Token": c.token, "Content-Type": "application/json" },
+        body: body ? JSON.stringify(body) : undefined,
+      });
+    } catch (e) {
+      if (i >= tries) throw new Error(`local server unreachable (${e.message})`);
+      await sleep(2000 * i * i);
+      continue;
+    }
+    if (r.status >= 500 && r.status !== 502 && i < tries) { await sleep(2000 * i); continue; }
+    if (!r.ok) throw new Error(`${path} → ${r.status}`);
+    return path.startsWith("/api/file") ? r : r.json();
+  }
 }
+
+// What a "needs you" note is waiting on, so the tab can watch for you clearing it.
+const wallOf = (note) => /captcha|robot|human|bot[- ]?(check|protection)|security check/i.test(note || "") ? "captcha"
+  : /sign[ -]?in|log[ -]?in|create (an |a |your )?account|password|one-time code|verify with a code/i.test(note || "") ? "signin" : "";
 
 function applyUrl(job) {
   let u = job.url;
@@ -48,7 +64,8 @@ async function activity(text) {
     body: JSON.stringify({
       text: st.activity, running: st.running, phase: st.current?.phase || "", next_at: st.current ? 0 : st.nextAt,
       job: st.current ? { id: st.current.job.id, company: st.current.job.company, title: st.current.job.title } : {},
-      ext_id: chrome.runtime.id, parked: Object.values(st.parked).map((p) => ({ job_id: p.job.id, kind: p.kind })),
+      ext_id: chrome.runtime.id,
+      parked: Object.values(st.parked).map((p) => ({ job_id: p.job.id, kind: p.kind, note: p.note || "", url: p.url || "", since: p.since || 0 })),
     }),
   }).catch(() => {});
 }
@@ -69,7 +86,7 @@ async function tick() {
     else activity();   // keep the dashboard's "now" line fresh
     return;
   }
-  const s = await api("/api/status").catch(() => null);
+  const s = await api("/api/status", { tries: 1 }).catch(() => null);
   if (!s) { await setState({ nextAt: Date.now() + 60e3 }); return activity("Local server not reachable — is `python -m agent serve` running?"); }
   const handedBack = Object.entries(st.parked).filter(([, p]) => p.resumeRequested).sort((a, b) => a[1].resumeRequested - b[1].resumeRequested)[0];
   if (handedBack) return resumeParked(+handedBack[0], s);
@@ -133,16 +150,26 @@ chrome.tabs.onUpdated.addListener(async (tabId, info) => {
   }
   const p = st.parked[tabId];
   if (p) {   // you pressed Submit (or signed in) on a waiting tab: watch for the confirmation
+    const tab = await chrome.tabs.get(tabId).catch(() => null);
+    if (tab?.url && tab.url !== p.url) { p.url = tab.url; await setState({ parked: st.parked }); activity(); }   // saved for after a restart
     await sleep(1500); await inject(tabId);
     sendBest(tabId, { type: "after_submit", job: p.job, waitMs: 10 * 60e3 });
-    if (p.kind === "needs_you" && !p.resumeRequested) sendBest(tabId, { type: "parked_banner", note: p.note });
+    if (p.kind === "needs_you" && !p.resumeRequested) sendBest(tabId, { type: "parked_banner", note: p.note, wall: p.wall });
   }
 });
 
-chrome.tabs.onRemoved.addListener(async (tabId) => {
+chrome.tabs.onRemoved.addListener(async (tabId, info) => {
   const st = await getState();
   if (st.current?.tabId === tabId) return finish("needs_you", "tab closed", [], "", true);
-  if (st.parked[tabId]) { delete st.parked[tabId]; await setState({ parked: st.parked }); activity(); }
+  const p = st.parked[tabId];
+  if (p) {
+    delete st.parked[tabId];
+    await setState({ parked: st.parked });
+    // You closed this one tab yourself: don't bring it back after a restart. (Closing the whole
+    // window, or quitting Chrome, keeps the saved copy.)
+    if (!info?.isWindowClosing) api("/api/tabs/closed", { method: "POST", body: { job_id: p.job.id }, tries: 1 }).catch(() => {});
+    activity();
+  }
 });
 
 async function inject(tabId) {
@@ -208,44 +235,54 @@ async function finish(status, notes, plan, screenshot, tabGone = false) {
   if (!tabGone) setTimeout(() => chrome.tabs.remove(cur.tabId).catch(() => {}), status === "applied" ? 4000 : 800);
 }
 
+// Put a tab in the waiting window under its group ("Ready to submit" / "Needs you").
+async function fileTab(tabId, kind) {
+  const st = await getState();
+  let reviewId = await liveWindow(st.reviewWindowId);
+  const tab = await chrome.tabs.get(tabId).catch(() => null);
+  if (!tab) return;
+  if (!reviewId) {
+    const w = await chrome.windows.create({ tabId, focused: false, width: 1280, height: 900, state: "normal" });
+    reviewId = w.id;
+    await setState({ reviewWindowId: reviewId });
+  } else if (tab.windowId !== reviewId) {
+    // if you're looking at a tab in the waiting window, keep it in front
+    const [yours] = await chrome.tabs.query({ windowId: reviewId, active: true });
+    await chrome.tabs.move(tabId, { windowId: reviewId, index: -1 });
+    if (yours) await chrome.tabs.update(yours.id, { active: true }).catch(() => {});
+  }
+  const g = GROUPS[kind] || GROUPS.needs_you;
+  const [existing] = await chrome.tabGroups.query({ windowId: reviewId, title: g.title });
+  const groupId = await chrome.tabs.group(existing ? { tabIds: [tabId], groupId: existing.id } : { tabIds: [tabId], createProperties: { windowId: reviewId } });
+  await chrome.tabGroups.update(groupId, { title: g.title, color: g.color });
+}
+
 // Move the tab to the waiting window, file it under its group, and move on to the next job.
-async function park(kind, note, plan, screenshot) {
+async function park(kind, note, plan, screenshot, wall = "") {
   const st = await getState();
   const cur = st.current;
   if (!cur) return;
   await postResult(cur.job, kind, note, plan, screenshot, cur.ctx, cur.started);
-  try {
-    let reviewId = await liveWindow(st.reviewWindowId);
-    if (!reviewId) {
-      const w = await chrome.windows.create({ tabId: cur.tabId, focused: false, width: 1280, height: 900, state: "normal" });
-      reviewId = w.id;
-      await setState({ reviewWindowId: reviewId });
-    } else {
-      // if you're looking at a tab in the waiting window, keep it in front
-      const [yours] = await chrome.tabs.query({ windowId: reviewId, active: true });
-      await chrome.tabs.move(cur.tabId, { windowId: reviewId, index: -1 });
-      if (yours) await chrome.tabs.update(yours.id, { active: true }).catch(() => {});
-    }
-    const g = GROUPS[kind];
-    const [existing] = await chrome.tabGroups.query({ windowId: reviewId, title: g.title });
-    const groupId = await chrome.tabs.group(existing ? { tabIds: [cur.tabId], groupId: existing.id } : { tabIds: [cur.tabId], createProperties: { windowId: reviewId } });
-    await chrome.tabGroups.update(groupId, { title: g.title, color: g.color });
-  } catch (e) { console.warn("park", e); }
-  st.parked[cur.tabId] = { job: cur.job, kind, note, since: Date.now(), started: cur.started, ctx: cur.ctx };
-  await setState({ parked: st.parked, current: null, nextAt: await nextAtAfterPacing() });
+  try { await fileTab(cur.tabId, kind); } catch (e) { console.warn("park", e); }
+  const tab = await chrome.tabs.get(cur.tabId).catch(() => null);
+  wall = kind === "ready" ? "" : wall || wallOf(note);
+  const fresh = await getState();
+  fresh.parked[cur.tabId] = { job: cur.job, kind, note, wall, url: tab?.url || "", since: Date.now(), started: cur.started, ctx: cur.ctx };
+  await setState({ parked: fresh.parked, current: null, nextAt: await nextAtAfterPacing() });
   activity(`${kind === "ready" ? "Ready to submit" : "Needs you"}: ${cur.job.company} — ${note}`);
   if (kind !== "ready") {
     notify(`Needs you: ${cur.job.company}`, note || cur.job.title);
-    sendBest(cur.tabId, { type: "parked_banner", note });
+    sendBest(cur.tabId, { type: "parked_banner", note, wall });
   }
 }
 
 // You did what a "needs you" job was waiting for and handed it back: take the tab back into the
 // working window and carry on from the page as it is now. If the agent is busy, it goes next.
-async function resumeParked(tabId, status = null) {
+async function resumeParked(tabId, status = null, { auto = false } = {}) {
   const st = await getState();
   const p = st.parked[tabId];
   if (!p) return { ok: false };
+  if (auto) p.inPlace = true;      // you're on that tab: carry on there instead of moving it away
   if (st.current) {
     st.parked[tabId] = { ...p, resumeRequested: p.resumeRequested || Date.now() };
     await setState({ parked: st.parked });
@@ -254,18 +291,26 @@ async function resumeParked(tabId, status = null) {
   }
   const s = status || (await api("/api/status").catch(() => ({})));
   delete st.parked[tabId];
-  const windowId = await workWindow();
-  await chrome.tabs.ungroup(tabId).catch(() => {});
-  await chrome.tabs.move(tabId, { windowId, index: -1 }).catch(() => {});
-  await chrome.tabs.update(tabId, { active: true }).catch(() => {});
+  if (!p.inPlace) {
+    const windowId = await workWindow();
+    await chrome.tabs.ungroup(tabId).catch(() => {});
+    await chrome.tabs.move(tabId, { windowId, index: -1 }).catch(() => {});
+    await chrome.tabs.update(tabId, { active: true }).catch(() => {});
+  }
   const old = p.ctx || {};
-  const ctx = { ...old, resumed: true, turns: 0, budget: s.nav_turns || 14, asks: 0,
-    history: [...(old.history || []).slice(-6), { status: "handed_back", progress: "You handed the form back",
-      reason: `The agent had stopped because: ${p.note}. You've done what was needed; carry on from the page as it is now and keep what's filled.`, actions: [] }] };
+  const back = p.restored
+    ? { status: "handed_back", progress: "Put back after a browser restart",
+        reason: `Chrome restarted, so this page was reloaded and may have lost what was filled. Earlier it stopped because: ${p.note}. Fill what's empty again and carry on.`, actions: [] }
+    : { status: "handed_back", progress: "You handed the form back",
+        reason: `The agent had stopped because: ${p.note}. You've done what was needed; carry on from the page as it is now and keep what's filled.`, actions: [] };
+  const ctx = { ...old, resumed: true, turns: 0, budget: s.nav_turns || 14, asks: 0, history: [...(old.history || []).slice(-6), back] };
   const cur = { job: p.job, tabId, started: Date.now(), phase: "running", ctx };
   await setState({ parked: st.parked, current: cur });
-  activity(`${p.job.company}: continuing after you`);
-  await resumeInPage(cur);
+  activity(`${p.job.company}: ${p.restored ? "filling it again after the restart" : "continuing after you"}`);
+  const tab = await chrome.tabs.get(tabId).catch(() => null);
+  if (tab?.discarded) await chrome.tabs.reload(tabId).catch(() => {});      // a restored tab Chrome hasn't loaded yet
+  else if (tab?.status === "complete") await resumeInPage(cur);
+  // still loading: the "page loaded" handler starts it
   return { ok: true };
 }
 
@@ -322,7 +367,7 @@ chrome.runtime.onMessage.addListener((msg, sender, reply) => {
         if (msg.phase === "needs_you") notify(`Needs you: ${st.current.job.company}`, msg.note || "A check only you can clear.");
         return reply({});
       case "park":
-        if (fromCurrent) await park(msg.kind, msg.note, msg.plan, msg.screenshot);
+        if (fromCurrent) await park(msg.kind, msg.note, msg.plan, msg.screenshot, msg.wall);
         return reply({});
       case "done": {
         if (fromCurrent) { await finish(msg.status, msg.notes, msg.plan, msg.screenshot); return reply({}); }
@@ -347,7 +392,7 @@ chrome.runtime.onMessage.addListener((msg, sender, reply) => {
       case "stop": await setState({ running: false }); chrome.power.releaseKeepAwake(); chrome.alarms.clear("tick"); activity("Stopped"); return reply(await getState());
       case "state": return reply(await getState());
       case "focus_job": return reply({ ok: await focusJob(msg.job_id) });
-      case "resume_parked": return reply(sender.tab ? await resumeParked(sender.tab.id) : { ok: false });
+      case "resume_parked": return reply(sender.tab ? await resumeParked(sender.tab.id, null, { auto: !!msg.auto }) : { ok: false });
       case "show_window": { const w = await agentWindow(); if (w) await chrome.windows.update(w, { focused: true }); return reply({ ok: !!w }); }
       case "fill_active": {
         const [tab] = await chrome.tabs.query({ active: true, lastFocusedWindow: true });
@@ -391,7 +436,7 @@ chrome.runtime.onInstalled.addListener(async ({ reason }) => {
     const p = st.parked[id];
     await inject(+id);
     sendBest(+id, { type: "after_submit", job: p.job, waitMs: 24 * 3600e3 });
-    if (p.kind === "needs_you") sendBest(+id, { type: "parked_banner", note: p.note });
+    if (p.kind === "needs_you") sendBest(+id, { type: "parked_banner", note: p.note, wall: p.wall });
   }
   await setState({ parked: st.parked });
   if (st.current) {
@@ -407,9 +452,42 @@ chrome.runtime.onInstalled.addListener(async ({ reason }) => {
   activity(st.running ? "Extension updated; picked up where it left off" : "");
 });
 
-chrome.runtime.onStartup.addListener(async () => {
-  // Tabs don't survive a browser restart; forget the ones that were waiting.
+// After Chrome restarts, put the waiting tabs back. The server keeps the list (job, page it was on,
+// why it was waiting). Tabs Chrome restored itself are adopted; missing ones are reopened at the page
+// they were on. Their forms were reloaded, so each one is handed back to the agent to fill what's
+// empty again (one at a time, while it's running) and then waits for you as before.
+async function restoreTabs() {
+  const saved = await api("/api/tabs", { tries: 6 }).catch(() => null);
+  const rows = saved?.tabs || [];
   await setState({ parked: {}, current: null, windowId: null, reviewWindowId: null });
+  if (!rows.length) return 0;
+  const strip = (u) => (u || "").split("#")[0].replace(/\/+$/, "");
+  const all = await chrome.tabs.query({});
+  const used = new Set();
+  const parked = {};
+  for (const t of rows) {
+    const job = { id: t.job_id, company: t.company, title: t.title, url: t.job_url, ats: t.ats, locations: t.locations || [] };
+    const url = t.url || applyUrl(job);
+    let tab = all.find((x) => !used.has(x.id) && [x.url, x.pendingUrl].some((u) => u && strip(u) === strip(url)));
+    if (!tab) {
+      const st = await getState();
+      const win = await liveWindow(st.reviewWindowId);
+      if (win) tab = await chrome.tabs.create({ windowId: win, url, active: false });
+      else { const w = await chrome.windows.create({ url, focused: false, width: 1280, height: 900, state: "normal" }); tab = w.tabs[0]; await setState({ reviewWindowId: w.id }); }
+    }
+    used.add(tab.id);
+    try { await fileTab(tab.id, t.kind); } catch (e) { console.warn("restore", e); }
+    parked[tab.id] = { job, kind: t.kind, note: t.note, wall: t.kind === "ready" ? "" : wallOf(t.note), url, since: (t.since || 0) * 1000,
+      started: Date.now(), ctx: {}, restored: true, resumeRequested: Date.now() + Object.keys(parked).length };
+  }
+  await setState({ parked });
+  activity(`Put back ${rows.length} waiting tab(s) after the restart`);
+  return rows.length;
+}
+
+chrome.runtime.onStartup.addListener(async () => {
+  await sleep(4000);          // let Chrome finish restoring its own tabs first
+  await restoreTabs().catch((e) => console.warn("restore", e));
   const st = await getState();
   if (st.running) { chrome.alarms.create("tick", { periodInMinutes: 0.5 }); chrome.power.requestKeepAwake("system"); }
 });

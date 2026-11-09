@@ -9,7 +9,7 @@ w.eval(fs.readFileSync(ROOT+'/extension/content.js','utf8'));
   const fields=await w.__caTest.collect();
   console.log('collected',fields.length,'fields'); fields.forEach(f=>console.log('  ',f.key,f.type,f.required?'*':' ',JSON.stringify(f.label).slice(0,70),f.options?JSON.stringify(f.options).slice(0,60):''));
   fs.writeFileSync(TMP,JSON.stringify(fields));
-  const plan=JSON.parse(execSync(`cd ${ROOT} && python3 -c "import json;from agent.answers import build_plan;print(json.dumps(build_plan(json.load(open('${TMP}')),{'id':'t','title':'SWE Intern','company':'Acme','locations':['New York, NY']})))"`).toString());
+  const plan=JSON.parse(execSync(`cd ${ROOT} && ${fs.existsSync(ROOT+'/.venv/bin/python')?ROOT+'/.venv/bin/python':'python3'} -c "import json;from agent.answers import build_plan;print(json.dumps(build_plan(json.load(open('${TMP}')),{'id':'t','title':'SWE Intern','company':'Acme','locations':['New York, NY']})))"`).toString());
   const results={};
   for(const s of plan){ results[s.key]=s.action==='ask'?'ASK':await w.__caTest.apply(s,{id:'t'},'Ali_Abzakh_Resume.pdf'); }
   const R=w.__caTest.REG(); const d=w.document;

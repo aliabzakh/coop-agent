@@ -44,6 +44,23 @@
   const text = (el) => (el?.innerText || el?.textContent || "").replace(/\s+/g, " ").trim();
   const pageText = () => (document.body?.innerText ?? document.body?.textContent ?? "");
   const visible = (el) => !!el && (window.__caNoLayout || el.getClientRects().length > 0) && getComputedStyle(el).visibility !== "hidden";
+  // Some application forms (SmartRecruiters, newer Workday pages) are built from web components whose
+  // fields live inside shadow roots, where document.querySelectorAll can't see them.
+  function deepAll(sel, root = document) {
+    const out = [...root.querySelectorAll(sel)];
+    const walk = (r) => { for (const el of r.querySelectorAll("*")) if (el.shadowRoot) { out.push(...el.shadowRoot.querySelectorAll(sel)); walk(el.shadowRoot); } };
+    walk(root);
+    return out;
+  }
+  const rootOf = (el) => (el.getRootNode && el.getRootNode().querySelector ? el.getRootNode() : document);
+  // A long answer in a box with a character limit ("Must be 40 characters or fewer"): cut it at a word.
+  function fit(el, v) {
+    v = String(v ?? "");
+    const max = el.maxLength > 0 ? el.maxLength : 0;
+    if (!max || v.length <= max) return v;
+    const cut = v.slice(0, max);
+    return (cut.lastIndexOf(" ") > max * 0.6 ? cut.slice(0, cut.lastIndexOf(" ")) : cut).replace(/[\s,;:-]+$/, "");
+  }
 
   const CONFIRM = /thank(s| you) for (applying|your application|your interest|submitting)|application (has been |was )?(successfully )?(submitted|received)|we('ve| have) received your application|successfully submitted|application complete/i;
   const SKIP_INPUT = /^(hidden|submit|button|reset|image|search|password)$/i;
@@ -58,8 +75,9 @@
   }
   function labelFor(el) {
     const by = el.getAttribute("aria-labelledby");
-    if (by) { const t = by.split(/\s+/).map((id) => text(document.getElementById(id))).join(" "); if (t) return t; }
-    if (el.id) { const l = document.querySelector(`label[for="${CSS.escape(el.id)}"]`); if (l && text(l)) return text(l); }
+    const root = rootOf(el);
+    if (by) { const t = by.split(/\s+/).map((id) => text(root.getElementById?.(id) || document.getElementById(id))).join(" "); if (t) return t; }
+    if (el.id) { const l = root.querySelector(`label[for="${CSS.escape(el.id)}"]`); if (l && text(l)) return text(l); }
     const wrap = el.closest("label"); if (wrap && text(wrap) && el.type !== "radio") return text(wrap);
     const c = containerOf(el);
     if (c) {
@@ -73,7 +91,7 @@
       !!containerOf(el)?.querySelector("[class*='required' i], abbr[title*='required' i]");
   }
   function optionLabel(input) {
-    if (input.id) { const l = document.querySelector(`label[for="${CSS.escape(input.id)}"]`); if (l) return text(l); }
+    if (input.id) { const l = rootOf(input).querySelector(`label[for="${CSS.escape(input.id)}"]`); if (l) return text(l); }
     return text(input.closest("label")) || input.value;
   }
 
@@ -107,12 +125,12 @@
     const fields = [];
     let i = 0;
     const groups = {};
-    for (const el of document.querySelectorAll("input, textarea, select")) {
+    for (const el of deepAll("input, textarea, select")) {
       if (SKIP_INPUT.test(el.type || "")) continue;
       if (el.closest("[data-ca-ignore], nav, header, footer")) continue;
       if (el.type !== "file" && !visible(el) && !(el.type === "radio" || el.type === "checkbox")) continue;
       const label = labelFor(el);
-      if (el.type === "radio" || (el.type === "checkbox" && el.name && document.querySelectorAll(`input[type=checkbox][name="${CSS.escape(el.name)}"]`).length > 1)) {
+      if (el.type === "radio" || (el.type === "checkbox" && el.name && rootOf(el).querySelectorAll(`input[type=checkbox][name="${CSS.escape(el.name)}"]`).length > 1)) {
         const gk = el.type + ":" + (el.name || label);
         if (!groups[gk]) {
           const c = containerOf(el.closest("fieldset") || el);
@@ -147,8 +165,8 @@
   }
 
   window.__caProbe = () => {
-    const n = [...document.querySelectorAll("input, textarea, select")].filter((e) => !SKIP_INPUT.test(e.type || "") && (visible(e) || e.type === "file")).length;
-    return document.querySelector("input[type=file]") ? n + 5 : n;   // the frame with a résumé upload wins
+    const n = deepAll("input, textarea, select").filter((e) => !SKIP_INPUT.test(e.type || "") && (visible(e) || e.type === "file")).length;
+    return deepAll("input[type=file]").length ? n + 5 : n;   // the frame with a résumé upload wins
   };
   window.__caClickApply = () => {
     const b = [...document.querySelectorAll("a, button")].find((x) => visible(x) && /^\s*(apply|apply now|apply for this (job|position|role)|i'?m interested)\s*$/i.test(text(x)));
@@ -220,7 +238,7 @@
     switch (step.action) {
       case "fill":
         if (f.type === "combobox") return selectCombo(el, step.value);
-        setNative(el, step.value);
+        setNative(el, fit(el, step.value));
         return true;
       case "select":
         if (f.type === "select") {
@@ -248,9 +266,75 @@
   }
 
   // ------------------------------------------------------------------ captcha / submit / after
+  // CAPTCHAs and bot checks. Only a challenge a person has to answer counts:
+  //  - invisible reCAPTCHA / hCaptcha (just a "Protected by" badge, as on every iCIMS form) never does;
+  //  - a checkbox that's already been ticked (its response token is filled in) is done;
+  //  - a challenge frame parked off-screen or hidden until needed isn't showing.
+  // The agent never clicks or answers a challenge itself; when one is really showing, the tab waits
+  // for you and carries on by itself once you've solved it.
+  const CAPTCHA_SRC = /recaptcha\/(api2|enterprise)\/(anchor|bframe)|hcaptcha\.com|challenges\.cloudflare\.com|captcha/i;
+  function shownOnPage(el) {
+    if (window.__caNoLayout) return true;
+    for (let e = el; e && e.nodeType === 1; e = e.parentElement) {
+      const cs = getComputedStyle(e);
+      if (cs.display === "none" || cs.visibility === "hidden" || parseFloat(cs.opacity) < 0.1) return false;
+    }
+    const r = el.getBoundingClientRect();
+    return r.width > 40 && r.height > 40 && r.top + scrollY > -50 && r.left + scrollX > -50;
+  }
+  function captchaSolved() {
+    return [...document.querySelectorAll("textarea[name='g-recaptcha-response'], textarea[name='h-captcha-response'], input[name='cf-turnstile-response'], textarea[id^='g-recaptcha-response']")]
+      .some((t) => (t.value || "").length > 20);
+  }
   function visibleChallenge() {
-    const frames = [...document.querySelectorAll("iframe")].filter((f) => /recaptcha\/api2\/(bframe|anchor)|hcaptcha|challenges\.cloudflare|captcha/i.test(f.src || "") && f.getBoundingClientRect().height > 60);
-    return frames.length > 0 || !!document.querySelector(".h-captcha:not([data-size=invisible]) iframe, .cf-turnstile iframe");
+    const frames = [...document.querySelectorAll("iframe")].filter((f) => CAPTCHA_SRC.test(f.src || "")
+      && !/size=invisible|frame=checkbox-invisible/i.test(f.src) && shownOnPage(f));
+    // a picture puzzle that popped up (reCAPTCHA bframe, hCaptcha challenge) always needs a person
+    if (frames.some((f) => /bframe|frame=challenge/i.test(f.src))) return true;
+    return frames.length > 0 && !captchaSolved();
+  }
+  // Turnstile and some reCAPTCHA checkboxes tick themselves after a few seconds in a normal browser.
+  async function challengeBlocking(waitMs = 12000) {
+    const end = Date.now() + waitMs;
+    while (visibleChallenge()) {
+      if (Date.now() > end) return true;
+      status("Waiting for the site's bot check to clear on its own");
+      await sleep(1500);
+    }
+    return false;
+  }
+  // "Just a moment…" / "Checking your browser" pages (Cloudflare, Akamai, Imperva) pass by themselves
+  // in a real browser; wait for them instead of giving up on the job.
+  const INTERSTITIAL_TITLE = /^(just a moment|attention required|please wait|one moment|checking your browser|verifying|security check|access check)/i;
+  const INTERSTITIAL_TEXT = /checking (if the site connection is secure|your browser)|verif(y|ying) you are (a )?human|needs to review the security of your connection|please (wait|stand by) while we (verify|check)|enable javascript and cookies to continue/i;
+  const onInterstitial = () => INTERSTITIAL_TITLE.test(document.title || "") ||
+    (INTERSTITIAL_TEXT.test(pageText().slice(0, 3000)) && deepAll("input:not([type=hidden]), textarea, select").length < 3);
+  async function passInterstitial(waitMs = 45000) {
+    const end = Date.now() + waitMs;
+    while (onInterstitial()) {
+      if (Date.now() > end) return false;
+      status("Waiting for the site's security check to finish");
+      await sleep(2000);
+    }
+    return true;
+  }
+  // Cookie banners: always the privacy-friendly choice (reject / necessary only), never "Accept all".
+  const COOKIE_REJECT = /^(reject( all)?( cookies)?|decline( all)?( cookies)?|deny( all)?|refuse( all)?|disagree|only (necessary|essential|required)( cookies)?|(use |allow |accept )?(only )?(strictly )?(necessary|essential|required) (cookies )?only|continue without accepting|necessary cookies only)$/i;
+  function dismissCookies() {
+    if (window.__caNoLayout) return false;
+    for (const b of deepAll("button, [role=button], a")) {
+      if (!visible(b) || !COOKIE_REJECT.test(text(b))) continue;
+      const box = b.closest("[id*=cookie i], [class*=cookie i], [id*=consent i], [class*=consent i], [id*=onetrust i], [aria-label*=cookie i], [aria-label*=consent i], [role=dialog], [role=alertdialog]");
+      if (box && /cookie|consent|privacy|tracking/i.test(text(box).slice(0, 2000))) { realClick(b); return true; }
+    }
+    return false;
+  }
+  // Is the page asking you to sign in / make an account / verify with a code before it lets you apply?
+  const SIGNIN_BTN = /^(sign ?in|log ?in|create (an |your )?account|sign ?up|register|continue with (email|phone|google|apple|linkedin)|send (me )?(a )?(code|link))$/i;
+  function signinWall() {
+    if (deepAll("input[type=password]").some(visible)) return true;
+    const fields = deepAll("input:not([type=hidden]):not([type=password]):not([type=email]), textarea, select").filter(visible).length;
+    return fields < 3 && deepAll("button, a, [role=button], input[type=submit]").some((b) => visible(b) && SIGNIN_BTN.test((text(b) || b.value || "").trim()));
   }
   const SUBMIT_TEXT = /^(submit( application)?|send application|apply|submit your application|finish|complete application)$/i;
   const NEXT_TEXT = /^(next|continue|save (and|&) continue|next step|proceed|review( application)?)\b/i;
@@ -291,7 +375,29 @@
     b.textContent = "Co-op Agent · " + msg;
   }
   // On a tab waiting for you: what's needed, and a button to hand the form back to the agent.
-  function parkedBanner(note) {
+  // After a sign-in or CAPTCHA you clear on a waiting tab, the agent notices and carries on by itself.
+  let watching = "";
+  async function watchWall(wall) {
+    if (!wall || watching) return;
+    watching = wall;
+    const startUrl = location.href;
+    let clear = 0;
+    while (alive() && watching) {
+      await sleep(2500);
+      let ok = false;
+      if (wall === "captcha") ok = !onInterstitial() && !visibleChallenge();
+      else if (wall === "signin") ok = !signinWall() && (location.href !== startUrl || deepAll("input:not([type=hidden]), textarea, select").filter(visible).length >= 3);
+      clear = ok ? clear + 1 : 0;
+      if (clear >= 2) {
+        watching = "";
+        status(wall === "captcha" ? "Check cleared — carrying on" : "Signed in — carrying on");
+        await send({ type: "resume_parked", auto: true });
+        return;
+      }
+    }
+  }
+  function parkedBanner(note, wall) {
+    watchWall(wall);
     if (window.__caNoLayout) return;
     overlay("");
     const b = document.getElementById("__ca_status");
@@ -302,11 +408,14 @@
     t.textContent = "Co-op Agent needs you: " + (note || "see the form");
     const hint = document.createElement("div");
     hint.style.cssText = "opacity:.8;margin-top:4px";
-    hint.textContent = "Do that, then hand it back and the agent carries on from this page (it won't change what you filled).";
+    hint.textContent = wall === "captcha" ? "Solve it on this tab and the agent carries on by itself (or press Continue)."
+      : wall === "signin" ? "Sign in on this tab and the agent carries on by itself once the form shows (or press Continue)."
+      : "Do that, then hand it back and the agent carries on from this page (it won't change what you filled).";
     const btn = document.createElement("button");
     btn.textContent = "Continue ▸";
     btn.style.cssText = "margin-top:8px;padding:5px 12px;border:0;border-radius:7px;background:#fff;color:#1d2433;font:600 12px -apple-system,system-ui,sans-serif;cursor:pointer";
     btn.onclick = async () => {
+      watching = "";
       btn.disabled = true; btn.textContent = "Handing back…";
       const r = await send({ type: "resume_parked" });
       b.style.pointerEvents = "none"; b.style.background = "#1d2433";
@@ -324,16 +433,18 @@
 
   // ------------------------------------------------------------------ what Claude sees: every field and button, with ids
   let NAV = {};
-  function snapshot() {
+  // ignoreHidden=false: some sites mark the whole page aria-hidden while a banner or dialog is up,
+  // which used to hide every element from Claude ("the element list is empty").
+  function snapshot(ignoreHidden = true) {
     NAV = {};
     let n = 0;
     const out = [];
     const add = (el, d) => { const id = "e" + n++; NAV[id] = el; out.push({ id, ...d }); };
     const seen = new Set();
     const sel = "input, textarea, select, button, a[href], [role=button], [role=combobox], [role=option], [role=radio], [role=checkbox], [role=tab], [role=link], [contenteditable=true]";
-    for (const el of document.querySelectorAll(sel)) {
+    for (const el of deepAll(sel)) {
       if (out.length >= 260) break;
-      if (seen.has(el) || el.closest("[data-ca-ignore], [aria-hidden=true]")) continue;
+      if (seen.has(el) || el.closest("[data-ca-ignore]") || (ignoreHidden && el.closest("[aria-hidden=true]"))) continue;
       seen.add(el);
       const tag = el.tagName, type = (el.type || "").toLowerCase(), role = el.getAttribute("role") || "";
       if (type === "hidden" || type === "password") { if (type === "password" && visible(el)) add(el, { kind: "password", label: cleanLabel(labelFor(el)) }); continue; }
@@ -346,7 +457,7 @@
         const combo = isCombo(el);
         add(el, { kind: combo ? "combobox" : tag === "TEXTAREA" ? "textarea" : "text" + (type && type !== "text" ? ":" + type : ""),
           label: cleanLabel(labelFor(el)), value: (el.value ?? text(el)).slice(0, 300), required: isRequired(el, labelFor(el)) || undefined,
-          placeholder: el.placeholder || undefined, error: err });
+          placeholder: el.placeholder || undefined, maxlength: el.maxLength > 0 ? el.maxLength : undefined, error: err });
       } else if (type === "radio" || type === "checkbox" || role === "radio" || role === "checkbox") {
         const group = type === "radio" || role === "radio" ? text(el.closest("fieldset")?.querySelector("legend")) || cleanLabel(labelFor(el.closest("fieldset") || el)) : undefined;
         add(el, { kind: type || role, label: cleanLabel(optionLabel(el) || text(el)), group: group || undefined,
@@ -361,6 +472,7 @@
           selected: el.getAttribute("aria-selected") === "true" || undefined, disabled: el.disabled || el.getAttribute("aria-disabled") === "true" || undefined });
       }
     }
+    if (!out.length && ignoreHidden) return snapshot(false);
     return {
       url: location.href, title: document.title, elements: out, errors: errorsOnPage(),
       text: pageText().replace(/\n{2,}/g, "\n").slice(0, 4000),
@@ -396,7 +508,7 @@
       case "type":
         el.scrollIntoView?.({ block: "center" });
         if (el.isContentEditable) { el.focus(); el.textContent = a.value; el.dispatchEvent(new Event("input", { bubbles: true })); return true; }
-        setNative(el, a.value);
+        setNative(el, fit(el, a.value));
         el.dispatchEvent(new KeyboardEvent("keyup", { key: a.value.slice(-1) || "a", bubbles: true }));
         await sleep(500);
         return true;
@@ -427,9 +539,9 @@
     await send({ type: "done", status, notes, plan, screenshot: preShot || (await screenshot()) });
   }
   // Leave the tab waiting for you (grouped in the agent's window); the agent moves on.
-  async function park(kind, note, plan) {
+  async function park(kind, note, plan, wall = "") {
     status(kind === "ready" ? "Ready — check it and press Submit" : "Needs you: " + note);
-    await send({ type: "park", kind, note, plan, screenshot: await screenshot() });
+    await send({ type: "park", kind, note, plan, wall, screenshot: await screenshot() });
   }
 
   async function afterSubmit(job, plan, since, waitForHumanMs = 45e3) {
@@ -451,7 +563,7 @@
         }
         continue;
       }
-      if (visibleChallenge() && !warned) {
+      if (visibleChallenge() && !captchaSolved() && !warned) {
         warned = true;
         await send({ type: "phase", phase: "needs_you", note: "A CAPTCHA appeared. Solve it and submit; the agent will log it." });
         return afterSubmit(job, plan, since, 10 * 60e3);
@@ -499,6 +611,8 @@
     ctx = { turns: 0, budget: 14, history: [], asks: 0, plan: [], ...ctx };
     const since = Math.floor(Date.now() / 1000) - 5;
     let uploadName = ctx.uploadName || "Resume.pdf";
+    if (!(await passInterstitial())) return park("needs_you", "the site's security check didn't clear on its own", ctx.plan, "captcha");
+    if (dismissCookies()) await sleep(800);
     try {
       const r = await fillByRules(job, ctx, !!ctx.resumed);
       if (r.skip) return done("skipped", r.skip);
@@ -527,13 +641,15 @@
         } catch (_) { /* Claude will see what's left */ }
         lastSig = await sig();
       }
-      if (visibleChallenge()) { verdict = { status: "needs_you", reason: "a CAPTCHA is on the form" }; break; }
+      if (await challengeBlocking()) { verdict = { status: "needs_you", reason: "a CAPTCHA is on the form", wall: "captcha" }; break; }
+      if (dismissCookies()) await sleep(800);
       // Claude always gets at least one look before a job counts as ready, even when the rules filled
       // everything: it catches typeaheads that weren't confirmed, fields the rules missed, page errors.
       if (ctx.turns >= ctx.budget) { verdict = { status: "needs_you", reason: `stopped after ${ctx.turns} looks without finishing` }; break; }
 
       status(`Claude is looking at the page (look ${ctx.turns + 1})`);
-      const page = snapshot();
+      let page = snapshot();
+      for (let k = 0; k < 2 && !page.elements.length; k++) { await sleep(2500); page = snapshot(); }   // still rendering
       const shot = await screenshot();
       const t0 = Date.now();
       const r = await send({ type: "api", path: "/api/navigate", method: "POST", body: { job_id: job.id, page, history: ctx.history, screenshot: shot } });
@@ -558,7 +674,7 @@
 
     if (verdict.status === "submitted") return afterSubmit(job, ctx.plan, since, 15e3);
     if (verdict.status === "not_an_application") return done("skipped", "not an application page: " + (verdict.reason || ""), ctx.plan);
-    if (verdict.status === "needs_you") return park("needs_you", verdict.reason || "needs you", ctx.plan);
+    if (verdict.status === "needs_you") return park("needs_you", verdict.reason || "needs you", ctx.plan, verdict.wall || (signinWall() ? "signin" : ""));
     // ready_to_submit
     if (ctx.asks > 0) return park("needs_you", `${ctx.asks} question(s) waiting in the dashboard; the rest is filled`, ctx.plan);
     if (mode === "auto" && ctx.autoSubmit && !ctx.manual) {
@@ -577,12 +693,17 @@
   }
 
   chrome.runtime.onMessage.addListener((msg, _s, reply) => {
-    if (msg.type === "run") { run(msg.job, msg.mode, msg.ctx || {}); reply({ started: true }); }
+    if (msg.type === "run") {
+      // one run per page: a page that finishes loading right after a hand-back would otherwise start twice
+      if (Date.now() - (window.__caRunAt || 0) < 5000) return reply({ started: false });
+      window.__caRunAt = Date.now();
+      run(msg.job, msg.mode, msg.ctx || {}); reply({ started: true });
+    }
     if (msg.type === "after_submit") { afterSubmit(msg.job, [], Math.floor(Date.now() / 1000) - 120, msg.waitMs || 45e3); reply({}); }
     if (msg.type === "status") { overlay(msg.text); reply({}); }
-    if (msg.type === "parked_banner") { parkedBanner(msg.note); reply({}); }
+    if (msg.type === "parked_banner") { parkedBanner(msg.note, msg.wall); reply({}); }
   });
 
   // test hook
-  window.__caTest = { collect, apply: (s, j, n) => apply(s, j, n), best, REG: () => REG, snapshot, doAction, NAV: () => NAV, fillByRules };
+  window.__caTest = { visibleChallenge, captchaSolved, signinWall, onInterstitial, fit, deepAll, collect, apply: (s, j, n) => apply(s, j, n), best, REG: () => REG, snapshot, doAction, NAV: () => NAV, fillByRules };
 })();
