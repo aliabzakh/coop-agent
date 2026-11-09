@@ -1,0 +1,103 @@
+"""Helpers for the 3 am Claude in Chrome run, which fills the top jobs in your own Chrome and
+leaves them open for you to submit. It works from the same queue as the extension:
+
+  python -m agent top N              reserve the N best queued jobs (status "claimed") and print them
+  python -m agent brief JOB_ID       everything needed to fill that job's form, as JSON
+  python -m agent record JOB_ID STATUS "note" [--ask "question"]...
+                                     STATUS: ready | needs_you | skipped | applied
+"""
+import json
+import shutil
+import sys
+
+from . import db
+from .config import DATA, profile, targets
+from .score import evaluate
+
+CLAIM_HOURS = 6     # a claim the run never recorded goes back to the queue after this
+
+
+def top(n=15):
+    t = targets()
+    with db.conn() as c:
+        c.execute("UPDATE jobs SET status='queued' WHERE status='claimed' AND updated < ?", (db.now() - CLAIM_HOURS * 3600,))
+        recent = dict(c.execute(
+            "SELECT j.company, COUNT(*) FROM applications a JOIN jobs j ON j.id=a.job_id "
+            "WHERE a.status IN ('applied','ready') AND a.finished>=? GROUP BY j.company", (db.now() - 30 * 86400,)).fetchall())
+        fresh = db.now() - t.get("fresh_boost_days", 3) * 86400
+        rows = [db.row(r) for r in c.execute(
+            "SELECT * FROM jobs WHERE status='queued' ORDER BY (posted>=?) DESC, score DESC, posted DESC LIMIT 400", (fresh,))]
+    picked, per_company = [], {}
+    for job in rows:
+        keep, _, why = evaluate(job, t)
+        if not keep:
+            db.set_job(job["id"], status="filtered", reasons=", ".join(why))
+            continue
+        co = job["company"]
+        if recent.get(co, 0) + per_company.get(co, 0) >= t["caps"]["per_company_per_30_days"]:
+            continue
+        per_company[co] = per_company.get(co, 0) + 1
+        db.set_job(job["id"], status="claimed", note="Claude in Chrome run")
+        picked.append({k: job[k] for k in ("id", "company", "title", "url", "ats", "locations", "score")})
+        if len(picked) >= n:
+            break
+    return picked
+
+
+def brief(job_id):
+    from . import tailor
+    from .navigator import _work_auth
+    job = db.get_job(job_id)
+    if not job:
+        raise SystemExit(f"unknown job {job_id}")
+    pdf, note = tailor.tailor(job, job.get("jd") or job["title"])
+    named = DATA / "resumes" / job_id / tailor.upload_name()     # upload under your name, not "resume.pdf"
+    named.parent.mkdir(parents=True, exist_ok=True)
+    shutil.copyfile(pdf, named)
+    p = profile()
+    with db.conn() as c:
+        saved = {r["label"]: r["answer"] for r in c.execute("SELECT label, answer FROM answer_bank ORDER BY updated DESC")}
+    return {
+        "job": {k: job[k] for k in ("id", "company", "title", "url", "ats", "locations")},
+        "resume_pdf": str(named),
+        "resume_note": note,
+        "work_authorization_for_this_job": _work_auth(job),
+        "profile": {k: v for k, v in p.items() if k != "fixed_answers"},
+        "preset_answers": p.get("fixed_answers") or {},
+        "saved_answers": saved,
+        "job_description": (job.get("jd") or "")[:4000],
+    }
+
+
+def record(job_id, status, note="", asks=()):
+    if status not in ("ready", "needs_you", "skipped", "applied"):
+        raise SystemExit("status must be ready | needs_you | skipped | applied")
+    if not db.get_job(job_id):
+        raise SystemExit(f"unknown job {job_id}")
+    with db.conn() as c:
+        c.execute("INSERT INTO applications(job_id,started,finished,mode,status,plan,resume,screenshot,notes,trace) VALUES(?,?,?,?,?,?,?,?,?,?)",
+                  (job_id, db.now(), db.now(), "claude-chrome", status, "[]", str(DATA / "resumes" / job_id / "resume.pdf"), "", note[:2000], "[]"))
+        for q in asks:
+            if q and not c.execute("SELECT 1 FROM questions WHERE job_id=? AND label=? AND status='open'", (job_id, q)).fetchone():
+                c.execute("INSERT INTO questions(job_id,label,field_type,options,status,created) VALUES(?,?,'text','[]','open',?)",
+                          (job_id, q[:300], db.now()))
+    db.set_job(job_id, status=status, note=f"[Claude in Chrome] {note}"[:500])
+    return {"ok": True, "job_id": job_id, "status": status, "questions_added": len(asks)}
+
+
+def main(cmd, argv):
+    if cmd == "top":
+        print(json.dumps(top(int(argv[0]) if argv else 15), indent=1, ensure_ascii=False))
+    elif cmd == "brief":
+        print(json.dumps(brief(argv[0]), indent=1, ensure_ascii=False, default=str))
+    elif cmd == "record":
+        if len(argv) < 2:
+            raise SystemExit(__doc__)
+        job_id, status, rest = argv[0], argv[1], argv[2:]
+        asks, notes, i = [], [], 0
+        while i < len(rest):
+            if rest[i] == "--ask" and i + 1 < len(rest):
+                asks.append(rest[i + 1]); i += 2
+            else:
+                notes.append(rest[i]); i += 1
+        print(json.dumps(record(job_id, status, " ".join(notes), asks)))
