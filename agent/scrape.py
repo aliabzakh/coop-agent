@@ -1,0 +1,141 @@
+"""Pull new internship postings into the local database."""
+import hashlib
+import json
+import re
+
+from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
+
+import httpx
+
+from . import db, sources as more
+from .config import targets
+from .score import ats_of, evaluate, needs_review
+from .sources import INTERN, _category, _terms, _ts
+
+SIMPLIFY = "https://raw.githubusercontent.com/SimplifyJobs/Summer2027-Internships/dev/.github/scripts/listings.json"
+SHORTLINKS = ("go.vansh.nyc",)  # list sites that hide the real posting behind a redirect
+
+
+def simplify(client):
+    data = client.get(SIMPLIFY, timeout=60).json()
+    for x in data:
+        if not x.get("active") or not x.get("is_visible", True):
+            continue
+        yield {
+            "id": "s-" + x["id"], "company": x["company_name"], "title": x["title"], "url": x["url"],
+            "locations": x.get("locations", []), "terms": x.get("terms", []),
+            "category": x.get("category"), "posted": x.get("date_posted"),
+            "sponsorship": x.get("sponsorship"), "source": "simplify",
+        }
+
+
+def _hid(*parts):
+    return hashlib.sha1("|".join(map(str, parts)).encode()).hexdigest()[:16]
+
+
+def watched(client, watch):
+    for slug in watch.get("greenhouse", []) or []:
+        r = client.get(f"https://boards-api.greenhouse.io/v1/boards/{slug}/jobs", params={"content": "true"})
+        for j in r.json().get("jobs", []):
+            if INTERN.search(j["title"]) and _category(j["title"]):
+                yield {"id": "gh-" + str(j["id"]), "company": slug, "title": j["title"], "url": j["absolute_url"],
+                       "locations": j.get("location", {}).get("name", "").split(";"), "terms": _terms(j["title"]),
+                       "category": _category(j["title"]), "posted": _ts(j.get("first_published") or j.get("updated_at")),
+                       "source": "greenhouse", "jd": _strip(j.get("content", ""))}
+    for slug in watch.get("lever", []) or []:
+        for j in client.get(f"https://api.lever.co/v0/postings/{slug}", params={"mode": "json"}).json():
+            if INTERN.search(j["text"]) and _category(j["text"]):
+                yield {"id": "lv-" + j["id"], "company": slug, "title": j["text"], "url": j["hostedUrl"],
+                       "locations": [j.get("categories", {}).get("location", "")], "terms": _terms(j["text"]),
+                       "category": _category(j["text"]),
+                       "posted": (j.get("createdAt") or 0) // 1000, "source": "lever",
+                       "jd": j.get("descriptionPlain", "")}
+    for slug in watch.get("ashby", []) or []:
+        r = client.get(f"https://api.ashbyhq.com/posting-api/job-board/{slug}")
+        for j in r.json().get("jobs", []):
+            if INTERN.search(j["title"]) and _category(j["title"]):
+                yield {"id": "ab-" + _hid(slug, j["jobUrl"]), "company": slug, "title": j["title"],
+                       "url": j["jobUrl"], "locations": [j.get("location", "")], "terms": _terms(j["title"]),
+                       "category": _category(j["title"]), "posted": _ts(j.get("publishedAt")), "source": "ashby",
+                       "jd": j.get("descriptionPlain", "")}
+
+
+def _strip(html):
+    import html as h
+    return re.sub(r"<[^>]+>", " ", h.unescape(html or ""))
+
+
+def clean_url(url):
+    """Drop tracking parameters so the same posting from two lists looks the same."""
+    parts = urlsplit((url or "").strip())
+    q = [(k, v) for k, v in parse_qsl(parts.query, keep_blank_values=True)
+         if not (k.lower().startswith("utm_") or k.lower() in ("ref", "src", "source", "referrer"))]
+    return urlunsplit((parts.scheme, parts.netloc, parts.path.rstrip("/") or "/", urlencode(q), ""))
+
+
+def _same(company, title):
+    """Company + title, ignoring punctuation and a trailing term, to spot one job listed by two sources."""
+    title = re.sub(r"\b(summer|fall|winter|spring)\s*'?(20\d\d)\b|\b20\d\d\b", "", title or "", flags=re.I)
+    norm = lambda s: re.sub(r"[^a-z0-9]", "", (s or "").lower())
+    return norm(company), norm(title)
+
+
+def _resolve(client, url):
+    try:
+        return clean_url(str(client.head(url, follow_redirects=True, timeout=15).url))
+    except httpx.HTTPError:
+        return url
+
+
+def run(log=print):
+    t = targets()
+    on = t.get("sources") or {}
+    added = queued = 0
+    with httpx.Client(follow_redirects=True, timeout=30, headers={"User-Agent": "coop-agent/0.1 (personal use)"}) as client:
+        sources = [("Simplify", simplify(client))] if on.get("simplify", True) else []
+        sources += more.enabled(client, t)
+        watch = t.get("watch_companies") or {}
+        if any(watch.get(k) for k in ("greenhouse", "lever", "ashby")):
+            sources.append(("company boards", watched(client, watch)))
+        sources += more.boards(client, watch)
+        with db.conn() as c:
+            rows = list(c.execute("SELECT url, company, title FROM jobs"))
+            seen_urls = {clean_url(r[0]) for r in rows}
+            seen_jobs = {_same(r[1], r[2]) for r in rows}
+            for name, src in sources:
+                n_added = n_kept = 0
+                try:
+                    for job in src:
+                        if not job.get("url") or not job.get("title"):
+                            continue
+                        job["url"] = clean_url(job["url"])
+                        if job["url"] in seen_urls or _same(job["company"], job["title"]) in seen_jobs:
+                            continue
+                        keep, score, reasons = evaluate(job, t)
+                        if keep and urlsplit(job["url"]).netloc in SHORTLINKS:
+                            job["url"] = _resolve(client, job["url"])
+                            if job["url"] in seen_urls:
+                                continue
+                        seen_urls.add(job["url"])
+                        seen_jobs.add(_same(job["company"], job["title"]))
+                        if keep and needs_review(job, t):
+                            status = "new"
+                            reasons.append("approve first: outside your work-authorized countries")
+                        else:
+                            status = ("queued" if t.get("auto_queue", True) else "new") if keep else "filtered"
+                        c.execute(
+                            "INSERT OR IGNORE INTO jobs(id,company,title,url,ats,locations,terms,category,posted,source,"
+                            "score,reasons,jd,status,created,updated) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+                            (job["id"], job["company"], job["title"], job["url"], ats_of(job["url"]),
+                             json.dumps(job["locations"]), json.dumps(job["terms"]), job["category"],
+                             job["posted"] or db.now(), job["source"], score, ", ".join(reasons),
+                             job.get("jd"), status, db.now(), db.now()))
+                        added += 1
+                        queued += keep
+                        n_added += 1
+                        n_kept += keep
+                except Exception as e:  # one bad source shouldn't stop the others
+                    log(f"  {name}: failed ({e!r:.200})")
+                log(f"  {name}: {n_added} new, {n_kept} passed your filters")
+    log(f"scrape: {added} new postings, {queued} passed your filters")
+    return added, queued

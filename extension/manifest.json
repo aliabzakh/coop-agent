@@ -1,0 +1,35 @@
+{
+  "manifest_version": 3,
+  "name": "Co-op Agent (local)",
+  "version": "0.2.0",
+  "description": "Fills internship applications from your local co-op agent, in a window of its own. Claude finishes the hard ones; you press Submit.",
+  "permissions": [
+    "storage",
+    "tabs",
+    "windows",
+    "scripting",
+    "alarms",
+    "notifications",
+    "power",
+    "tabGroups"
+  ],
+  "host_permissions": [
+    "<all_urls>"
+  ],
+  "background": {
+    "service_worker": "background.js"
+  },
+  "action": {
+    "default_popup": "popup.html",
+    "default_title": "Co-op Agent"
+  },
+  "icons": {
+    "128": "icon.png"
+  },
+  "externally_connectable": {
+    "matches": [
+      "http://127.0.0.1:8765/*",
+      "http://localhost:8765/*"
+    ]
+  }
+}

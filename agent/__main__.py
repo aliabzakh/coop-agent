@@ -1,0 +1,75 @@
+"""python -m agent <command>
+
+  scrape         pull new postings into the queue
+  serve          run the local server + dashboard (http://127.0.0.1:8765)
+  gmail-auth     connect Gmail (read-only) for verification codes
+  tailor JOB_ID  build the tailored résumé for one job and print its path
+  token          print the pairing token for the Chrome extension
+  stats          counts by status
+  rescore        re-rank queued/new jobs after you edit targets.yaml
+  failures [H]   JSON report of what went wrong in the last H hours (default 24); the nightly fixer reads it
+  harvest [N]    read the forms of the top N Greenhouse/Lever jobs into the question catalog (applies to nothing)
+  harvest --reclassify   re-check the question bank after editing rules or profile.yaml
+"""
+import sys
+
+
+def main():
+    cmd = sys.argv[1] if len(sys.argv) > 1 else "help"
+    if cmd == "scrape":
+        from . import scrape
+        scrape.run()
+    elif cmd == "serve":
+        import uvicorn
+        from .config import token
+        print(f"\n  Dashboard:     http://127.0.0.1:8765\n  Pairing token: {token()}\n")
+        uvicorn.run("agent.server:app", host="127.0.0.1", port=8765, log_level="warning")
+    elif cmd == "gmail-auth":
+        from .gmail_codes import authorize
+        authorize()
+    elif cmd == "tailor":
+        from . import db, tailor
+        job = db.get_job(sys.argv[2])
+        print(tailor.tailor(job, job.get("jd") or job["title"]))
+    elif cmd == "token":
+        from .config import token
+        print(token())
+    elif cmd == "stats":
+        from . import db
+        with db.conn() as c:
+            for s, n in c.execute("SELECT status, COUNT(*) FROM jobs GROUP BY status"):
+                print(f"{s:12} {n}")
+    elif cmd == "harvest":
+        from . import db, harvest
+        if len(sys.argv) > 2 and sys.argv[2] == "--reclassify":
+            print(f"re-checked {harvest.reclassify()} question types against the current rules")
+        elif len(sys.argv) > 3 and sys.argv[2] == "--file":
+            job = db.get_job(sys.argv[4]) if len(sys.argv) > 4 else None
+            print(harvest.record(job or {"company": "manual", "locations": []}, harvest.from_text(sys.argv[3])))
+        else:
+            harvest.run(int(sys.argv[2]) if len(sys.argv) > 2 else 150)
+    elif cmd == "failures":
+        from . import fixer
+        fixer.main(sys.argv[2:])
+    elif cmd == "rescore":
+        from . import db
+        from .config import targets
+        from .score import evaluate
+        t = targets()
+        kept = dropped = 0
+        with db.conn() as c:
+            rows = [db.row(r) for r in c.execute("SELECT * FROM jobs WHERE status IN ('queued','new')")]
+            for job in rows:
+                keep, score, why = evaluate(job, t)
+                if keep:
+                    c.execute("UPDATE jobs SET score=?, reasons=? WHERE id=?", (score, ", ".join(why), job["id"]))
+                    kept += 1
+                else:
+                    c.execute("UPDATE jobs SET status='filtered', reasons=? WHERE id=?", (", ".join(why), job["id"]))
+                    dropped += 1
+        print(f"rescored {kept}, filtered out {dropped}")
+    else:
+        print(__doc__)
+
+
+main()

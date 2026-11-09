@@ -1,0 +1,358 @@
+"""Turn the fields on an application form into a fill plan.
+
+Order of trust: profile rules -> your fixed answers -> answers you gave before -> the model.
+The model may only use your profile and résumé. Factual questions it can't answer from them
+come back as "ask", and required ones land in the dashboard's "Needs you" list.
+"""
+import json
+import re
+
+import yaml
+
+from . import db, llm
+from .config import MODEL_SMART, ROOT, profile
+from .score import countries
+
+DECLINE = re.compile(r"decline|not (wish|want) to|prefer not|don.?t wish|choose not|rather not|not to (answer|disclose|self)|no answer", re.I)
+
+
+# ---------------------------------------------------------------- option matching
+def _n(s):
+    return re.sub(r"\s+", " ", re.sub(r"[^a-z0-9+#' ]", " ", str(s).lower())).strip()
+
+
+def choose(value, options):
+    """Pick the option that means `value`. Returns the exact option text or None."""
+    if not options:
+        return value
+    if value is None:
+        return None
+    v = _n(value)
+    opts = [o for o in options if _n(o) and not re.match(r"^(select|choose|please select|--)", _n(o))]
+    if v == "decline":
+        return next((o for o in opts if DECLINE.search(o)), None)
+    for o in opts:
+        if _n(o) == v:
+            return o
+    if v in ("yes", "no"):
+        return next((o for o in opts if _n(o).split(" ")[0] in (v, v + ",")), None)
+    for o in opts:
+        if _n(o).startswith(v) or (len(_n(o)) > 3 and _n(o) in v) or (len(v) > 3 and v in _n(o)):
+            return o
+    vw = set(v.split())
+    best = max(opts, key=lambda o: len(vw & set(_n(o).split())), default=None)
+    if best and len(vw & set(_n(best).split())) >= max(1, len(vw) // 2):
+        return best
+    return None
+
+
+def yn(b):
+    return "Yes" if b else "No"
+
+
+# ---------------------------------------------------------------- rule table
+def job_country(job, label):
+    l = label.lower()
+    if re.search(r"united states|\bu\.?s\.?a?\b|america", l):
+        return "united_states"
+    if "canada" in l:
+        return "canada"
+    cs = countries(job.get("locations") or [])
+    if "Canada" in cs:
+        return "canada"
+    if "United States" in cs:
+        return "united_states"
+    if cs - {"Remote"}:  # Europe or anywhere else: use the profile's "other" answers
+        return "other"
+    return "canada" if "Remote" in cs else "united_states"
+
+
+def rules(p):
+    """(regex on label, function(field, job) -> value). First match wins; None means 'not mine'."""
+    e, c, loc, wt, pref, wa = p["education"], p["contact"], p["location"], p["work_terms"], p["preferences"], p["work_authorization"]
+    grad = f"{e['graduation_month']} {e['graduation_year']}"
+
+    def auth(f, job):
+        a = wa.get(job_country(job, f["label"]), wa["other"])
+        return yn(a["authorized"])
+
+    def sponsor(f, job):
+        a = wa.get(job_country(job, f["label"]), wa["other"])
+        if f["type"] in ("text", "textarea") and not re.search(r"\b(will|do|would)\b.*\?", f["label"], re.I):
+            where = job_country(job, f["label"])
+            if where == "united_states":
+                return wa["united_states"]["explanation"]
+            if where == "other":
+                return "Canadian citizen; I would need a work permit or visa for this country."
+            return "Canadian citizen; no sponsorship needed in Canada."
+        return yn(a["needs_sponsorship"])
+
+    def grad_value(f, job):
+        if f["type"] == "date":
+            return f"{e['graduation_year']}-04-30"
+        if re.search(r"high school", f["label"], re.I):
+            return None                                   # not in the profile: ask
+        opts = f.get("options")
+        if opts:   # "April 2030", then US-style "Spring 2030", then a range or bare year containing it
+            y = str(e["graduation_year"])
+            return (choose(grad, opts) or choose(f"Spring {y}", opts) or choose(f"May {y}", opts)
+                    or next((o for o in opts if y in o and not re.search(r"before|already", o, re.I)), None))
+        if re.search(r"\byear\b", f["label"], re.I) and not re.search(r"month|date", f["label"], re.I):
+            return str(e["graduation_year"])
+        if re.search(r"\bmonth\b", f["label"], re.I) and not re.search(r"year", f["label"], re.I):
+            return e["graduation_month"]
+        return grad
+
+    def local_or_relocate(f, job):
+        """'Are you local to NYC / able to commute?' -> the 'willing to relocate' option when there is one."""
+        opts = f.get("options") or []
+        if pref["willing_to_relocate"]:
+            v = next((o for o in opts if re.search(r"relocat", o, re.I) and not re.search(r"\bnot\b|unable|no,? not", o, re.I)), None)
+            if v:
+                return v
+        return None                                       # plain yes/no about living there: ask
+
+    def education_level(f, job):
+        opts = f.get("options")
+        if not opts:
+            return e["degree"]
+        for guess in ("bachelor", "undergraduate", "bs currently pursuing", "currently pursuing", "ba currently pursuing", "college"):
+            v = choose(guess, opts)
+            if v:
+                return v
+        return None
+
+    def citizenship(f, job):
+        opts = f.get("options")
+        if not opts:
+            return p["work_authorization"]["citizenship"]
+        return choose("canad", opts) or next((o for o in opts if re.search(
+            r"neither|none of|foreign|non-?u\.?s|not a u\.?s|other", o, re.I)), None)
+
+    def year_of_study(f, job):
+        return choose("1st year", f.get("options")) or choose("first year", f.get("options")) or choose("freshman", f.get("options")) or "1st year (1A)"
+
+    def hear(f, job):
+        for guess in (pref["how_did_you_hear"], "job board", "online", "internet", "website", "other"):
+            v = choose(guess, f.get("options"))
+            if v:
+                return v
+        return pref["how_did_you_hear"]
+
+    def ack(f, job):
+        if not p["consent"]["acknowledge_accuracy_and_privacy"]:
+            return None
+        opts = f.get("options") or []
+        if re.search(r"california", f["label"], re.I):
+            return choose("not a california resident", opts) or None
+        # single-option boxes: "I agree", "I have read and acknowledge...", "Accept"
+        return next((o for o in opts if re.search(r"^(yes|i agree|agree|accept|i accept|i have read|i acknowledge|acknowledge|i understand|i certify|confirm)", o.strip(), re.I)
+                     and not re.search(r"\bnot\b|do not|don.t", o, re.I)), None) or "Yes"
+
+    def file_field(f, job):
+        return "__RESUME__"
+
+    L = lambda s: re.compile(s, re.I)
+    return [
+        (L(r"cover letter"), lambda f, j: "__COVER__"),
+        (L(r"\b(resume|résumé|cv)\b") , lambda f, j: "__RESUME__" if f["type"] == "file" else ("__RESUME_TEXT__" if f["type"] == "textarea" else None)),
+        (L(r"(sms|text message|whatsapp|marketing|newsletter|talent (community|network)|job alerts|future (job )?opportunit)"),
+         lambda f, j: yn(p["consent"]["marketing_or_sms_opt_in"])),
+        (L(r"privacy|certify|acknowledge|attest|i agree|do you agree|\bterms (of|and|&)|consent|accurate and complete|true and (correct|complete)|code of conduct|california residents"), ack),
+        (L(r"preferred (first )?name|nickname"), lambda f, j: p["name"]["preferred"]),
+        (L(r"^(legal )?first[ _-]?name|given name|^first\b"), lambda f, j: p["name"]["first"]),
+        (L(r"last[ _-]?name|surname|family name"), lambda f, j: p["name"]["last"]),
+        (L(r"^(full |legal |your )?name\*?$|^full name"), lambda f, j: f"{p['name']['first']} {p['name']['last']}"),
+        (L(r"pronoun"), lambda f, j: p.get("pronouns") or None),
+        (L(r"e-?mail"), lambda f, j: c["email"]),
+        (L(r"phone (type|device)|device type"), lambda f, j: choose("mobile", f.get("options")) or "Mobile"),
+        (L(r"country (phone )?code"), lambda f, j: choose("canada", f.get("options")) or "+1"),
+        (L(r"phone|mobile|cell"), lambda f, j: c["phone"]),
+        (L(r"linkedin"), lambda f, j: c["linkedin"]),
+        (L(r"github"), lambda f, j: c["github"]),
+        (L(r"website|portfolio|personal (site|url)|other (link|url)|^url"), lambda f, j: c.get("website") or c["github"]),
+        (L(r"twitter|\bx\b handle|instagram|facebook"), lambda f, j: None),
+        (L(r"postal|zip"), lambda f, j: loc.get("postal_code") or None),
+        (L(r"address line ?2|apt|suite|unit\b"), lambda f, j: None),
+        (L(r"street|address line|^address|^(legal|home|mailing|permanent|current) address"),
+         lambda f, j: loc.get("street_address") if re.search(r"street|line", f["label"], re.I) else
+         f"{loc.get('street_address')}, {loc['city']}, {loc['province_code']} {loc.get('postal_code', '')}, {loc['country']}" if loc.get("street_address") else None),
+        (L(r"\bcounty\b"), lambda f, j: loc.get("county") or None),
+        # "Are you local to NYC or the Tri-State area / able to commute?" (before the state rule: "Tri-State")
+        (L(r"\blocal to\b|commuting distance|within commut"), local_or_relocate),
+        (L(r"(reside|live|located|based) (with)?in the (continental )?(united states|u\.?s\.?a?)\b|primary residence.{0,40}united states|us resident"),
+         lambda f, j: "No" if loc["country"] != "United States" and not f.get("options") or any(_n(o) == "no" for o in f.get("options") or []) else None),
+        (L(r"(which|what) country.{0,30}(based|reside|live|located|applying from|currently)|country.{0,20}(of residence|you (are )?(currently )?(based|reside|live)|applying from)|country/region"),
+         lambda f, j: choose("canada", f.get("options")) or loc["country"]),
+        (L(r"current (location|city)|^location|where are you (currently )?(located|based)|city.*(state|province|country)"),
+         lambda f, j: f"{loc['city']}, {loc['province']}, {loc['country']}"),
+        (L(r"^city"), lambda f, j: loc["city"]),
+        (L(r"\bstate\b|province|region"), lambda f, j: choose(loc["province"], f.get("options")) or loc["province"]),
+        (L(r"citizenship|citizen of|nationality"), citizenship),
+        (L(r"^country"), lambda f, j: choose("canada", f.get("options")) or loc["country"]),
+        # "Will you require sponsorship?" first; then "Are you authorized to work ... (without sponsorship)?",
+        # which must be answered from `authorized`, not from `needs_sponsorship`.
+        (L(r"\b(requir|need)\w*\b.{0,60}(sponsor|visa)|sponsorship (now|in the future)|future.{0,30}sponsor"), sponsor),
+        (L(r"authori[sz]ed to work|legally (eligible|permitted|able|allowed) to work|right to work|eligible to work|work eligib|(have|hold) (legal )?work authori[sz]ation|authori[sz]ation to work"), auth),
+        (L(r"sponsor|visa|immigration (support|assistance)|work permit|work authori[sz]ation status"), sponsor),
+        (L(r"(year|level) of study|academic (year|standing)|class standing|current (year|level)|year in school"), year_of_study),
+        (L(r"high school diploma|\bged\b"), lambda f, j: "Yes"),            # in university, so yes
+        (L(r"(?<!under)graduat|completion date|degree (end|completion)|expected (end|finish)"), grad_value),
+        (L(r"currently (enrolled|a student|attending|pursuing)|are you a (current )?student|enrolled in an? (accredited )?(undergraduate|bachelor|degree)"),
+         lambda f, j: yn(e["currently_enrolled"])),
+        (L(r"(school|university|college|institution)"), lambda f, j: choose(e["school"], f.get("options")) or e["school"]),
+        (L(r"discipline|major|field of study|program of study|area of study|concentration"),
+         lambda f, j: choose(e["major"], f.get("options")) or choose("computer science", f.get("options")) or e["major"]),
+        (L(r"(highest|level of) (level of )?(education|degree)|degree status|education level"), education_level),
+        (L(r"degree"), lambda f, j: choose("bachelor", f.get("options")) or e["degree"] if f.get("options") else e["degree"]),
+        (L(r"\bgpa\b|grade point"), lambda f, j: e.get("gpa") or None),
+        (L(r"\b18\b|age of majority|legal age"), lambda f, j: None if p.get("over_18") is None else yn(p["over_18"])),
+        (L(r"relocat"), lambda f, j: yn(pref["willing_to_relocate"])),
+        (L(r"on-?site|in[- ]office|in[- ]person|hybrid|commut|work from (the|our) office"), lambda f, j: yn(pref["onsite_ok"] and pref["hybrid_ok"])),
+        (L(r"full[- ]time (internship|role|basis|schedule)|40 hours|5 days(/| a | per )week|entire duration"), lambda f, j: "Yes"),
+        (L(r"prior (internship|co-?op)|previously completed an? (internship|co-?op)|(internship|co-?op) experience\?"),
+         lambda f, j: "Yes"),   # Northwind Credit Union, summer 2025
+        (L(r"(which|what) (term|season)|term.* (applying|available)|internship term|co-?op term|work term|(intern(ship)?|co-?op) season|season are you|internship dates|target (internship|start)"),
+         lambda f, j: choose("summer 2027", f.get("options")) or choose("summer", f.get("options")) or f"{wt['next_term']} ({wt['start_date']} - {wt['end_date']})"),
+        (L(r"start date|available to start|earliest.*start|when can you start"), lambda f, j: "2027-05-04" if f["type"] == "date" else wt["start_date"]),
+        (L(r"end date|internship end|available until"), lambda f, j: "2027-08-28" if f["type"] == "date" else wt["end_date"]),
+        (L(r"duration|how long|length of (the )?internship|how many (weeks|months)"), lambda f, j: wt["duration"]),
+        (L(r"salary|compensation|pay expectation|desired (pay|rate)"), lambda f, j: pref["salary_expectation"] if f["type"] in ("text", "textarea") else None),
+        (L(r"more than one language|bilingual|multilingual"),
+         lambda f, j: yn(sum("fluent" in x.lower() for x in p.get("spoken_languages", [])) > 1)),
+        (L(r"(spoken )?languages? (do you )?speak|spoken languages"), lambda f, j: ", ".join(p.get("spoken_languages", []))),
+        (L(r"were you referred|referred by an employee|employee referral\?"), lambda f, j: "No"),
+        (L(r"referr(er|ed by)|referral name|who referred"), lambda f, j: None),
+        (L(r"how did you (first )?(hear|find|learn|discover|come across)|where did you (first )?(hear|find|see|learn)|source of (application|referral)|^source"), hear),
+        (L(r"gender|sex\b"), lambda f, j: p["eeo"]["gender"]),
+        (L(r"hispanic|latin"), lambda f, j: p["eeo"]["hispanic_latino"]),
+        (L(r"race|ethnic"), lambda f, j: p["eeo"]["race_ethnicity"]),
+        (L(r"served in the (military|armed forces)|military service"), lambda f, j: "No" if "not" in p["eeo"]["veteran"].lower() else None),
+        (L(r"veteran|military"), lambda f, j: p["eeo"]["veteran"]),
+        (L(r"disabilit"), lambda f, j: p["eeo"]["disability"]),
+        (L(r"transgender|sexual orientation|lgbt"), lambda f, j: p["eeo"]["lgbtq"]),
+    ]
+
+
+# ---------------------------------------------------------------- plan
+def _finish(field, value, source):
+    """Normalise a raw value into a plan step for this field type."""
+    t, opts = field["type"], field.get("options") or []
+    if value in ("__RESUME__", "__COVER__"):
+        return {"key": field["key"], "action": "upload", "value": value, "source": source}
+    if value is None or value == "":
+        return None
+    if t in ("select", "radio", "combobox", "buttons", "checkbox"):
+        if t == "checkbox" and not opts:          # a single tick box
+            return {"key": field["key"], "action": "check", "value": _n(value) in ("yes", "true", "1"), "source": source}
+        picked = choose(value, opts) if opts else value
+        if picked is None and t != "combobox":
+            return None
+        return {"key": field["key"], "action": "select", "value": picked or value, "source": source}
+    return {"key": field["key"], "action": "fill", "value": str(value), "source": source}
+
+
+def resume_text():
+    from .tailor import MASTER, plain
+    body = MASTER.read_text().split(r"\begin{document}", 1)[-1]
+    return plain(body)
+
+
+def build_plan(fields, job, page_text=""):
+    p = profile()
+    table = rules(p)
+    fixed = [(re.compile(k, re.I), v) for k, v in (p.get("fixed_answers") or {}).items()]
+    plan, todo = [], []
+    for f in fields:
+        label = (f.get("label") or f.get("name") or "").strip()
+        f["label"] = label
+        step = None
+        for rx, v in fixed:
+            if rx.search(label):
+                step = _finish(f, v, "fixed answer")
+                break
+        if step is None:
+            for rx, fn in table:
+                if rx.search(label):
+                    try:
+                        step = _finish(f, fn(f, job), "profile")
+                    except Exception:
+                        step = None
+                    break
+        if step is None:
+            saved = db.bank_get(label)
+            if saved is not None:
+                step = _finish(f, saved, "your saved answer")
+        if step is None and f["type"] == "file" and re.search(r"resume|cv", label, re.I):
+            step = _finish(f, "__RESUME__", "profile")
+        # A file input labelled only "Attach" / "Upload" / "Drop files here" is the résumé slot
+        # when the form has no other résumé field.
+        if step is None and f["type"] == "file" and re.fullmatch(r"(attach|upload|(choose|select) (a )?file|browse|drop files? here|attach(ment)?s?|file)\W*", label, re.I) \
+                and not any(x is not f and x.get("type") == "file" and re.search(r"resume|cv", x.get("label") or "", re.I) for x in fields) \
+                and not any(s.get("value") == "__RESUME__" for s in plan):   # only the first one; the next is usually the cover letter
+            step = _finish(f, "__RESUME__", "profile: generic file field")
+        if step:
+            plan.append(step)
+        else:
+            todo.append(f)
+
+    # GitHub stands in for "website / portfolio" only when the form has no GitHub field of its own;
+    # otherwise an optional website field is left blank instead of repeating the same link.
+    if any(re.search(r"github", f["label"], re.I) for f in fields):
+        gh = p["contact"].get("github")
+        by_key = {f["key"]: f for f in fields}
+        for s in plan:
+            f = by_key[s["key"]]
+            if s.get("value") == gh and not re.search(r"github", f["label"], re.I) and not f.get("required"):
+                s.update(action="ask", value=None, source="left blank: the form has its own GitHub field")
+
+    if todo and llm.available():
+        try:
+            plan += model_answers(todo, job, page_text, p)
+        except Exception as e:
+            plan += [{"key": f["key"], "action": "ask", "source": f"model error: {e!r}"[:200]} for f in todo]
+    else:
+        plan += [{"key": f["key"], "action": "ask", "source": "no rule"} for f in todo]
+
+    # optional fields we couldn't answer are simply left blank
+    by_key = {f["key"]: f for f in fields}
+    out = []
+    for s in plan:
+        f = by_key.get(s["key"], {})
+        if s["action"] == "ask" and not f.get("required"):
+            continue
+        if s["action"] == "upload" and s["value"] == "__COVER__" and not f.get("required"):
+            continue
+        s["label"] = f.get("label", "")
+        out.append(s)
+    return out
+
+
+def model_answers(fields, job, page_text, p):
+    spec = [{"key": f["key"], "question": f["label"], "type": f["type"], "required": bool(f.get("required")),
+             "options": f.get("options") or None} for f in fields]
+    system = (
+        "You fill in a job application for the candidate described below. HARD RULES:\n"
+        "1. Use only facts in the PROFILE and RÉSUMÉ. Never invent experience, numbers, dates, grades, "
+        "skills, people or preferences.\n"
+        "2. If a question asks for a fact about the candidate that is not given, return {\"ask\": true}.\n"
+        "3. Open-ended questions (why this company, describe a project, what interests you) may be written "
+        "in the candidate's voice, 50-140 words, plain and specific, built only from given facts and the job "
+        "description. No clichés, no exaggeration.\n"
+        "4. For questions with options, value must be copied exactly from the options.\n"
+        "5. Optional questions that don't matter: return {\"skip\": true}.")
+    user = (
+        f"PROFILE (YAML):\n{yaml.safe_dump({k: v for k, v in p.items() if k != 'fixed_answers'}, sort_keys=False)}\n"
+        f"RÉSUMÉ:\n{resume_text()[:6000]}\n\nJOB: {job.get('title')} at {job.get('company')} "
+        f"({', '.join(job.get('locations') or [])})\nJOB PAGE TEXT:\n{(page_text or job.get('jd') or '')[:6000]}\n\n"
+        f"QUESTIONS:\n{json.dumps(spec, ensure_ascii=False)}\n\n"
+        'Return {"answers": {"<key>": {"value": "...", "source": "profile|resume|written"} | {"ask": true} | {"skip": true}}}')
+    res = llm.complete_json(system, user, model=MODEL_SMART, max_tokens=3000).get("answers", {})
+    out = []
+    for f in fields:
+        a = res.get(f["key"]) or {"ask": True}
+        if a.get("skip") and not f.get("required"):
+            continue
+        step = None if a.get("ask") else _finish(f, a.get("value"), "model: " + a.get("source", ""))
+        out.append(step or {"key": f["key"], "action": "ask", "source": "not in profile"})
+    return out

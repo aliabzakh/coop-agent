@@ -1,0 +1,169 @@
+# What to apply to, and how fast.
+
+terms: ["Summer 2027", "Spring 2027"]       # your first co-op is May-Aug 2027
+# Postings with no term listed ("N/A") are kept only if posted this recently:
+untermed_max_age_days: 21
+
+countries: ["Canada", "United States"]      # remote postings are always kept
+# Collected and shown in the dashboard, but never applied to until you click Approve
+# (your profile says you'd need a work permit there). Move a region up into `countries`
+# to auto-apply there like Canada/US, or delete it here to drop those postings entirely.
+# "Asia" means the rest of Asia (China, Japan, Korea, Taiwan, India, SE Asia...).
+# "Gulf" is the UAE, Saudi Arabia, Qatar, Bahrain, Kuwait and Oman.
+review_countries: ["Europe", "Hong Kong", "Singapore", "Asia", "Gulf", "Latin America"]
+# Postings that require (or are written in) a language not in profile.yaml ->
+# spoken_languages are dropped everywhere, e.g. "fluent Mandarin required".
+# Simplify's sponsorship tag; these are dropped:
+exclude_sponsorship: ["U.S. Citizenship is Required"]
+
+# Category weight (0 = never apply). You said "everything", with ML/CV first.
+categories:
+  "AI/ML/Data": 1.0
+  "Data Science, AI & Machine Learning": 1.0
+  "Software": 0.85
+  "Software Engineering": 0.85
+  "Hardware": 0.6
+  "Quant": 0.5
+  "Quantitative Finance": 0.5
+  "Product": 0.15
+  "Product Management": 0.15
+
+title_exclude:                              # regex, case-insensitive
+  - "\\bph\\.?d\\b"
+  - "master'?s|\\bmba\\b|\\bms\\b"
+  - "senior|staff|principal|lead\\b"
+  - "new grad|full[- ]?time"
+  - "fall 202[67]|winter 202[67]|\\bwinter\\b|\\bfall (term|session|co-?op|intern)"
+  - "\\b(8|12|16)[- ]month|help ?desk"     # your Summer 2027 term is 4 months
+  - "security clearance|ts/sci"
+  - "research scientist"                    # almost always PhD-only
+  - "(?<!cyber )(?<!cyber-)(?<!threat )(?<!network )(?<!fraud )\\bdefen[cs]e\\b|military|weapon|munition|missile|\\bdod\\b|warfare|national security"  # defence work
+
+# Employers whose internships generally require US citizenship / ITAR "US person" status.
+# The agent also reads each job page and skips postings that say so.
+exclude_companies:
+  - "johns hopkins applied physics|lockheed|northrop|raytheon|\\brtx\\b|l3harris|general dynamics"
+  - "bae systems|boeing|sandia|lawrence livermore|los alamos|oak ridge|\\bnasa\\b|jet propulsion|mitre"
+  - "spacex|blue origin|anduril|leidos|booz allen|saic|huntington ingalls|textron"
+  # Defence and weapons companies: never applied to (your choice). Companies that are mostly
+  # civilian with a defence arm (Airbus, Honeywell, GE Aerospace, Rolls-Royce, CAE, Teledyne
+  # FLIR) aren't listed; their defence-unit postings are caught by the title words in
+  # title_exclude instead.
+  - "thales|leonardo(?!\\.ai)|\\bsaab\\b|rheinmetall|hensoldt|\\bknds\\b|\\bmbda\\b|kongsberg defen|elbit|rafael advanced|israel aerospace"
+  - "qinetiq|babcock (international|canada)|ultra electronics|ultra maritime|\\bcobham\\b|chemring|\\bnammo\\b|\\bpatria\\b|navantia|naval group|irving shipbuilding"
+  - "palantir|skydio|shield ai|saronic|helsing|epirus|castelion|chaos industries|govini|rebellion defen|vannevar|hermeus"
+  - "aerovironment|kratos|mercury systems|\\bcaci\\b|mantech|peraton|bwxt|sierra nevada|oshkosh defen|general atomics"
+  - "charles stark draper|draper lab|lincoln lab|aerospace corporation|\\bhii\\b|kraken robotics"
+  - "edge group|saudi arabian military|\\bsami\\b|tawazun|halcon|hanwha (aerospace|defen|systems)|lig ?nex1|korea aerospace"
+  - "dso national|\\bdsta\\b|st engineering|embraer defen|avibras"
+  - "systems planning and analysis|riverside research"
+  - "\\bdrdc\\b|defence research and development|national defen[cs]e|department of defen[cs]e|ministry of defen[cs]e|\\bdarpa\\b|\\bafrl\\b|naval research|army research"
+
+boost_keywords:                             # added to score when in the job title (negative = pushed down)
+  # Your strongest fits (see the role-fit notes): applied CV/ML, robotics, embedded, AI engineering.
+  "computer vision": 4
+  "vision": 3
+  "perception": 3
+  "image|imaging|camera|video": 2
+  "robot|autonom": 2.5
+  "machine learning|\\bml\\b|deep learning": 2.5
+  "\\bai\\b|artificial intelligence": 1.5
+  "embedded|firmware|\\bqnx\\b|\\brtos\\b": 3
+  "applied ai|ai engineer|\\bllm|agent|genai|generative": 2
+  "software|developer|engineer": 1
+  "co-?op": 1                                # roles built for Canadian co-op students
+  "first[- ]year|freshman|sophomore|\\bexplore\\b|\\bstep\\b|early (career|talent)|pathways": 3   # programs aimed at early students
+  # Weak fits for your résumé: analyst-style, actuarial, and PhD-leaning research titles.
+  "data analy|analytics|business intelligence|\\bbi\\b|actuar|underwrit|data operations|content creator|reporting": -5
+  "research (intern|scientist)|research co-?op": -2
+
+cover_letter:
+  words: 250                # length budget for the whole letter (opening + library paragraphs + closing)
+  research: true            # let Claude look the company up on the web for the opening paragraph
+  require_approval: false   # true = a form that needs a cover letter waits until you approve the draft
+canada_boost: 4           # Canadian jobs need no visa; on US forms you must answer "needs sponsorship" (J-1)
+fresh_boost_days: 3       # postings newer than this jump the queue (early applicants win)
+
+auto_queue: true          # false = approve each job in the dashboard first
+
+caps:
+  per_day: 20
+  per_company_per_30_days: 3
+
+pacing_seconds: [60, 150] # pause between applications (rate-limit friendly)
+
+# ATSs where the agent may click Submit itself in auto mode. Everything else
+# (Workday, iCIMS, ...) gets "assist": filled as far as possible, then handed to you.
+auto_submit_ats: ["greenhouse", "lever", "ashby"]
+
+# Claude looks at each page after the rule-based fill and works out what's left: finding the
+# form, "Next" pages, odd widgets, fixing errors. Jobs it gets to the final Submit (or that need
+# you) wait as tabs in the agent's window, grouped "Ready to submit" / "Needs you", while it
+# moves on to the next job.
+navigator:
+  max_turns: 14      # Claude looks per job, at most (each look is one API call)
+  park_limit: 10     # pause the queue when this many jobs are waiting for you
+
+# Where postings come from. true/false switches each one. When two sources list the
+# same job, the one higher up wins (Simplify has the best tags, so it goes first).
+sources:
+  simplify: true            # SimplifyJobs/Summer2027-Internships: the big US + Canada list
+  vansh: true               # vanshb03/Summer2027-Internships: second-biggest US list
+  canada_negarprh: true     # negarprh/Canadian-Tech-Internships-2027: main Canadian co-op list
+  speedyapply: true         # speedyapply/2027-SWE-College-Jobs: US + international tables
+  canada_bobwillrule: true  # Bobwillrule/Canadian-Internship-List: straight from NVIDIA/Intel/Microsoft/Google careers
+  europe_bigtech: true      # Emjumaev/FAANG-2027-Internships-Tracker-Europe: big tech in Europe
+  global_daily: true        # jordan-belfort-ai/New-Grad-and-Internships-2027: US, Canada, Europe, Asia-Pacific, LatAm
+  speedyapply_ai: true      # speedyapply/2027-AI-College-Jobs: AI/ML internships, US + international
+  dreamwork_intl: true      # dreamworkhq/Tech-Internships-2027 (international): Singapore, Asia, LatAm, Gulf, Europe
+  singapore_tracker: true   # sabersmash1412/singapore-internship-tracker: Singapore employers' career sites
+  mycareersfuture: true     # Singapore government job portal API (tech internships only)
+  europe_simonesiega: true  # simonesiega/european-tech-opportunities-2027 (mostly LinkedIn links)
+  applyguy: true            # ApplyGuy/2027-Internships: smaller US list, refreshed often
+  arbeitnow: true           # arbeitnow.com public API: Germany + rest of Europe
+  hn_hiring: true           # intern posts in this month's Hacker News "Who is hiring?" thread
+  adzuna: [gb, ie, de, nl, fr, ch, ca, sg, in, br, mx]  # needs ADZUNA_APP_ID + ADZUNA_APP_KEY in data/.env; [] = off
+
+# Optional: poll specific companies' job boards directly (public board APIs) to catch
+# postings before they reach the lists. Use the slug from the board URL, e.g.
+# job-boards.greenhouse.io/<slug>, jobs.lever.co/<slug>, jobs.ashbyhq.com/<slug>,
+#   <slug>.recruitee.com, <slug>.jobs.personio.de, apply.workable.com/<slug>,
+#   jobs.smartrecruiters.com/<CompanyId>, and for Workday the part of the URL
+#   before ".myworkdayjobs.com" plus the site name: nvidia.wd5.myworkdayjobs.com/NVIDIAExternalCareerSite
+#   -> "nvidia.wd5/NVIDIAExternalCareerSite". Most big employers use Workday.
+# The ones below were checked in Nov 2026: Gulf, Hong Kong/Singapore/Asia and Latin
+# America employers whose boards aren't well covered by the lists.
+watch_companies:
+  greenhouse:
+    - careem               # Gulf: Dubai
+    - tamara               # Gulf: Riyadh, Abu Dhabi (runs an internship program)
+    - imc                  # trading: Hong Kong, Mumbai, Sydney, Amsterdam, Chicago
+    - wehrtyou             # Hudson River Trading: Singapore, London, US
+    - jumptrading          # trading: Singapore, Hong Kong, London, Chicago (AI/ML research interns)
+    - flowtraders          # trading: Hong Kong, Singapore, Amsterdam
+    - agoda                # Bangkok (yearly cooperative internship program)
+    - xendit               # Jakarta, Manila, Kuala Lumpur, Singapore
+    - bybit                # Hong Kong, Kuala Lumpur, Dubai
+    - stone                # Brazil
+    - clara                # Mexico, Brazil
+    - quintoandar          # Brazil
+    - ebanx                # Brazil, Argentina
+    - wizeline             # Mexico, LatAm
+  lever:
+    - lalamove             # Hong Kong + SE Asia
+    - ninjavan             # Singapore + SE Asia
+    - kavak                # Mexico, Brazil
+  ashby:
+    - thndr                # Gulf: Riyadh, Cairo
+    - airwallex            # Singapore, Hong Kong, Abu Dhabi, São Paulo
+    - nubank               # Brazil, Mexico, Colombia (posts "estágio" programs)
+    - belvo                # Mexico, Brazil
+    - addi                 # Colombia
+  workday: ["nvidia.wd5/NVIDIAExternalCareerSite"]
+  smartrecruiters: []       # e.g. BoschGroup
+  workable:                 # e.g. huggingface
+    - salla                # Gulf: Saudi Arabia
+    - foodics              # Gulf: Saudi Arabia, UAE
+    - platzi               # Colombia, Mexico
+  recruitee: []             # e.g. bunq
+  personio: []

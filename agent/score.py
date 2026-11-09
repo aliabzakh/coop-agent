@@ -1,0 +1,246 @@
+"""Decide whether a posting fits, and how early to apply to it."""
+import re
+import time
+
+CA = r"\b(ON|BC|QC|AB|MB|SK|NS|NB|NL|PE|Canada|Toronto|Waterloo|Vancouver|Montr[eé]al|Ottawa|Calgary|Kitchener|Markham|Mississauga|Edmonton)\b"
+US_STATES = r",\s*(A[LKZR]|C[AOT]|D[EC]|FL|GA|HI|I[ADLN]|K[SY]|LA|M[ADEINOST]|N[CDEHJMVY]|O[HKR]|PA|RI|S[CD]|T[NX]|UT|V[AT]|W[AIVY])\b|United States|\bUSA?\b|New York|San Francisco|Seattle"
+US_NAMES = (r"^(NYC|SF|LA|South SF|Bay Area|Silicon Valley|Alabama|Alaska|Arizona|Arkansas|California|Colorado|"
+            r"Connecticut|Delaware|Florida|Georgia|Hawaii|Idaho|Illinois|Indiana|Iowa|Kansas|Kentucky|Louisiana|Maine|"
+            r"Maryland|Massachusetts|Michigan|Minnesota|Mississippi|Missouri|Montana|Nebraska|Nevada|New Hampshire|"
+            r"New Jersey|New Mexico|North Carolina|North Dakota|Ohio|Oklahoma|Oregon|Pennsylvania|Rhode Island|"
+            r"South Carolina|South Dakota|Tennessee|Texas|Utah|Vermont|Virginia|Washington|West Virginia|Wisconsin|"
+            r"Wyoming)$")
+US_FULL = ",\\s*" + US_NAMES[1:-1].replace("NYC|SF|LA|South SF|Bay Area|Silicon Valley|", "") + r"\b"  # "Albuquerque, New Mexico"
+EUROPE = (r"\b(UK|United Kingdom|England|Scotland|Wales|Northern Ireland|London|Edinburgh|Manchester|Bristol|Ireland|"
+          r"Dublin|Cork|Galway|Germany|Deutschland|Berlin|Munich|München|Hamburg|Frankfurt|Cologne|Köln|Stuttgart|"
+          r"Düsseldorf|Karlsruhe|Netherlands|Amsterdam|Rotterdam|Eindhoven|Utrecht|Delft|The Hague|France|Paris|Lyon|"
+          r"Toulouse|Grenoble|Switzerland|Zurich|Zürich|Geneva|Basel|Lausanne|Spain|Madrid|Barcelona|Italy|Milan|"
+          r"Rome|Turin|Portugal|Lisbon|Porto|Belgium|Brussels|Leuven|Austria|Vienna|Wien|Sweden|Stockholm|Gothenburg|"
+          r"Lund|Denmark|Copenhagen|Norway|Oslo|Finland|Helsinki|Espoo|Poland|Warsaw|Kraków|Krakow|Wrocław|Czechia|"
+          r"Czech Republic|Prague|Brno|Romania|Bucharest|Hungary|Budapest|Greece|Athens|Estonia|Tallinn|Luxembourg|"
+          r"Europe|EMEA)\b")
+# A European country code after a region code ("München, BY, DE", "Paris, IDF, FR").
+EU_CODE = r",\s*[A-Z]{1,3},\s*(DE|FR|GB|UK|IE|NL|CH|AT|ES|IT|SE|DK|NO|FI|PL|BE|PT|CZ|RO|HU|GR|LU)\s*(,\s*\d{4,5})?$"
+DUTCH = r"Netherlands|Amsterdam|Rotterdam|Eindhoven|Utrecht|Delft|The Hague"  # "NL" there isn't Newfoundland
+
+# Checked before Canada/US, so only names that can't be a US/Canadian place
+# (no "Lima" - Lima, OH; "Mexico" but not "New Mexico"; no bare ", IN"/", CO" codes).
+REGIONS = [
+    ("Hong Kong", r"\bHong Kong\b|\bKowloon\b|\bHK\b|\bHKSAR\b"),
+    ("Singapore", r"\bSingapore\b|,\s*SG$|^SG$"),
+    ("Gulf", r"\b(UAE|U\.A\.E\.|United Arab Emirates|Dubai|Abu Dhabi|Sharjah|Saudi|KSA|Riyadh|Jeddah|Jedda|Dammam|"
+             r"Khobar|Dhahran|Thuwal|NEOM|Makkah|Mecca|Madinah|Medina, Saudi|Qatar|Doha|Bahrain|Manama|Kuwait|"
+             r"Oman|Muscat)\b|,\s*(AE|SA|QA|BH|KW|OM)$"),
+    ("Latin America", r"(?<!New )\bMexico\b|\bMéxico\b|\bCDMX\b|\b(Guadalajara|Monterrey|Tijuana|Quer[ée]taro|Puebla|"
+                      r"Brazil|Brasil|S[ãa]o Paulo|Rio de Janeiro|Campinas|Belo Horizonte|Curitiba|Florian[óo]polis|"
+                      r"Porto Alegre|Recife|Argentina|Buenos Aires|Chile|Colombia|Bogot[áa]|Medell[íi]n|Per[úu]|"
+                      r"Uruguay|Montevideo|Costa Rica|Heredia|Ecuador|Quito|Guayaquil|Guatemala|Panam[áa]|"
+                      r"Dominican Republic|LATAM|Latin America)\b|,\s*(MX|BR|CL|UY|CR)$"),
+    ("Asia", r"\b(China|Beijing|Shanghai|Shenzhen|Hangzhou|Guangzhou|Chengdu|Suzhou|Nanjing|Wuhan|Taiwan|Taipei|"
+             r"Hsinchu|Taichung|Japan|Tokyo|Osaka|Kyoto|Yokohama|Korea|Seoul|Pangyo|India|Bengaluru|Bangalore|"
+             r"Hyderabad|Pune|Chennai|Mumbai|Gurugram|Gurgaon|Noida|New Delhi|Kolkata|Ahmedabad|Malaysia|"
+             r"Kuala Lumpur|Penang|Bayan Lepas|Bayan Baru|Cyberjaya|Johor|Philippines|Manila|Makati|Taguig|Cebu|"
+             r"Vietnam|Viet Nam|Hanoi|Ho Chi Minh|Da Nang|Thailand|Bangkok|Indonesia|Jakarta|Bandung|Macau|"
+             r"Sri Lanka|Colombo|APAC|Asia[- ]Pacific|Asia)\b|,\s*(CN|TW|JP|KR|MY|TH|VN|PH)$"),
+]
+
+
+def countries(locations):
+    """Regions a posting is in: Canada, United States, Europe, Hong Kong, Singapore, Asia (the rest),
+    Gulf, Latin America, Remote, or Other (anywhere else)."""
+    out = set()
+    for loc in locations or []:
+        loc = (loc or "").strip()
+        if not loc:
+            continue
+        if re.search(r"remote", loc, re.I):
+            out.add("Remote")
+        region = next((name for name, pat in REGIONS if re.search(pat, loc)), None)
+        if region:
+            out.add(region)
+        elif re.search(EU_CODE, loc):          # "München, BY, DE": DE is Germany here, not Delaware
+            out.add("Europe")
+        elif re.search(CA, loc) and not re.search(DUTCH, loc):
+            out.add("Canada")
+        elif re.search(US_STATES, loc) or re.match(US_NAMES, loc, re.I) or re.search(US_FULL, loc):
+            out.add("United States")
+        elif re.search(EUROPE, loc):
+            out.add("Europe")
+        elif not re.search(r"remote", loc, re.I):
+            out.add("Other")
+    return out
+
+
+def needs_review(job, t):
+    """True when a posting is only in a region you collect but approve by hand (review_countries)."""
+    cs = countries(job.get("locations"))
+    review = set(t.get("review_countries") or [])
+    return bool(cs & review) and not (cs & set(t.get("countries", [])))  # "Remote, UK" still needs approval
+
+
+CITIZEN_ONLY = re.compile(
+    r"(u\.?s\.? (citizen|person)s? (only|is required|are required|status (is )?required))|"
+    r"(must be (a )?u\.?s\.? (citizen|person))|itar|active (security )?clearance|green card holders? only", re.I)
+DEGREE_ONLY = re.compile(r"(currently (enrolled|pursuing)( in)? an? (ph\.?d|master'?s|graduate)( degree)?( program)?)", re.I)
+
+
+LANGS = {
+    "Mandarin": "Chinese", "Chinese": "Chinese", "Cantonese": "Chinese", "Putonghua": "Chinese", "HSK": "Chinese",
+    "Japanese": "Japanese", "JLPT": "Japanese", "Korean": "Korean", "TOPIK": "Korean", "Vietnamese": "Vietnamese",
+    "Thai": "Thai", "Bahasa": "Malay/Indonesian", "Indonesian": "Malay/Indonesian", "Malay": "Malay/Indonesian",
+    "Tagalog": "Filipino", "Filipino": "Filipino", "Hindi": "Hindi", "Tamil": "Tamil", "Portuguese": "Portuguese",
+    "Spanish": "Spanish", "French": "French", "German": "German", "Dutch": "Dutch", "Italian": "Italian",
+    "Polish": "Polish", "Czech": "Czech", "Swedish": "Swedish", "Danish": "Danish", "Norwegian": "Norwegian",
+    "Finnish": "Finnish", "Hebrew": "Hebrew", "Turkish": "Turkish", "Russian": "Russian", "Arabic": "Arabic",
+}
+_L = "|".join(LANGS)
+NEEDS_LANG = [
+    re.compile(rf"(fluen\w*|proficien\w*|native|bilingual|business[- ]level|professional working|excellent|strong|"
+               rf"command of|written and (spoken|verbal)|ability to (speak|read|write))[^.\n]{{0,45}}\b({_L})\b", re.I),
+    re.compile(rf"\b({_L})\b[^.\n]{{0,30}}(required|is a must|mandatory|is essential|essential|fluency|proficiency|"
+               rf"speaker|speaking)", re.I),
+    re.compile(r"\b(JLPT|HSK|TOPIK)\b"),
+]
+OPTIONAL = re.compile(r"prefer|a plus|an advantage|advantageous|nice to have|bonus|desirabl|optional|beneficial|"
+                      r"not required|is a bonus|asset", re.I)
+STOPWORDS = {
+    "German": "und mit für die der wir sie ihre unser eine oder auf von bei zur werden kenntnisse",
+    "French": "et avec pour les des nous vous une sur dans votre notre est être stage",
+    "Spanish": "y con para los las nosotros una del por tu nuestro somos experiencia conocimientos",
+    "Portuguese": "e com para os das nós uma você nosso nossa vaga conhecimento estágio são",
+    "Dutch": "en met voor het wij een jij onze zijn ervaring kennis bij",
+    "Italian": "e con per il della noi una sono nostro esperienza conoscenza nella",
+    "Polish": "i z dla jest się oraz nasz twoje doświadczenie znajomość praca",
+}
+STOPWORDS = {k: set(v.split()) for k, v in STOPWORDS.items()}
+ENGLISH = set("the and with for you our we your are will of to in on is be this that an as at by".split())
+SCRIPTS = [("Chinese", r"[一-鿿]"), ("Japanese", r"[぀-ヿ]"), ("Korean", r"[가-힯]"),
+           ("Thai", r"[฀-๿]"), ("Arabic", r"[؀-ۿ]")]
+_spoken = None
+# Internship words that mean the posting itself is written in that language.
+FOREIGN_TITLES = [("German", r"\bpraktik(um|ant\w*)\b|\bwerkstudent\w*|abschlussarbeit|\(w/m/[dx]\)|\(m/w/[dx]\)"),
+                  ("French", r"\bstagiaire\b|\bstage (de|en)\b|\balternan(ce|t)\b"),
+                  ("Portuguese", r"\best[aá]gio\b|\bestagi[aá]ri[oa]\b"),
+                  ("Dutch", r"\bstagiair\b|\bafstudeer")]
+FOREIGN_TITLE = "|".join(p for _, p in FOREIGN_TITLES)
+
+
+def spoken_languages():
+    """Languages listed in profile.yaml -> spoken_languages, e.g. {"English", "Arabic", "Spanish"}."""
+    global _spoken
+    if _spoken is None:
+        from .config import profile
+        _spoken = {re.split(r"[\s(]", s.strip())[0].title() for s in profile().get("spoken_languages") or ["English"]}
+        _spoken.add("English")
+    return _spoken
+
+
+def language_blocker(text):
+    """A reason if the posting needs a language you don't speak (or is written in one), else None."""
+    if not text:
+        return None
+    spoken = spoken_languages()
+    letters = re.findall(r"[^\W\d_]", text)
+    if letters:
+        for lang, pat in SCRIPTS:
+            if lang == "Japanese" and not re.search(pat, text):
+                continue
+            share = len(re.findall(pat, text)) / len(letters)
+            if share > 0.15 and lang not in spoken:
+                return f"posting is written in {lang}"
+    words = re.findall(r"[a-zà-ÿąćęłńóśźż]+", text.lower())
+    if len(words) >= 30:
+        english = sum(w in ENGLISH for w in words)
+        lang, hits = max(((l, sum(w in s for w in words)) for l, s in STOPWORDS.items()), key=lambda x: x[1])
+        if hits >= 8 and hits > 1.5 * english and lang not in spoken:
+            return f"posting is written in {lang}"
+    for sentence in re.split(r"(?<=[.!?\n])\s+", text):
+        if OPTIONAL.search(sentence):
+            continue
+        for pat in NEEDS_LANG:
+            for m in pat.finditer(sentence):
+                need = next((LANGS[g] for g in m.groups() if g in LANGS), None) or \
+                    next((LANGS[k] for k in LANGS if re.search(rf"\b{k}\b", m.group(0), re.I)), None)
+                if need and need not in spoken:
+                    return f"requires {need}"
+    return None
+
+
+def page_blockers(text, job_countries):
+    """Cheap eligibility check on the job page itself. Returns a reason or None."""
+    if not text:
+        return None
+    lang = language_blocker(text)
+    if lang:
+        return lang
+    if "United States" in job_countries and CITIZEN_ONLY.search(text):
+        return "requires US citizenship / US-person status"
+    m = DEGREE_ONLY.search(text)
+    if m and not re.search(r"bachelor|undergrad", text[max(0, m.start() - 200):m.end() + 200], re.I):
+        return "graduate students only"
+    return None
+
+
+def ats_of(url):
+    u = (url or "").lower()
+    for key, name in (("greenhouse", "greenhouse"), ("gh_jid=", "greenhouse"), ("lever.co", "lever"),
+                      ("ashbyhq", "ashby"), ("myworkdayjobs", "workday"), ("icims", "icims"),
+                      ("smartrecruiters", "smartrecruiters"), ("workable", "workable"),
+                      ("recruitee", "recruitee"), ("personio", "personio")):
+        if key in u:
+            return name
+    return "other"
+
+
+def evaluate(job, t):
+    """Return (keep, score, reasons)."""
+    reasons = []
+    title = job.get("title", "")
+    terms = job.get("terms") or []
+    age_days = (time.time() - (job.get("posted") or time.time())) / 86400
+
+    wanted = set(t.get("terms", []))
+    if terms and not any(x in wanted for x in terms):
+        if not (terms == ["N/A"] and age_days <= t.get("untermed_max_age_days", 21)):
+            return False, 0, [f"term {terms}"]
+    for pat in t.get("title_exclude", []):
+        if re.search(pat, title, re.I):
+            return False, 0, [f"title matches /{pat}/"]
+    for pat in t.get("exclude_companies", []):
+        if re.search(pat, job.get("company", ""), re.I):
+            return False, 0, ["company excluded"]
+    if job.get("sponsorship") in t.get("exclude_sponsorship", []):
+        return False, 0, [job["sponsorship"]]
+    if re.search(FOREIGN_TITLE, title, re.I):
+        lang = next((l for l, pat in FOREIGN_TITLES if re.search(pat, title, re.I)), "another language")
+        if lang not in spoken_languages():
+            return False, 0, [f"posting is in {lang}"]
+    lang = language_blocker(f"{title}\n{job.get('jd') or ''}")
+    if lang:
+        return False, 0, [lang]
+    cs = countries(job.get("locations"))
+    allowed = set(t.get("countries", [])) | set(t.get("review_countries") or []) | {"Remote"}
+    if cs and not (cs & allowed):
+        return False, 0, [f"location {job.get('locations')}"]
+
+    weight = t.get("categories", {}).get(job.get("category"), 0.5)
+    if weight <= 0:
+        return False, 0, [f"category {job.get('category')}"]
+
+    score = 10 * weight
+    # Title only: the category name ("AI/ML/Data") would hand every job in it the AI, ML and data boosts.
+    hay = title
+    for pat, pts in (t.get("boost_keywords") or {}).items():
+        if re.search(pat, hay, re.I):
+            score += pts
+            reasons.append(f"+{pts} {pat.split('|')[0]}")
+    if age_days <= t.get("fresh_boost_days", 3):
+        score += 5
+        reasons.append("+5 fresh")
+    if "Canada" in cs:
+        pts = t.get("canada_boost", 1)  # no visa step, and US forms make you answer "needs sponsorship"
+        score += pts
+        reasons.append(f"+{pts} Canada")
+    if ats_of(job.get("url")) in t.get("auto_submit_ats", []):
+        score += 1
+    return True, round(score, 2), reasons

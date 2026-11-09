@@ -1,0 +1,306 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Co-op Agent</title>
+<style>
+:root{--bg:#f7f7f5;--card:#fff;--ink:#1d1d1b;--mute:#6b6b66;--line:#e4e4df;--acc:#2b5fd9;--ok:#1f8a4c;--warn:#b26a00;--bad:#c0392b;--claude:#c15f3c}
+@media (prefers-color-scheme:dark){:root{--bg:#141413;--card:#1e1e1c;--ink:#ecece8;--mute:#9a9a94;--line:#2f2f2c;--acc:#7aa2ff;--ok:#4fc27f;--warn:#e0a040;--bad:#ef6b5b;--claude:#e08a68}}
+*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--ink);font:14px/1.45 -apple-system,BlinkMacSystemFont,"Inter",system-ui,sans-serif}
+main{max-width:1180px;margin:0 auto;padding:20px 16px 60px}
+h1{font-size:20px;margin:0}h2{font-size:15px;margin:28px 0 10px;display:flex;gap:8px;align-items:center;flex-wrap:wrap}
+.top{display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap}
+.tabs{display:flex;gap:4px;margin-top:14px;border-bottom:1px solid var(--line)}
+.tabs button{border:0;border-bottom:2px solid transparent;border-radius:0;background:none;padding:8px 12px;color:var(--mute)}
+.tabs button.on{color:var(--ink);border-bottom-color:var(--acc);font-weight:600}
+.stats{display:flex;gap:10px;flex-wrap:wrap;margin-top:14px}
+.stat{background:var(--card);border:1px solid var(--line);border-radius:10px;padding:10px 14px;min-width:120px}
+.stat b{display:block;font-size:22px}.stat span{color:var(--mute);font-size:12px}
+.card{background:var(--card);border:1px solid var(--line);border-radius:10px;overflow:hidden}
+table{width:100%;border-collapse:collapse}td,th{padding:8px 10px;border-bottom:1px solid var(--line);text-align:left;vertical-align:top}
+th{font-size:12px;color:var(--mute);font-weight:600}tr:last-child td{border-bottom:0}
+a{color:var(--acc);text-decoration:none}a:hover{text-decoration:underline}
+button{font:inherit;border:1px solid var(--line);background:var(--card);color:var(--ink);border-radius:7px;padding:4px 10px;cursor:pointer}
+button:disabled{opacity:.6;cursor:wait}
+button.primary{background:var(--acc);border-color:var(--acc);color:#fff}
+button.claude{border-color:var(--claude);color:var(--claude)}
+input,select,textarea{font:inherit;background:var(--bg);color:var(--ink);border:1px solid var(--line);border-radius:7px;padding:5px 8px;width:100%}
+.pill{font-size:11px;border-radius:99px;padding:1px 8px;border:1px solid var(--line);color:var(--mute);white-space:nowrap}
+.applied{color:var(--ok);border-color:var(--ok)}.needs_you{color:var(--warn);border-color:var(--warn)}.failed{color:var(--bad);border-color:var(--bad)}
+.mute{color:var(--mute);font-size:12px}.count{font-size:12px;color:var(--mute);font-weight:400}
+.empty{padding:14px;color:var(--mute)}.wrap{overflow-x:auto}
+.row{display:flex;gap:6px;flex-wrap:wrap;margin-top:6px}
+.bar{display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin-bottom:10px}
+.bar input{max-width:260px}.bar .chip.on{background:var(--acc);border-color:var(--acc);color:#fff}
+details summary{cursor:pointer;color:var(--acc);font-size:12px}
+details ul{margin:6px 0 0;padding-left:16px;font-size:12px}details li{margin:2px 0}
+.note{font-size:12px;color:var(--mute);margin-top:4px}
+#toast{position:fixed;bottom:18px;left:50%;transform:translateX(-50%);background:var(--ink);color:var(--bg);padding:8px 14px;border-radius:8px;font-size:13px;display:none;max-width:90vw}
+[hidden]{display:none!important}
+.now{display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin-top:14px;padding:10px 14px;background:var(--card);border:1px solid var(--line);border-radius:10px}
+.now .dot{width:9px;height:9px;border-radius:50%;background:var(--mute);flex:none}
+.now .dot.on{background:var(--ok);animation:pulse 1.4s ease-in-out infinite}.now .dot.warn{background:var(--warn)}
+.now .txt{flex:1;min-width:200px}
+@keyframes pulse{50%{opacity:.35}}
+@media (prefers-reduced-motion:reduce){.now .dot.on{animation:none}}
+.ready{color:var(--ok);border-color:var(--ok)}
+</style>
+</head>
+<body><main>
+<div class="top"><h1>Co-op Agent</h1><div><button id="scrape">Scrape now</button></div></div>
+<div class="now" id="nowBar"><span class="dot" id="nowDot"></span><span class="txt" id="nowTxt">Checking on the extension…</span><span id="nowWait"></span></div>
+<nav class="tabs">
+  <button data-tab="today" class="on">Today</button>
+  <button data-tab="history">History</button>
+  <button data-tab="bank">Question bank</button>
+  <button data-tab="letters">Cover letters</button>
+</nav>
+
+<section id="tab-today">
+  <div class="stats" id="stats"></div>
+  <h2>Ready to submit <span class="count" id="rcount"></span></h2>
+  <div class="note" style="margin:-4px 0 10px">Filled and checked by the agent, waiting as tabs in its window. Open one, look it over, press Submit; the confirmation is logged.</div>
+  <div class="card wrap" id="ready"></div>
+  <h2>Needs you <span class="count" id="qcount"></span></h2>
+  <div class="card wrap" id="questions"></div>
+  <div class="card wrap" id="needs" style="margin-top:10px"></div>
+  <h2>Queue <span class="count">top 100 by score</span></h2>
+  <div class="card wrap" id="queue"></div>
+</section>
+
+<section id="tab-history" hidden>
+  <h2>Applications <span class="count" id="hcount"></span></h2>
+  <div class="bar">
+    <input id="hsearch" placeholder="Search company or title">
+    <span id="hchips"></span>
+    <button id="hcsv">Export CSV</button>
+  </div>
+  <div class="card wrap" id="histTable"></div>
+</section>
+
+<section id="tab-bank" hidden>
+  <h2>Question bank <span class="count" id="bcount"></span></h2>
+  <div class="note" style="margin:-4px 0 10px">Every question seen on a form, grouped by wording. Answer a question once here and every later form reuses it.</div>
+  <div class="bar">
+    <input id="bsearch" placeholder="Search questions">
+    <span id="bchips"></span>
+  </div>
+  <div class="card wrap" id="bankTable"></div>
+</section>
+<section id="tab-letters" hidden>
+  <h2>Cover letters <span class="count" id="lcount"></span></h2>
+  <div class="note" style="margin:-4px 0 10px">Claude writes only the opening paragraph (researched once per company); the rest is copied from your paragraph library below. Draft one from any row in the Queue, edit it here, then Approve.</div>
+  <div class="bar">
+    <label class="mute">Word budget <input id="lwords" type="number" min="120" max="500" step="10" style="width:80px"></label>
+    <label class="mute"><input id="lresearch" type="checkbox" style="width:auto"> research the company on the web</label>
+  </div>
+  <div id="letters"></div>
+  <h2>Paragraph library <span class="count" id="libcount"></span></h2>
+  <div class="note" style="margin:-4px 0 10px">Saved in config/letter_blocks.yaml. Every paragraph must be true; letters copy them word for word.</div>
+  <div class="card wrap" id="library"></div>
+</section>
+</main>
+<div id="toast"></div>
+<script>
+const T="__TOKEN__";
+const api=(p,o={})=>fetch(p,{...o,headers:{"X-Agent-Token":T,"Content-Type":"application/json"}}).then(async r=>{const j=await r.json().catch(()=>({}));if(!r.ok)throw new Error(j.detail||r.status);return j});
+const esc=s=>String(s??"").replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
+const ago=t=>{if(!t)return"";const d=(Date.now()/1e3-t)/3600;return d<1?Math.round(d*60)+"m":d<48?Math.round(d)+"h":Math.round(d/24)+"d"};
+const day=t=>t?new Date(t*1000).toLocaleDateString(undefined,{month:"short",day:"numeric",year:"numeric"}):"";
+const toast=(m,ms=3500)=>{toastEl.textContent=m;toastEl.style.display="block";clearTimeout(toast.t);toast.t=setTimeout(()=>toastEl.style.display="none",ms)};
+const toastEl=document.getElementById("toast");
+const store={get:k=>{try{return localStorage.getItem(k)}catch(e){return null}},set:(k,v)=>{try{localStorage.setItem(k,v)}catch(e){}}};
+
+// ---------------------------------------------------------------- tabs
+let tab=store.get("tab")||"today";
+function show(t){tab=t;store.set("tab",t);document.querySelectorAll(".tabs button").forEach(b=>b.classList.toggle("on",b.dataset.tab===t));
+  for(const s of ["today","history","bank","letters"])document.getElementById("tab-"+s).hidden=s!==t;
+  ({today:loadToday,history:loadHistory,bank:loadBank,letters:loadLetters})[t]()}
+document.querySelectorAll(".tabs button").forEach(b=>b.onclick=()=>show(b.dataset.tab));
+
+// ---------------------------------------------------------------- Claude buttons (shared)
+// The answer box for a question has id "a<id>"; data on the buttons says which question.
+async function suggestFor(btn,body,boxId){
+  const box=document.getElementById(boxId);btn.disabled=true;const old=btn.textContent;btn.textContent="Researching…";
+  try{const r=await api("/api/suggest",{method:"POST",body:JSON.stringify(body)});
+    if(box.tagName==="SELECT"){const o=[...box.options].find(o=>o.text===r.answer);if(o)box.value=o.value;else toast("Claude suggested: "+r.answer,8000)}
+    else box.value=r.answer;
+    if(/^NEEDS YOU/.test(r.answer))toast("Claude needs a fact only you know: "+r.answer.replace(/^NEEDS YOU:\s*/,""),8000);
+    else toast("Suggestion filled in. Check it, then Save.")}
+  catch(e){toast("Suggest failed: "+e.message,6000)}
+  btn.disabled=false;btn.textContent=old}
+async function openClaude(body){
+  const w=window.open("about:blank","_blank");   // open now, while the click still counts as a user action
+  try{const r=await api("/api/claude_prompt",{method:"POST",body:JSON.stringify(body)});
+    let copied=false;try{await navigator.clipboard.writeText(r.context);copied=true}catch(e){}
+    const url="https://claude.ai/new?q="+encodeURIComponent(r.short);
+    if(w)w.location=url;else window.open(url,"_blank");
+    toast(copied?"Opened Claude. Your profile + résumé are on the clipboard: paste them with ⌘V.":"Opened Claude. Copy your profile from config/profile.yaml if it asks.",7000)}
+  catch(e){if(w)w.close();toast("Couldn't open Claude: "+e.message,6000)}}
+const qBodies={};   // id -> request body for the two Claude endpoints
+function claudeButtons(key,boxId){return `<div class="row"><button class="claude" onclick="suggestFor(this,qBodies['${key}'],'${boxId}')" title="Claude looks up the company and drafts a short answer from your profile">✦ Suggest</button><button onclick="openClaude(qBodies['${key}'])" title="Open a new claude.ai chat with this question">Ask in Claude ↗</button></div>`}
+
+// ---------------------------------------------------------------- Today
+async function loadToday(){
+  const d=await api("/api/dashboard");
+  const j=d.jobs||{};
+  stats.innerHTML=[["Today",d.today],["This week",d.week],["Queued",j.queued||0],["Ready to submit",(j.ready||0)],["Needs you",(j.needs_you||0)],["Applied total",j.applied||0],["Filtered out",j.filtered||0]]
+    .map(([k,v])=>`<div class="stat"><b>${v}</b><span>${k}</span></div>`).join("");
+  qcount.textContent=d.questions.length?`${d.questions.length} question(s)`:"";
+  questions.innerHTML=d.questions.length?`<table><tr><th>Question</th><th style="width:44%">Your answer (saved for every future form)</th><th></th></tr>`+
+    d.questions.map(q=>{const opts=(q.options||[]).filter(Boolean);qBodies["q"+q.id]={question_id:q.id};
+      const input=opts.length?`<select id="a${q.id}">${opts.map(o=>`<option>${esc(o)}</option>`).join("")}</select>`:`<textarea id="a${q.id}" rows="2"></textarea>`;
+      return `<tr><td>${esc(q.label)}<div class="mute"><a href="${esc(q.url)}" target="_blank">${esc(q.company)} · ${esc(q.title)}</a></div></td><td>${input}${claudeButtons("q"+q.id,"a"+q.id)}</td><td><button class="primary" onclick="ans(${q.id})">Save</button></td></tr>`}).join("")+"</table>"
+    :`<div class="empty">No open questions.</div>`;
+  rcount.textContent=d.ready.length?`${d.ready.length} job(s)`:"";
+  ready.innerHTML=d.ready.length?`<table><tr><th>Job</th><th>Agent's note</th><th>Waiting</th><th></th></tr>`+d.ready.map(x=>
+    `<tr><td><a href="${esc(x.url)}" target="_blank">${esc(x.company)} · ${esc(x.title)}</a></td><td class="mute">${esc(x.note)}</td><td class="mute">${ago(x.updated)}</td>
+     <td style="white-space:nowrap"><button class="primary" onclick="openTab('${esc(x.id)}','${esc(x.url)}')">Open tab</button> <button onclick="setS('${x.id}','applied')">I applied</button> <button onclick="setS('${x.id}','queued')">Redo</button> <button onclick="setS('${x.id}','skipped')">Skip</button></td></tr>`).join("")+"</table>"
+    :`<div class="empty">Nothing waiting. Hard applications the agent fills land here for you to submit.</div>`;
+  needs.innerHTML=d.needs.length?`<table><tr><th>Job</th><th>Why</th><th></th></tr>`+d.needs.map(x=>
+    `<tr><td><a href="${esc(x.url)}" target="_blank">${esc(x.company)} · ${esc(x.title)}</a></td><td class="mute">${esc(x.note)}</td>
+     <td style="white-space:nowrap">${isParked(x.id)?`<button class="primary" onclick="openTab('${esc(x.id)}','${esc(x.url)}')">Open tab</button> `:""}<button onclick="setS('${x.id}','queued')">Retry</button> <button onclick="setS('${x.id}','applied')">I applied</button> <button onclick="setS('${x.id}','skipped')">Skip</button></td></tr>`).join("")+"</table>"
+    :`<div class="empty">Nothing blocked.</div>`;
+  queue.innerHTML=d.queue.length?`<table><tr><th>Score</th><th>Job</th><th>Where</th><th>ATS</th><th>Posted</th><th></th></tr>`+d.queue.map(x=>
+    `<tr><td>${x.score}</td><td><a href="${esc(x.url)}" target="_blank">${esc(x.company)} · ${esc(x.title)}</a><div class="mute">${esc(x.reasons)}</div></td>
+     <td class="mute">${esc((x.locations||[]).slice(0,2).join("; "))}</td><td><span class="pill">${esc(x.ats)}</span></td><td class="mute">${ago(x.posted)}</td>
+     <td style="white-space:nowrap">${x.status==="new"?`<button onclick="setS('${x.id}','queued')">Approve</button> `:""}<button onclick="setS('${x.id}','skipped')">Skip</button> <button class="claude" onclick="draftLetter('${x.id}',this)">Cover letter</button></td></tr>`).join("")+"</table>"
+    :`<div class="empty">Queue is empty. Hit "Scrape now".</div>`;
+}
+// ---------------------------------------------------------------- live activity from the extension
+let ACT={};
+const nowDot=document.getElementById("nowDot"),nowTxt=document.getElementById("nowTxt"),nowWait=document.getElementById("nowWait");
+const isParked=id=>(ACT.parked||[]).some(p=>p.job_id===id);
+async function pollActivity(){try{ACT=await api("/api/activity")}catch(e){ACT={}}drawNow()}
+function drawNow(){
+  const a=ACT;let t,cls="";
+  if(!a.at)t="The extension hasn't checked in since the server started. Open its popup and press Start.";
+  else if(a.stale){t="No word from the extension for a while. Is Chrome open?";cls="warn"}
+  else if(!a.running)t="Stopped. Press Start in the extension popup.";
+  else{t=a.text||"Running";cls="on";if(!(a.job&&a.job.id)&&a.next_at>Date.now())t+=` · next job in ${Math.ceil((a.next_at-Date.now())/1000)}s`}
+  nowDot.className="dot "+cls;nowTxt.textContent=t;
+  const n=(a.parked||[]).length;
+  nowWait.innerHTML=n?`<b>${n}</b> waiting in the agent window <button onclick="showWin()">Show window</button>`:"";
+}
+function ext(msg){return new Promise(r=>{try{if(!ACT.ext_id||!window.chrome||!chrome.runtime)return r({});chrome.runtime.sendMessage(ACT.ext_id,msg,res=>r(res||{}))}catch(e){r({})}})}
+async function openTab(id,url){const r=await ext({type:"focus_job",job_id:id});if(!r.ok){window.open(url,"_blank");toast("That tab is gone (browser restarted?), so the posting opened in a new tab.",5000)}}
+async function showWin(){const r=await ext({type:"show_window"});if(!r.ok)toast("Reload the extension once so the dashboard can talk to it.",5000)}
+pollActivity();setInterval(pollActivity,2000);setInterval(drawNow,1000);
+setInterval(()=>{if(tab==="today"&&!document.activeElement?.matches("textarea,input,select"))loadToday()},20000);
+
+async function ans(id){const v=document.getElementById("a"+id).value.trim();if(!v||/^NEEDS YOU/.test(v))return toast("Write your answer first.");await api("/api/answer",{method:"POST",body:JSON.stringify({id,answer:v})});toast("Saved. It's reused on every future form.");loadToday()}
+async function setS(id,s){await api(`/api/jobs/${id}/status`,{method:"POST",body:JSON.stringify({status:s})});(tab==="history"?loadHistory:loadToday)()}
+
+// ---------------------------------------------------------------- History
+let H=[],hFilter=store.get("hFilter")||"applied";
+const HF=[["applied","Applied"],["ready","Ready to submit"],["needs_you","Needs you"],["skipped","Skipped"],["failed","Failed"],["all","All"]];
+async function loadHistory(){H=(await api("/api/history")).rows;drawHistory()}
+function drawHistory(){
+  const q=hsearch.value.trim().toLowerCase();
+  const counts=Object.fromEntries(HF.map(([k])=>[k,k==="all"?H.length:H.filter(r=>(r.status||r.job_status)===k).length]));
+  hchips.innerHTML=HF.map(([k,l])=>`<button class="chip ${k===hFilter?"on":""}" onclick="hFilter='${k}';store.set('hFilter','${k}');drawHistory()">${l} ${counts[k]}</button>`).join(" ");
+  const rows=H.filter(r=>(hFilter==="all"||(r.status||r.job_status)===hFilter)&&(!q||`${r.company} ${r.title}`.toLowerCase().includes(q)));
+  hcount.textContent=`${counts.applied} applied · ${H.length} tried`;
+  histTable.innerHTML=rows.length?`<table><tr><th>Date</th><th>Job</th><th>Where</th><th>Status</th><th>Files</th><th>What was sent</th></tr>`+rows.map(r=>{
+    const st=r.status||r.job_status;
+    const files=[r.has_resume?`<a href="/files/${esc(r.job_id)}/resume?t=${T}" target="_blank">résumé</a>`:"",r.has_cover?`<a href="/files/${esc(r.job_id)}/cover?t=${T}" target="_blank">cover letter</a>`:"",r.screenshot?`<a href="/shots/${esc(r.screenshot)}?t=${T}" target="_blank">screenshot</a>`:""].filter(Boolean).join(" · ");
+    const sent=(r.answers||[]).filter(a=>a.a&&a.a!=="__RESUME__");
+    return `<tr><td class="mute" style="white-space:nowrap">${day(r.finished)}</td>
+      <td><a href="${esc(r.url)}" target="_blank">${esc(r.company)} · ${esc(r.title)}</a><div class="mute">${esc(r.ats||"")}${r.mode?" · "+esc(r.mode)+" mode":""}${r.attempts>1?" · "+r.attempts+" attempts":""}</div></td>
+      <td class="mute">${esc((r.locations||[]).slice(0,2).join("; "))}</td>
+      <td><span class="pill ${esc(st)}">${esc(st==="needs_you"?"needs you":st)}</span>${r.confirmed?` <span class="pill applied">email ✓</span>`:""}${r.notes?`<div class="mute">${esc(r.notes)}</div>`:""}
+        ${(st==="needs_you"||st==="ready")?`<div class="row"><button onclick="setS('${esc(r.job_id)}','applied')">I applied</button></div>`:""}</td>
+      <td class="mute">${files||"–"}</td>
+      <td>${sent.length?`<details><summary>${sent.length} answers</summary><ul>${sent.map(a=>`<li><b>${esc(a.q.slice(0,90))}</b>: ${esc(String(a.a).slice(0,160))}</li>`).join("")}</ul></details>`:'<span class="mute">–</span>'}</td></tr>`}).join("")+"</table>"
+    :`<div class="empty">Nothing here yet.</div>`;
+}
+hsearch.oninput=drawHistory;
+hcsv.onclick=()=>{const cols=["date","company","title","locations","ats","status","email_confirmed","url"];
+  const lines=[cols.join(",")].concat(H.map(r=>[day(r.finished),r.company,r.title,(r.locations||[]).join("; "),r.ats,r.status||r.job_status,r.confirmed?"yes":"",r.url].map(v=>'"'+String(v??"").replace(/"/g,'""')+'"').join(",")));
+  const a=document.createElement("a");a.href=URL.createObjectURL(new Blob([lines.join("\n")],{type:"text/csv"}));a.download="applications.csv";a.click()};
+
+// ---------------------------------------------------------------- Question bank
+let B=[],bFilter=store.get("bFilter")||"gaps";
+const BF=[["gaps","Needs an answer"],["saved","Your saved answers"],["all","All"]];
+const isGap=r=>!r.saved&&/needs you|model/.test(r.handled_by||"")&&r.required;
+async function loadBank(){B=(await api("/api/catalog")).rows;drawBank()}
+function drawBank(){
+  const q=bsearch.value.trim().toLowerCase();
+  const counts={gaps:B.filter(isGap).length,saved:B.filter(r=>r.saved).length,all:B.length};
+  bchips.innerHTML=BF.map(([k,l])=>`<button class="chip ${k===bFilter?"on":""}" onclick="bFilter='${k}';store.set('bFilter','${k}');drawBank()">${l} ${counts[k]}</button>`).join(" ");
+  bcount.textContent=`${B.length} question types · ${counts.gaps} still need an answer`;
+  const rows=B.filter(r=>(bFilter==="all"||(bFilter==="gaps"?isGap(r):r.saved))&&(!q||r.label.toLowerCase().includes(q))).slice(0,250);
+  bankTable.innerHTML=rows.length?`<table><tr><th style="width:38%">Question</th><th>Seen</th><th>Answered by</th><th style="width:36%">Answer</th></tr>`+rows.map((r,i)=>{
+    const opts=(r.options||[]).filter(o=>o&&!/^(select|choose|--)/i.test(o));const k="b"+i;qBodies[k]={label:r.label,options:opts};
+    const val=r.saved||"";
+    const input=opts.length&&opts.length<=40?`<select id="${k}"><option value="">Choose…</option>${opts.map(o=>`<option ${o===val?"selected":""}>${esc(o)}</option>`).join("")}</select>`:`<textarea id="${k}" rows="2">${esc(val)}</textarea>`;
+    const editable=isGap(r)||r.saved;
+    return `<tr><td>${esc(r.label)}<div class="mute">${esc(r.field_type)}${r.required?" · required":""}${opts.length?" · "+opts.length+" options":""} · ${esc((r.companies||[]).slice(0,4).join(", "))}${(r.companies||[]).length>4?"…":""}</div></td>
+      <td>${r.seen}</td><td class="mute">${esc(r.handled_by)}</td>
+      <td>${editable?`${input}${claudeButtons(k,k)}<div class="row"><button class="primary" onclick="saveBank(${i})">Save for all forms</button></div>`
+        :`<span class="mute">${esc(String(r.sample_answer??"").slice(0,140))}</span>`}</td></tr>`}).join("")+"</table>"
+    :`<div class="empty">${bFilter==="gaps"?"Every required question has an answer. 🎉":"No questions yet. Run: python -m agent harvest"}</div>`;
+  bankTable._rows=rows;
+}
+async function saveBank(i){const r=bankTable._rows[i];const v=document.getElementById("b"+i).value.trim();if(!v||/^NEEDS YOU/.test(v))return toast("Write your answer first.");
+  await api("/api/bank",{method:"POST",body:JSON.stringify({label:r.label,answer:v})});toast("Saved. Forms asking this will use it.");loadBank()}
+bsearch.oninput=drawBank;
+
+// ---------------------------------------------------------------- Cover letters
+let LS={letters:[],blocks:[],settings:{}};
+const wordsOf=t=>(String(t||"").match(/\b[\w'’-]+\b/g)||[]).length;
+async function loadLetters(){LS=await api("/api/letters");
+  if(!lwords.value)lwords.value=store.get("lwords")||LS.settings.words||250;
+  lresearch.checked=(store.get("lresearch")??String(LS.settings.research))!=="false";
+  drawLetters();drawLibrary()}
+lwords.onchange=()=>store.set("lwords",lwords.value);lresearch.onchange=()=>store.set("lresearch",String(lresearch.checked));
+async function draftLetter(jobId,btn,fresh=false){
+  const old=btn&&btn.textContent;if(btn){btn.disabled=true;btn.textContent="Drafting…"}
+  try{await api("/api/letters/draft",{method:"POST",body:JSON.stringify({job_id:jobId,words:+(lwords.value||store.get("lwords")||0),research:store.get("lresearch")!=="false",fresh})});
+    toast("Draft ready in the Cover letters tab.");if(tab==="letters")loadLetters();else show("letters")}
+  catch(e){toast("Couldn't draft: "+e.message,7000)}
+  if(btn){btn.disabled=false;btn.textContent=old}}
+function drawLetters(){
+  const L=LS.letters;lcount.textContent=L.length?`${L.length} drafts · ${L.filter(l=>l.status==="approved").length} approved`:"";
+  letters.innerHTML=L.length?L.map((l,i)=>`<div class="card" style="padding:12px;margin-bottom:10px">
+    <div class="top"><div><b>${esc(l.company)}</b> · ${esc(l.title)} <span class="pill ${l.status==="approved"?"applied":""}">${esc(l.status)}</span></div>
+      <div class="mute"><span id="lw${i}">${l.words}</span> / ${l.budget} words${l.researched?" · researched":""}${l.reused_notes?" · reused saved company notes":""}${l.edited?" · edited by you":""}</div></div>
+    <textarea id="lt${i}" rows="12" style="margin-top:8px" oninput="document.getElementById('lw${i}').textContent=wordsOf(this.value)">${esc(l.text)}</textarea>
+    <div class="note">Paragraphs from your library: ${esc((l.body||[]).join(", ")||"none")} · closing: ${esc(l.closing||"none")}</div>
+    <div class="row">
+      <button class="primary" onclick="saveLetter(${i},'approved')">Approve</button>
+      <button onclick="saveLetter(${i})">Save edits</button>
+      <button onclick="draftLetter('${esc(l.job_id)}',this,true)">Redraft (research again)</button>
+      <a href="/files/${esc(l.job_id)}/cover?t=${T}" target="_blank"><button>View PDF</button></a>
+      <button onclick="toLibrary(${i})" title="Select a paragraph in the box first">Save selected text to library</button>
+      ${l.url?`<a href="${esc(l.url)}" target="_blank" class="mute" style="align-self:center">job posting</a>`:""}
+    </div></div>`).join(""):`<div class="card empty">No drafts yet. Use "Cover letter" on a job in the Today tab's queue.</div>`}
+async function saveLetter(i,status=""){const l=LS.letters[i];const text=document.getElementById("lt"+i).value;
+  try{await api("/api/letters/save",{method:"POST",body:JSON.stringify({job_id:l.job_id,text,status})});toast(status?"Approved. This version is what gets uploaded.":"Saved; PDF updated.");loadLetters()}
+  catch(e){toast("Save failed: "+e.message,6000)}}
+async function toLibrary(i){const ta=document.getElementById("lt"+i);const sel=ta.value.slice(ta.selectionStart,ta.selectionEnd).trim();
+  if(wordsOf(sel)<8)return toast("Select a paragraph in the letter first (at least a sentence).");
+  const title=prompt("Short title for this paragraph (e.g. 'Why robotics'):");if(!title)return;
+  await api("/api/blocks",{method:"POST",body:JSON.stringify({title,text:sel,kind:"body",tags:[]})});toast("Added to your library; future letters can reuse it.");loadLetters()}
+function drawLibrary(){
+  const B=LS.blocks;libcount.textContent=`${B.length} paragraphs`;
+  library.innerHTML=`<table><tr><th style="width:24%">Paragraph</th><th>Text</th><th></th></tr>`+B.map((b,i)=>`<tr>
+    <td><input id="bt${i}" value="${esc(b.title)}"><div class="row"><select id="bk${i}" style="width:auto"><option ${b.kind!=="closing"?"selected":""}>body</option><option ${b.kind==="closing"?"selected":""}>closing</option></select></div>
+      <input id="bg${i}" value="${esc((b.tags||[]).join(", "))}" placeholder="tags" style="margin-top:6px"><div class="mute">${esc(b.key)} · ${wordsOf(b.text)} words</div></td>
+    <td><textarea id="bx${i}" rows="5">${esc(b.text)}</textarea></td>
+    <td style="white-space:nowrap"><button class="primary" onclick="saveBlock(${i})">Save</button> <button onclick="delBlock(${i})">Delete</button></td></tr>`).join("")+
+    `<tr><td><input id="btn" placeholder="New paragraph title"><div class="row"><select id="bkn" style="width:auto"><option>body</option><option>closing</option></select></div><input id="bgn" placeholder="tags, comma separated" style="margin-top:6px"></td>
+     <td><textarea id="bxn" rows="4" placeholder="Write a true paragraph about something you've done"></textarea></td><td><button class="primary" onclick="saveBlock('n')">Add</button></td></tr></table>`}
+async function saveBlock(i){const g=id=>document.getElementById(id+i).value;const b=i==="n"?{}:LS.blocks[i];
+  const body={key:b.key||"",title:g("bt"),text:g("bx"),kind:g("bk"),tags:g("bg").split(",").map(x=>x.trim()).filter(Boolean)};
+  if(!body.text.trim())return toast("Write the paragraph first.");
+  await api("/api/blocks",{method:"POST",body:JSON.stringify(body)});toast("Library saved.");loadLetters()}
+async function delBlock(i){const b=LS.blocks[i];if(!confirm(`Delete "${b.title}" from your library?`))return;
+  await api("/api/blocks/"+encodeURIComponent(b.key),{method:"DELETE"});loadLetters()}
+
+scrape.onclick=async()=>{scrape.disabled=true;scrape.textContent="Scraping…";const r=await api("/api/scrape",{method:"POST"});scrape.textContent=`+${r.queued} queued`;scrape.disabled=false;loadToday()};
+// Auto-refresh the Today tab, but never while you're typing or have an unsaved answer in a box.
+const dirty=()=>[...document.querySelectorAll("#tab-today textarea, #tab-today select")].some(el=>el===document.activeElement||(el.tagName==="TEXTAREA"&&el.value.trim()));
+show(tab);setInterval(()=>tab==="today"&&!dirty()&&loadToday(),30000);
+</script>
+</body></html>

@@ -1,0 +1,516 @@
+"""Local server the Chrome extension talks to. Binds to 127.0.0.1 only."""
+import base64
+import json
+import random
+import threading
+import time
+
+from fastapi import Depends, FastAPI, Header, HTTPException
+from fastapi.responses import FileResponse, HTMLResponse
+from pydantic import BaseModel
+
+from . import answers, db, gmail_codes, scrape, tailor
+from .config import DATA, ROOT, targets, token
+from .score import countries, evaluate, page_blockers
+
+app = FastAPI(title="co-op agent")
+TOKEN = token()
+
+
+def auth(x_agent_token: str = Header(default="")):
+    if x_agent_token != TOKEN:
+        raise HTTPException(401, "bad token: pair the extension with the token printed by `serve`")
+
+
+# ---------------------------------------------------------------- queue
+def _counts():
+    day_start = int(time.mktime(time.localtime()[:3] + (0, 0, 0, 0, 0, -1)))
+    with db.conn() as c:
+        today = c.execute("SELECT COUNT(*) FROM applications WHERE status='applied' AND finished>=?", (day_start,)).fetchone()[0]
+        by_status = dict(c.execute("SELECT status, COUNT(*) FROM jobs GROUP BY status").fetchall())
+        week = c.execute("SELECT COUNT(*) FROM applications WHERE status='applied' AND finished>=?", (db.now() - 7 * 86400,)).fetchone()[0]
+    return today, week, by_status
+
+
+@app.get("/api/status", dependencies=[Depends(auth)])
+def status():
+    t = targets()
+    today, week, by_status = _counts()
+    nav = t.get("navigator") or {}
+    return {"today": today, "week": week, "cap": t["caps"]["per_day"], "jobs": by_status,
+            "pacing": t.get("pacing_seconds", [60, 150]), "auto_submit_ats": t.get("auto_submit_ats", []),
+            "nav_turns": nav.get("max_turns", 14), "park_limit": nav.get("park_limit", 10)}
+
+
+@app.get("/api/next", dependencies=[Depends(auth)])
+def next_job():
+    t = targets()
+    today, _, _ = _counts()
+    if today >= t["caps"]["per_day"]:
+        return {"job": None, "reason": f"daily cap of {t['caps']['per_day']} reached"}
+    with db.conn() as c:
+        # anything left in_progress for 30+ minutes goes back to the queue
+        c.execute("UPDATE jobs SET status='queued' WHERE status='in_progress' AND updated < ?", (db.now() - 1800,))
+        recent = dict(c.execute(
+            "SELECT j.company, COUNT(*) FROM applications a JOIN jobs j ON j.id=a.job_id "
+            "WHERE a.status='applied' AND a.finished>=? GROUP BY j.company", (db.now() - 30 * 86400,)).fetchall())
+        fresh = db.now() - t.get("fresh_boost_days", 3) * 86400
+        rows = c.execute("SELECT * FROM jobs WHERE status='queued' ORDER BY (posted>=?) DESC, score DESC, posted DESC LIMIT 200",
+                         (fresh,)).fetchall()
+    for r in rows:
+        job = db.row(r)
+        keep, _, why = evaluate(job, t)  # filters may have changed since this job was scraped
+        if not keep:
+            db.set_job(job["id"], status="filtered", reasons=", ".join(why))
+            continue
+        if recent.get(job["company"], 0) >= t["caps"]["per_company_per_30_days"]:
+            continue
+        db.set_job(job["id"], status="in_progress")
+        return {"job": {k: job[k] for k in ("id", "company", "title", "url", "ats", "locations")}}
+    return {"job": None, "reason": "queue empty"}
+
+
+# ---------------------------------------------------------------- planning
+class PlanIn(BaseModel):
+    job_id: str
+    url: str = ""
+    page_text: str = ""
+    fields: list[dict]
+
+
+@app.post("/api/plan", dependencies=[Depends(auth)])
+def plan(body: PlanIn):
+    job = db.get_job(body.job_id)
+    if not job and body.url:   # "Fill this page" on a job that isn't in the queue
+        from urllib.parse import urlparse
+        from .score import ats_of
+        with db.conn() as c:
+            c.execute("INSERT OR IGNORE INTO jobs(id,company,title,url,ats,locations,terms,status,posted,source,created,updated) "
+                      "VALUES(?,?,?,?,?,'[]','[]','in_progress',?,'manual',?,?)",
+                      (body.job_id, urlparse(body.url).hostname or "manual", body.job_id, body.url, ats_of(body.url),
+                       db.now(), db.now(), db.now()))
+        job = db.get_job(body.job_id)
+    if not job:
+        raise HTTPException(404, "unknown job")
+    blocker = page_blockers(body.page_text, countries(job.get("locations")))
+    if blocker:
+        db.set_job(job["id"], status="filtered", note=blocker)
+        return {"skip": blocker}
+    if body.page_text and not job.get("jd"):
+        db.set_job(job["id"], jd=body.page_text[:20000])
+        job["jd"] = body.page_text[:20000]
+
+    pdf, note = tailor.tailor(job, job.get("jd") or body.page_text)
+    steps = answers.build_plan(body.fields, job, body.page_text)
+
+    for s in steps:
+        if s["action"] == "upload" and s["value"] == "__COVER__":
+            try:
+                tailor.cover_letter(job, job.get("jd") or body.page_text)
+            except Exception as e:
+                s.update(action="ask", source=f"cover letter needed ({e.__class__.__name__})")
+
+    fields = {f["key"]: f for f in body.fields}
+    by_step = {s["key"]: s for s in steps}
+    for f in body.fields:               # grow the question catalog from every real form
+        s = by_step.get(f["key"])
+        how = "skipped (optional)" if not s else ("needs you" if s["action"] == "ask" else s.get("source", ""))
+        val = None if not s or s["action"] == "ask" else str(s.get("value"))[:300]
+        try:
+            db.catalog_record(f.get("label") or "", f.get("type"), f.get("options"), f.get("required"), job.get("company"), how, val)
+        except Exception as e:
+            print("catalog:", repr(e))
+    asks = [s for s in steps if s["action"] == "ask"]
+    with db.conn() as c:
+        for s in asks:
+            f = fields.get(s["key"], {})
+            if not c.execute("SELECT 1 FROM questions WHERE job_id=? AND label=? AND status='open'", (job["id"], f.get("label"))).fetchone():
+                c.execute("INSERT INTO questions(job_id,label,field_type,options,status,created) VALUES(?,?,?,?, 'open', ?)",
+                          (job["id"], f.get("label"), f.get("type"), json.dumps(f.get("options") or []), db.now()))
+    return {"plan": steps, "resume_note": note, "asks": len(asks), "upload_name": tailor.upload_name()}
+
+
+@app.get("/api/file/{job_id}/{kind}", dependencies=[Depends(auth)])
+def file(job_id: str, kind: str):
+    base = DATA / "resumes" / job_id
+    path = base / "cover" / "resume.pdf" if kind == "cover" else base / "resume.pdf"
+    if not path.exists():
+        path = tailor.master_pdf() if kind == "resume" else None
+    if not path or not path.exists():
+        raise HTTPException(404)
+    return FileResponse(path, media_type="application/pdf")
+
+
+class CodeIn(BaseModel):
+    job_id: str
+    since: int
+    timeout: int = 20      # the page polls repeatedly so the extension worker never idles out
+
+
+@app.post("/api/code", dependencies=[Depends(auth)])
+def code(body: CodeIn):
+    job = db.get_job(body.job_id) or {}
+    return {"code": gmail_codes.wait_for_code(body.since, job.get("company", ""), timeout=min(body.timeout, 25))}
+
+
+class ResultIn(BaseModel):
+    job_id: str
+    status: str            # applied | ready | needs_you | failed | skipped
+    mode: str = ""
+    notes: str = ""
+    screenshot: str = ""   # data URL
+    plan: list = []
+    trace: list = []       # navigator turns
+    started: int = 0
+
+
+@app.post("/api/result", dependencies=[Depends(auth)])
+def result(body: ResultIn):
+    shot = ""
+    if body.screenshot.startswith("data:image"):
+        p = DATA / "screenshots" / f"{body.job_id}-{db.now()}.jpg"
+        p.write_bytes(base64.b64decode(body.screenshot.split(",", 1)[1]))
+        shot = p.name
+    with db.conn() as c:
+        c.execute("INSERT INTO applications(job_id,started,finished,mode,status,plan,resume,screenshot,notes,trace) VALUES(?,?,?,?,?,?,?,?,?,?)",
+                  (body.job_id, body.started or db.now(), db.now(), body.mode, body.status, json.dumps(body.plan),
+                   str(DATA / "resumes" / body.job_id / "resume.pdf"), shot, body.notes[:2000], json.dumps(body.trace)[:200000]))
+    db.set_job(body.job_id, status=body.status, note=body.notes[:500])
+    return {"ok": True}
+
+
+# ---------------------------------------------------------------- navigator (Claude looks at the page)
+class NavIn(BaseModel):
+    job_id: str
+    page: dict
+    history: list = []
+    screenshot: str = ""   # data URL, optional
+
+
+@app.post("/api/navigate", dependencies=[Depends(auth)])
+def navigate(body: NavIn):
+    from . import llm, navigator
+    job = db.get_job(body.job_id)
+    if not job:
+        raise HTTPException(404, "unknown job")
+    if not llm.available():
+        return {"status": "needs_you", "progress": "", "reason": "no Claude API key, so it can't work out this page", "actions": [], "asks": []}
+    shot = body.screenshot.split(",", 1)[1] if body.screenshot.startswith("data:image") else ""
+    t0 = time.time()
+    try:
+        out = navigator.next_steps(job, body.page, body.history, shot)
+    except Exception as e:
+        return {"status": "needs_you", "progress": "", "reason": f"navigator error: {e!r}"[:300], "actions": [], "asks": []}
+    out["seconds"] = round(time.time() - t0, 1)
+    with db.conn() as c:   # facts only you know go to "Needs you", same as unanswered form questions
+        for label in out.get("asks") or []:
+            if label and not c.execute("SELECT 1 FROM questions WHERE job_id=? AND label=? AND status='open'", (job["id"], label)).fetchone():
+                c.execute("INSERT INTO questions(job_id,label,field_type,options,status,created) VALUES(?,?,'text','[]','open',?)",
+                          (job["id"], label[:300], db.now()))
+    return out
+
+
+# ---------------------------------------------------------------- live activity (what the extension is doing right now)
+ACTIVITY = {"text": "", "at": 0}
+
+
+class ActivityIn(BaseModel):
+    text: str = ""
+    job: dict = {}
+    phase: str = ""
+    next_at: int = 0       # ms epoch of the next job when waiting
+    running: bool = False
+    ext_id: str = ""
+    parked: list = []      # [{job_id, kind}] tabs waiting for you
+
+
+@app.post("/api/activity", dependencies=[Depends(auth)])
+def activity_in(body: ActivityIn):
+    ACTIVITY.update(body.model_dump(), at=db.now())
+    return {"ok": True}
+
+
+@app.get("/api/activity", dependencies=[Depends(auth)])
+def activity_out():
+    return {**ACTIVITY, "stale": db.now() - ACTIVITY.get("at", 0) > 90}
+
+
+# ---------------------------------------------------------------- dashboard
+@app.get("/api/dashboard", dependencies=[Depends(auth)])
+def dashboard_data():
+    with db.conn() as c:
+        q = [db.row(r) for r in c.execute(
+            "SELECT q.*, j.company, j.title, j.url FROM questions q JOIN jobs j ON j.id=q.job_id WHERE q.status='open' ORDER BY q.created DESC")]
+        needs = [db.row(r) for r in c.execute("SELECT * FROM jobs WHERE status='needs_you' ORDER BY updated DESC LIMIT 100")]
+        ready = [db.row(r) for r in c.execute("SELECT id,company,title,url,ats,note,updated FROM jobs WHERE status='ready' ORDER BY updated DESC LIMIT 100")]
+        queue = [db.row(r) for r in c.execute("SELECT id,company,title,url,ats,score,reasons,locations,posted,status FROM jobs "
+                                              "WHERE status IN ('queued','new') ORDER BY score DESC, posted DESC LIMIT 100")]
+        apps = [db.row(r) for r in c.execute(
+            "SELECT a.*, j.company, j.title, j.url FROM applications a JOIN jobs j ON j.id=a.job_id ORDER BY a.finished DESC LIMIT 100")]
+    today, week, by_status = _counts()
+    return {"today": today, "week": week, "jobs": by_status, "questions": q, "needs": needs, "ready": ready, "queue": queue,
+            "apps": apps, "activity": activity_out()}
+
+
+class AnswerIn(BaseModel):
+    id: int
+    answer: str
+    remember: bool = True
+
+
+@app.post("/api/answer", dependencies=[Depends(auth)])
+def answer(body: AnswerIn):
+    with db.conn() as c:
+        q = c.execute("SELECT * FROM questions WHERE id=?", (body.id,)).fetchone()
+        if not q:
+            raise HTTPException(404)
+        c.execute("UPDATE questions SET answer=?, status='answered' WHERE id=?", (body.answer, body.id))
+        left = c.execute("SELECT COUNT(*) FROM questions WHERE job_id=? AND status='open'", (q["job_id"],)).fetchone()[0]
+    db.bank_put(q["label"], body.answer)   # saved answers are reused on every later form
+    if not left:
+        db.set_job(q["job_id"], status="queued", note="answers added, retrying")
+    return {"ok": True, "requeued": not left}
+
+
+class JobStatusIn(BaseModel):
+    status: str
+
+
+@app.post("/api/jobs/{job_id}/status", dependencies=[Depends(auth)])
+def job_status(job_id: str, body: JobStatusIn):
+    if body.status not in ("queued", "skipped", "applied", "new"):
+        raise HTTPException(400)
+    db.set_job(job_id, status=body.status)
+    return {"ok": True}
+
+
+# ---------------------------------------------------------------- Claude help on a single question
+class AskIn(BaseModel):
+    question_id: int = 0          # an open "Needs you" question, or
+    label: str = ""               # any question text (from the question bank)
+    options: list = []
+    job_id: str = ""
+    research: bool = True         # let Claude look the company up on the web
+
+
+def _question(body):
+    if body.question_id:
+        with db.conn() as c:
+            q = db.row(c.execute("SELECT * FROM questions WHERE id=?", (body.question_id,)).fetchone())
+        if not q:
+            raise HTTPException(404)
+        return q["label"], q.get("options") or [], db.get_job(q["job_id"]) or {}
+    if not body.label.strip():
+        raise HTTPException(400, "no question")
+    return body.label, body.options, (db.get_job(body.job_id) if body.job_id else None) or {}
+
+
+def _context():
+    import yaml
+    from .config import profile
+    p = {k: v for k, v in profile().items() if k not in ("fixed_answers", "eeo", "consent")}
+    return f"CANDIDATE PROFILE (YAML):\n{yaml.safe_dump(p, sort_keys=False)}\nRÉSUMÉ:\n{answers.resume_text()[:6000]}"
+
+
+SUGGEST_RULES = (
+    "You help a university co-op student answer one job-application question. Answer in his voice, "
+    "1-3 plain sentences (under 70 words), specific, no clichés. Use only facts in the profile and résumé "
+    "about him; never invent experience, numbers, grades or preferences. Use web search only to learn about "
+    "the company or team (what it builds, recent work), and only state company facts you found. If the "
+    "question has options, reply with exactly one option copied verbatim. If it asks for a personal fact "
+    "the profile doesn't give, reply exactly: NEEDS YOU: <what to ask him>.")
+
+
+@app.post("/api/suggest", dependencies=[Depends(auth)])
+def suggest(body: AskIn):
+    from . import llm
+    if not llm.available():
+        raise HTTPException(400, "add ANTHROPIC_API_KEY to data/.env to use Suggest")
+    label, options, job = _question(body)
+    user = (f"JOB: {job.get('title', '(any internship)')} at {job.get('company', '(not specified)')}\n"
+            f"JOB PAGE (excerpt):\n{(job.get('jd') or '')[:3000]}\n\nQUESTION: {label}\n"
+            + (f"OPTIONS: {json.dumps(options, ensure_ascii=False)}\n" if options else ""))
+    tools = [llm.WEB_SEARCH] if body.research and job.get("company") else None
+    try:
+        text = llm.complete(SUGGEST_RULES + "\n\n" + _context(), user, max_tokens=600, tools=tools, cache=True)
+    except Exception as e:
+        raise HTTPException(502, f"Claude call failed: {e}")
+    return {"answer": text.strip()}
+
+
+@app.post("/api/claude_prompt", dependencies=[Depends(auth)])
+def claude_prompt(body: AskIn):
+    """Text for a new claude.ai chat. Only the question and the job go in the link; the profile
+    and résumé are copied to the clipboard by the dashboard for you to paste."""
+    label, options, job = _question(body)
+    where = f" for the {job['title']} role at {job['company']}" if job.get("company") else ""
+    short = (f"Help me answer this job application question{where}: \"{label}\""
+             + (f" (options: {'; '.join(map(str, options[:12]))})" if options else "")
+             + ". I'll paste my profile and résumé next. Keep it 1-3 sentences and only use facts I give you.")
+    return {"short": short[:1500], "context": _context()}
+
+
+# ---------------------------------------------------------------- history + question bank
+@app.get("/api/history", dependencies=[Depends(auth)])
+def history():
+    """Every job you applied to (or tried to), newest first, with its latest attempt."""
+    with db.conn() as c:
+        rows = [db.row(r) for r in c.execute(
+            "SELECT j.id job_id, j.company, j.title, j.url, j.ats, j.locations, j.status job_status, "
+            "a.id app_id, a.finished, a.mode, a.status, a.notes, a.screenshot, a.confirmed, a.plan, "
+            "(SELECT COUNT(*) FROM applications x WHERE x.job_id=j.id) attempts "
+            "FROM jobs j LEFT JOIN applications a ON a.id=(SELECT MAX(id) FROM applications y WHERE y.job_id=j.id) "
+            "WHERE a.id IS NOT NULL OR j.status='applied' ORDER BY COALESCE(a.finished, j.updated) DESC")]
+    for r in rows:
+        r["has_resume"] = (DATA / "resumes" / r["job_id"] / "resume.pdf").exists()
+        r["has_cover"] = (DATA / "resumes" / r["job_id"] / "cover" / "resume.pdf").exists()
+        r["answers"] = [{"q": s.get("label", ""), "a": s.get("value"), "how": s.get("source", "")}
+                        for s in (r.pop("plan") or []) if isinstance(s, dict) and s.get("action") != "ask"]
+    return {"rows": rows}
+
+
+@app.get("/api/catalog", dependencies=[Depends(auth)])
+def catalog():
+    with db.conn() as c:
+        rows = [db.row(r) for r in c.execute("SELECT * FROM question_catalog ORDER BY seen DESC, required DESC LIMIT 600")]
+        bank = {r["key"]: r["answer"] for r in c.execute("SELECT key, answer FROM answer_bank")}
+        forms = c.execute("SELECT COUNT(DISTINCT companies) FROM question_catalog").fetchone()[0]
+    for r in rows:
+        r["companies"] = json.loads(r["companies"] or "[]")
+        r["saved"] = bank.get(r["key"])
+    return {"rows": rows, "forms_hint": forms}
+
+
+class BankIn(BaseModel):
+    label: str
+    answer: str
+
+
+@app.post("/api/bank", dependencies=[Depends(auth)])
+def bank(body: BankIn):
+    """Save an answer for a question type; every later form with that question reuses it."""
+    if not body.label.strip() or not body.answer.strip():
+        raise HTTPException(400)
+    db.bank_put(body.label, body.answer.strip())
+    with db.conn() as c:
+        c.execute("UPDATE question_catalog SET handled_by='your saved answer', sample_answer=? WHERE key=?",
+                  (body.answer.strip()[:300], db.norm_key(body.label)))
+    return {"ok": True}
+
+
+# ---------------------------------------------------------------- cover letters
+@app.get("/api/letters", dependencies=[Depends(auth)])
+def letters_list():
+    from . import letters
+    return {"letters": letters.all_letters(), "blocks": letters.load_blocks(), "settings": letters.settings()}
+
+
+class DraftIn(BaseModel):
+    job_id: str
+    words: int = 0
+    research: bool = True
+    fresh: bool = False       # ignore saved company notes and research again
+
+
+@app.post("/api/letters/draft", dependencies=[Depends(auth)])
+def letters_draft(body: DraftIn):
+    from . import letters
+    job = db.get_job(body.job_id)
+    if not job:
+        raise HTTPException(404, "unknown job")
+    try:
+        return letters.draft(job, job.get("jd") or "", budget=body.words or None, research=body.research, fresh=body.fresh)
+    except Exception as e:
+        raise HTTPException(502, f"couldn't draft: {e}")
+
+
+class LetterIn(BaseModel):
+    job_id: str
+    text: str
+    status: str = ""
+
+
+@app.post("/api/letters/save", dependencies=[Depends(auth)])
+def letters_save(body: LetterIn):
+    from . import letters
+    try:
+        return letters.save_text(body.job_id, body.text, body.status or None)
+    except KeyError:
+        raise HTTPException(404)
+    except Exception as e:
+        raise HTTPException(502, f"couldn't render the PDF: {e}")
+
+
+class BlockIn(BaseModel):
+    key: str = ""
+    title: str = ""
+    text: str
+    kind: str = "body"
+    tags: list = []
+
+
+@app.post("/api/blocks", dependencies=[Depends(auth)])
+def blocks_save(body: BlockIn):
+    from . import letters
+    if not body.text.strip():
+        raise HTTPException(400)
+    return {"key": letters.upsert_block(body.key, body.title, body.text, body.kind, body.tags)}
+
+
+@app.delete("/api/blocks/{key}", dependencies=[Depends(auth)])
+def blocks_delete(key: str):
+    from . import letters
+    letters.delete_block(key)
+    return {"ok": True}
+
+
+@app.get("/files/{job_id}/{kind}")
+def job_file(job_id: str, kind: str, t: str = ""):
+    """Résumé / cover letter PDF sent with an application (opened from the History tab)."""
+    if t != TOKEN or "/" in job_id or ".." in job_id or kind not in ("resume", "cover"):
+        raise HTTPException(401)
+    base = DATA / "resumes" / job_id
+    path = base / "cover" / "resume.pdf" if kind == "cover" else base / "resume.pdf"
+    if not path.exists():
+        raise HTTPException(404)
+    return FileResponse(path, media_type="application/pdf")
+
+
+@app.post("/api/scrape", dependencies=[Depends(auth)])
+def scrape_now():
+    added, queued = scrape.run()
+    return {"added": added, "queued": queued}
+
+
+@app.get("/shots/{name}")
+def shot(name: str, t: str = ""):
+    if t != TOKEN or "/" in name or ".." in name:
+        raise HTTPException(401)
+    return FileResponse(DATA / "screenshots" / name)
+
+
+@app.get("/", response_class=HTMLResponse)
+def dashboard():
+    return (ROOT / "agent" / "dashboard.html").read_text().replace("__TOKEN__", TOKEN)
+
+
+# ---------------------------------------------------------------- background loop
+def _background():
+    while True:
+        try:
+            scrape.run()
+            with db.conn() as c:
+                rows = c.execute("SELECT a.id, a.finished, j.company FROM applications a JOIN jobs j ON j.id=a.job_id "
+                                 "WHERE a.status='applied' AND a.confirmed=0 AND a.finished>=?", (db.now() - 2 * 86400,)).fetchall()
+            for r in rows:
+                if gmail_codes.confirmed(r["company"], r["finished"]):
+                    with db.conn() as c:
+                        c.execute("UPDATE applications SET confirmed=1 WHERE id=?", (r["id"],))
+        except Exception as e:
+            print("background:", repr(e))
+        time.sleep(2 * 3600 + random.randint(0, 900))
+
+
+@app.on_event("startup")
+def _start():
+    threading.Thread(target=_background, daemon=True).start()

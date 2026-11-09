@@ -1,0 +1,30 @@
+<!-- GREENHOUSE -->
+<form id="gh">
+ <div class="field"><label for="first_name">First Name <span class="asterisk">*</span></label><input id="first_name" type="text" aria-required="true"></div>
+ <div class="field"><label for="last_name">Last Name *</label><input id="last_name" type="text" required></div>
+ <div class="field"><label for="email">Email *</label><input id="email" type="email" required></div>
+ <div class="field"><label for="phone">Phone</label><input id="phone" type="tel"></div>
+ <div class="field"><label for="resume">Resume/CV *</label><input type="file" id="resume" style="display:none"></div>
+ <div class="field"><label for="li">LinkedIn Profile</label><input id="li" type="text"></div>
+ <div class="field"><label for="q1">Are you legally authorized to work in the United States? *</label><select id="q1"><option value="">Select...</option><option value="1">Yes</option><option value="0">No</option></select></div>
+ <div class="field"><label for="q2">Will you now or in the future require sponsorship for employment visa status? *</label><select id="q2"><option value="">Select...</option><option value="1">Yes</option><option value="0">No</option></select></div>
+ <div class="field"><label id="hl" for="hear">How did you hear about us? *</label><input id="hear" role="combobox" aria-controls="lb1" aria-labelledby="hl" class="select__input">
+   <div id="lb1" role="listbox"><div role="option">LinkedIn</div><div role="option">Job Board / Online Posting</div><div role="option">Referral</div></div></div>
+ <div class="field"><label for="q4">Why are you interested in this role?</label><textarea id="q4"></textarea></div>
+ <div class="field"><label for="gender">Gender</label><select id="gender"><option value="">Select...</option><option value="1">Male</option><option value="2">Female</option><option value="3">Decline To Self Identify</option></select></div>
+ <div class="field"><label><input type="checkbox" id="c1" required> I certify that the information provided is true and complete *</label></div>
+ <button type="submit">Submit Application</button>
+</form>
+<!-- LEVER -->
+<form id="lever">
+ <div class="application-question"><div class="application-label">Full name<span class="required">✱</span></div><div class="application-field"><input type="text" name="name" required></div></div>
+ <div class="application-question"><div class="application-label">Are you at least 18 years old?<span class="required">✱</span></div>
+  <div class="application-field"><ul><li><label><input type="radio" name="cards[x][field0]" value="Yes"> Yes</label></li><li><label><input type="radio" name="cards[x][field0]" value="No"> No</label></li></ul></div></div>
+ <div class="application-question"><div class="application-label">Which term are you applying for?<span class="required">✱</span></div>
+  <div class="application-field"><ul><li><label><input type="radio" name="cards[x][field1]" value="Fall 2026"> Fall 2026</label></li><li><label><input type="radio" name="cards[x][field1]" value="Summer 2027"> Summer 2027</label></li></ul></div></div>
+</form>
+<!-- ASHBY -->
+<div id="ashby">
+ <div class="ashby-application-form-field-entry"><label class="ashby-application-form-question-title">Will you require visa sponsorship to work in the US? *</label><div><button type="button">Yes</button><button type="button">No</button></div></div>
+ <div class="ashby-application-form-field-entry"><label class="ashby-application-form-question-title" for="sch">School *</label><input id="sch" type="text" required></div>
+</div>

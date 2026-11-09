@@ -1,0 +1,135 @@
+"""Run: python -m pytest tests  (or: python tests/test_core.py)"""
+import sys
+import pathlib
+
+sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent.parent))
+
+from agent.answers import build_plan, choose
+from agent.config import targets
+from agent.gmail_codes import extract_code
+from agent.score import countries, evaluate, needs_review, page_blockers
+from agent import scrape, sources
+from agent import tailor
+
+US_JOB = {"id": "t-us", "title": "Software Engineer Intern", "company": "Acme", "locations": ["New York, NY"]}
+CA_JOB = {"id": "t-ca", "title": "Software Engineer Intern", "company": "Acme", "locations": ["Toronto, ON"]}
+EU_JOB = {"id": "t-eu", "title": "Software Engineer Intern", "company": "Acme", "locations": ["Berlin, Germany"]}
+
+
+def plan_for(label, type_="radio", options=("Yes", "No"), job=US_JOB):
+    f = [{"key": "k", "label": label, "type": type_, "options": list(options) if options else None, "required": True}]
+    return build_plan(f, job)[0]
+
+
+def test_work_auth_by_country():
+    assert plan_for("Are you legally authorized to work in the United States?")["value"] == "No"
+    assert plan_for("Are you legally authorized to work in the country where this job is located?", job=CA_JOB)["value"] == "Yes"
+    assert plan_for("Will you now or in the future require sponsorship?", job=CA_JOB)["value"] == "No"
+
+
+def test_never_guesses_unknown_facts():
+    step = plan_for("What is your current cumulative GPA?", "text", None)
+    assert step["action"] == "ask"
+
+
+def test_traps():
+    assert plan_for("How did you hear about this job?", "select", ["LinkedIn", "Job Board", "Other"])["value"] == "Job Board"
+    assert plan_for("Have you previously worked for Acme?")["value"] == "No"
+    assert plan_for("Gender", "select", ["Male", "Female", "Decline to self-identify"])["value"] == "Decline to self-identify"
+
+
+def test_choose():
+    assert choose("Yes", ["Yes, I will require sponsorship", "No, I will not"]) == "Yes, I will require sponsorship"
+    assert choose("decline", ["Yes", "No", "I don't wish to answer"]) == "I don't wish to answer"
+
+
+def test_filters():
+    t = targets()
+    keep, *_ = evaluate({"title": "Senior ML Engineer", "terms": ["Summer 2027"], "locations": ["Toronto, ON"], "category": "AI/ML/Data", "company": "X"}, t)
+    assert not keep
+    keep, score, _ = evaluate({"title": "Computer Vision Intern", "terms": ["Summer 2027"], "locations": ["Waterloo, ON"], "category": "AI/ML/Data", "company": "X", "url": "https://jobs.lever.co/x/1"}, t)
+    assert keep and score > 15
+    assert page_blockers("Candidates must be a U.S. citizen.", {"United States"})
+
+
+def test_codes():
+    assert extract_code("Your security code", "paste this code into the application: Xk3fP9qR.") == "Xk3fP9qR"
+    assert extract_code("Verify", "Your verification code is 482913") == "482913"
+
+
+def test_tailor_only_reorders():
+    doc = tailor.parse(tailor.MASTER.read_text())
+    original = {b["tex"] for s in doc["sections"] for e in s["entries"] for b in e["bullets"]}
+    out = tailor.render(doc, tailor.heuristic_choice(doc, "SQL data pipelines Python banking"))
+    out_doc = tailor.parse(out)
+    after = {b["tex"] for s in out_doc["sections"] for e in s["entries"] for b in e["bullets"]}
+    assert after <= original          # nothing new was written
+
+
+def test_regions():
+    assert countries(["NYC"]) == {"United States"} and countries(["London, ON"]) == {"Canada"}
+    assert countries(["London, UK"]) == {"Europe"} and countries(["Amsterdam, NL"]) == {"Europe"}
+    assert countries(["St. John's, NL"]) == {"Canada"} and countries(["Nairobi, Kenya"]) == {"Other"}
+    assert countries(["Dubai, United Arab Emirates"]) == {"Gulf"} and countries(["Riyadh, SA"]) == {"Gulf"}
+    assert countries(["Singapore"]) == {"Singapore"} and countries(["Hong Kong SAR"]) == {"Hong Kong"}
+    assert countries(["Bangalore, IN"]) == {"Asia"} and countries(["Indianapolis, IN"]) == {"United States"}
+    assert countries(["Lima, Peru"]) == {"Latin America"} and countries(["Lima, OH"]) == {"United States"}
+    assert countries(["Albuquerque, New Mexico"]) == {"United States"} and countries(["Mexico City"]) == {"Latin America"}
+    t = targets()
+    job = {"title": "Software Engineer Intern", "terms": ["Summer 2027"], "company": "X", "category": "Software"}
+    assert not evaluate({**job, "locations": ["Nairobi, Kenya"]}, t)[0]        # elsewhere: dropped
+    sg = {**job, "locations": ["Singapore"]}
+    assert evaluate(sg, t)[0] and needs_review(sg, t)                           # Singapore: kept, approve first
+    assert not evaluate({**sg, "jd": "Fluency in English and Mandarin is required."}, t)[0]
+    assert evaluate({**sg, "jd": "Fluent English. Mandarin is a plus."}, t)[0]
+    eu = {**job, "locations": ["Remote in UK"]}
+    assert evaluate(eu, t)[0] and needs_review(eu, t)                           # Europe: kept, but approve first
+    assert not needs_review({**job, "locations": ["Toronto, ON", "London, UK"]}, t)
+
+
+def test_work_auth_outside_canada_us():
+    assert plan_for("Are you legally authorized to work in the country where this job is located?", job=EU_JOB)["value"] == "No"
+    assert plan_for("Will you now or in the future require sponsorship?", job=EU_JOB)["value"] == "Yes"
+
+
+def test_languages():
+    from agent.score import language_blocker
+    assert language_blocker("Requirements: fluency in English and Mandarin is required.") == "requires Chinese"
+    assert language_blocker("Applicants should hold JLPT N2.") == "requires Japanese"
+    assert language_blocker("Fluent French and English required.") is None   # French is in your profile
+    assert language_blocker("Build native iOS apps with Swift. Strong communication skills.") is None
+    assert language_blocker("软件工程实习生 - 计算机视觉") == "posting is written in Chinese"
+
+
+def test_defence_and_github():
+    t = targets()
+    job = {"title": "Software Engineer Intern", "terms": ["Summer 2027"], "locations": ["Toronto, ON"], "category": "Software"}
+    assert not evaluate({**job, "company": "Shield AI"}, t)[0]
+    assert not evaluate({**job, "company": "GM", "title": "Intern, Defense Systems"}, t)[0]
+    assert evaluate({**job, "company": "Alaska Airlines", "title": "Cybersecurity Threat Defense Intern"}, t)[0]
+    assert evaluate({**job, "company": "Leonardo.Ai"}, t)[0]
+    site = {"key": "w", "label": "Website / Portfolio", "type": "text", "required": False}
+    gh = {"key": "g", "label": "GitHub URL", "type": "text", "required": False}
+    alone = build_plan([dict(site)], CA_JOB)
+    assert alone and alone[0]["value"].startswith("https://github.com")          # no GitHub field: use it here
+    both = {s["key"]: s for s in build_plan([dict(site), dict(gh)], CA_JOB)}
+    assert "w" not in both and both["g"]["value"].startswith("https://github.com")  # has one: don't repeat it
+
+
+def test_source_parsing():
+    cell = "[![Apply](https://img.shields.io/badge/-Apply-blue)](https://acme.wd5.myworkdayjobs.com/x/job/1)"
+    assert sources._url(cell) == "https://acme.wd5.myworkdayjobs.com/x/job/1"
+    assert sources._terms("ML Intern (Summer 2027)") == ["Summer 2027"] and sources._terms("ML Intern") == ["N/A"]
+    assert sources._job("x", "Acme", "Intern", "https://a.b/1", [], None, "t")["locations"] == ["(location not listed)"]
+    assert scrape.clean_url("https://a.b/j/?utm_source=Simplify&ref=Simplify&gh_jid=7") == "https://a.b/j?gh_jid=7"
+    assert scrape._same("Acme", "SWE Intern - Summer 2027") == scrape._same("ACME", "SWE Intern")
+    # hiring-system IDs in place of a company name fall back to the company's domain
+    assert sources.dreamwork_company({"company": "Fa Evmr Saasfaprod1", "companyDomain": "nokia.com"}) == "Nokia"
+    assert sources.dreamwork_company({"company": "Grab", "companyDomain": "grab.com"}) == "Grab"
+
+
+if __name__ == "__main__":
+    for name, fn in list(globals().items()):
+        if name.startswith("test_"):
+            fn()
+            print("ok", name)
