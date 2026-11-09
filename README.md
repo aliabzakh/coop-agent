@@ -13,7 +13,7 @@ Your own internship auto-applier. It runs on your Mac and applies from your own 
 
 **What it does on its own:**
 - Scrapes new postings every ~2 hours from about a dozen sources (see "Where postings come from") and filters them to Summer/Spring 2027 in Canada, the US or remote. Postings in Europe, Hong Kong, Singapore, the rest of Asia, the Gulf and Latin America are collected too, but wait for your Approve click. Postings that need a language you don't speak are dropped.
-- Ranks postings with computer vision and ML first, and fresh postings jump the queue.
+- Ranks postings with computer vision and ML first, and weighs recency heavily: a posting's boost halves every week (`recency` in `targets.yaml`), postings under 3 days old go first, and the queue is re-ranked every scrape as postings age.
 - Fills each form, uploads a résumé tailored to that job, and answers the screening questions.
 - Then Claude looks at the page (every field, button and error, plus a screenshot) and finishes what the rules couldn't: finding the form behind "Start application", "Next" pages, custom dropdowns, typeaheads, and anything the page flags as wrong. It always gets at least one look before a job counts as ready.
 - In Auto mode, submits on Greenhouse, Lever and Ashby, pulls the email code from Gmail, and logs the confirmation.

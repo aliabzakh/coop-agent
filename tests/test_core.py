@@ -52,6 +52,16 @@ def test_filters():
     assert page_blockers("Candidates must be a U.S. citizen.", {"United States"})
 
 
+def test_recency():
+    import time
+    t = targets()
+    base = {"title": "Machine Learning Intern", "terms": ["Summer 2027"], "locations": ["Toronto, ON"], "category": "AI/ML/Data", "company": "X"}
+    day = 86400
+    s = [evaluate({**base, "posted": time.time() - d * day}, t)[1] for d in (0, 3, 7, 14, 60)]
+    assert s == sorted(s, reverse=True) and s[0] - s[-1] >= 9      # newer always ranks higher, by a lot
+    assert abs((s[0] - s[2]) - 5) < 0.2                              # half the boost is gone after a week
+
+
 def test_codes():
     assert extract_code("Your security code", "paste this code into the application: Xk3fP9qR.") == "Xk3fP9qR"
     assert extract_code("Verify", "Your verification code is 482913") == "482913"

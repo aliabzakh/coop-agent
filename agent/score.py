@@ -234,9 +234,13 @@ def evaluate(job, t):
         if re.search(pat, hay, re.I):
             score += pts
             reasons.append(f"+{pts} {pat.split('|')[0]}")
-    if age_days <= t.get("fresh_boost_days", 3):
-        score += 5
-        reasons.append("+5 fresh")
+    # Recency: early applicants win, so a posting's boost halves every week (by default +10 today,
+    # +5 at a week, +2.5 at two weeks, close to 0 after a month).
+    rec = t.get("recency") or {}
+    pts = round(rec.get("boost", 10) * 0.5 ** (max(age_days, 0) / rec.get("half_life_days", 7)), 1)
+    if pts >= 0.1:
+        score += pts
+        reasons.append(f"+{pts} posted {int(age_days)}d ago" if age_days >= 1 else f"+{pts} posted today")
     if "Canada" in cs:
         pts = t.get("canada_boost", 1)  # no visa step, and US forms make you answer "needs sponsorship"
         score += pts
@@ -244,3 +248,27 @@ def evaluate(job, t):
     if ats_of(job.get("url")) in t.get("auto_submit_ats", []):
         score += 1
     return True, round(score, 2), reasons
+
+
+def rescore_all(t=None):
+    """Re-rank queued/new jobs. Run after editing targets.yaml, and regularly, since the
+    recency boost shrinks as postings age. Returns (kept, filtered)."""
+    from . import db
+    t = t or _targets()
+    kept = dropped = 0
+    with db.conn() as c:
+        rows = [db.row(r) for r in c.execute("SELECT * FROM jobs WHERE status IN ('queued','new')")]
+        for job in rows:
+            keep, score, why = evaluate(job, t)
+            if keep:
+                c.execute("UPDATE jobs SET score=?, reasons=? WHERE id=?", (score, ", ".join(why), job["id"]))
+                kept += 1
+            else:
+                c.execute("UPDATE jobs SET status='filtered', reasons=? WHERE id=?", (", ".join(why), job["id"]))
+                dropped += 1
+    return kept, dropped
+
+
+def _targets():
+    from .config import targets
+    return targets()

@@ -63,21 +63,8 @@ def main():
         from . import fixer
         fixer.main(sys.argv[2:])
     elif cmd == "rescore":
-        from . import db
-        from .config import targets
-        from .score import evaluate
-        t = targets()
-        kept = dropped = 0
-        with db.conn() as c:
-            rows = [db.row(r) for r in c.execute("SELECT * FROM jobs WHERE status IN ('queued','new')")]
-            for job in rows:
-                keep, score, why = evaluate(job, t)
-                if keep:
-                    c.execute("UPDATE jobs SET score=?, reasons=? WHERE id=?", (score, ", ".join(why), job["id"]))
-                    kept += 1
-                else:
-                    c.execute("UPDATE jobs SET status='filtered', reasons=? WHERE id=?", (", ".join(why), job["id"]))
-                    dropped += 1
+        from .score import rescore_all
+        kept, dropped = rescore_all()
         print(f"rescored {kept}, filtered out {dropped}")
     else:
         print(__doc__)

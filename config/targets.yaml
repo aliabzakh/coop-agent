@@ -82,7 +82,10 @@ cover_letter:
   research: true            # let Claude look the company up on the web for the opening paragraph
   require_approval: false   # true = a form that needs a cover letter waits until you approve the draft
 canada_boost: 4           # Canadian jobs need no visa; on US forms you must answer "needs sponsorship" (J-1)
-fresh_boost_days: 3       # postings newer than this jump the queue (early applicants win)
+fresh_boost_days: 3       # postings newer than this go first, whatever their score (early applicants win)
+recency:                  # on top of that, newer postings score higher; refreshed every scrape (~2 h)
+  boost: 10               # points for a posting from today
+  half_life_days: 7       # the boost halves every week: +5 at 7 days, +2.5 at 14, about 0 after a month
 
 auto_queue: true          # false = approve each job in the dashboard first
 

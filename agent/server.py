@@ -546,6 +546,8 @@ def _background():
     while True:
         try:
             scrape.run()
+            from .score import rescore_all
+            rescore_all()          # postings age between scrapes; keep the recency boost current
             with db.conn() as c:
                 rows = c.execute("SELECT a.id, a.finished, j.company FROM applications a JOIN jobs j ON j.id=a.job_id "
                                  "WHERE a.status='applied' AND a.confirmed=0 AND a.finished>=?", (db.now() - 2 * 86400,)).fetchall()
