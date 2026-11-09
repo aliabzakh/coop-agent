@@ -11,7 +11,13 @@
   if (window.__caLoaded) return;
   window.__caLoaded = true;
 
-  const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+  // Chrome slows timers on pages whose window is hidden behind yours (down to once a minute),
+  // which showed up as random pauses. While the page is hidden, waits are timed by the
+  // extension's background worker instead, which Chrome doesn't slow down.
+  const pageSleep = (ms) => new Promise((r) => setTimeout(r, ms));
+  const sleep = (ms) => (document.hidden && !window.__caNoLayout && chrome.runtime?.id
+    ? new Promise((r) => chrome.runtime.sendMessage({ type: "sleep", ms }, () => r()))
+    : pageSleep(ms));
   const jitter = (a, b) => sleep(a + Math.random() * (b - a));
   const norm = (s) => String(s || "").toLowerCase().replace(/[^a-z0-9+#' ]+/g, " ").replace(/\s+/g, " ").trim();
   const send = (msg) => new Promise((res) => chrome.runtime.sendMessage(msg, (r) => res(r || {})));
@@ -385,7 +391,7 @@
     const end = Date.now() + waitForHumanMs;
     let codeTries = 0, warned = false;
     while (Date.now() < end) {
-      await sleep(1000);
+      await pageSleep(1000);
       if (confirmed()) { status("Submitted — confirmation shown"); return done("applied", "confirmation shown", plan); }
       const boxes = codeInputs();
       if (boxes.length && codeTries < 8) {

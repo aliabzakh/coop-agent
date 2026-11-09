@@ -27,7 +27,7 @@ $("mode").onchange = () => chrome.storage.local.set({ mode: $("mode").value });
 $("start").onclick = async () => { await msg({ type: "start" }); refresh(); };
 $("stop").onclick = async () => { await msg({ type: "stop" }); refresh(); };
 $("fill").onclick = async () => { await msg({ type: "fill_active" }); window.close(); };
-$("win").onclick = async () => { const r = await msg({ type: "show_window" }); if (!r?.ok) $("now").textContent = "No agent window open yet — press Start"; };
+$("win").onclick = async () => { const r = await msg({ type: "show_window" }); if (!r?.ok) $("now").textContent = "Nothing waiting yet"; };
 $("dash").onclick = async () => { const c = await chrome.storage.local.get({ server: "http://127.0.0.1:8765" }); chrome.tabs.create({ url: c.server }); };
 refresh();
 setInterval(refresh, 1000);

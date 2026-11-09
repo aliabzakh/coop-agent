@@ -1,11 +1,14 @@
 // Service worker: picks the next job, opens it in the agent's own window, relays
-// messages between the page and the local server, and keeps jobs that wait for you
-// as tabs grouped in that window ("Ready to submit" / "Needs you") while it moves on.
+// messages between the page and the local server, and moves jobs that wait for you
+// into a second window ("Ready to submit" / "Needs you" tab groups) while it moves on.
+// Two windows, so the agent never switches tabs under you while you review a form:
+//   - the working window: a pinned status page + the job it's on now. Opens behind yours.
+//   - the waiting window: forms ready for you. Only comes forward when you ask.
 // State lives in storage so a worker restart picks up where it left off.
 
 const DEFAULTS = { server: "http://127.0.0.1:8765", token: "", mode: "review" };
 const cfg = () => chrome.storage.local.get(DEFAULTS);
-const EMPTY = { running: false, current: null, nextAt: 0, windowId: null, last: "", activity: "", parked: {} };
+const EMPTY = { running: false, current: null, nextAt: 0, windowId: null, reviewWindowId: null, last: "", activity: "", parked: {} };
 const getState = async () => ({ ...EMPTY, ...(await chrome.storage.session.get({ st: EMPTY })).st });
 const setState = async (patch) => { const st = { ...(await getState()), ...patch }; await chrome.storage.session.set({ st }); return st; };
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -28,8 +31,9 @@ function applyUrl(job) {
   return u;
 }
 
+// Only for things that need you; "ready to submit" shows as the badge count instead.
 function notify(title, message) {
-  chrome.notifications.create({ type: "basic", iconUrl: "icon.png", title, message, priority: 1, silent: true });
+  chrome.notifications.create({ type: "basic", iconUrl: "icon.png", title, message, priority: 0, silent: true });
 }
 
 // ------------------------------------------------------------------ live activity: popup, page banner and dashboard
@@ -74,10 +78,27 @@ async function tick() {
   await openJob(res.job, s);
 }
 
+async function liveWindow(id) {
+  if (!id) return null;
+  try { await chrome.windows.get(id); return id; } catch (_) { return null; }   // you closed it
+}
+
+// The window the agent works in. Created behind your windows with a pinned status page,
+// which also keeps the window open between jobs.
+async function workWindow() {
+  const st = await getState();
+  const live = await liveWindow(st.windowId);
+  if (live) return live;
+  const w = await chrome.windows.create({ url: chrome.runtime.getURL("agent.html"), focused: false, width: 1280, height: 900, state: "normal" });
+  await chrome.tabs.update(w.tabs[0].id, { pinned: true }).catch(() => {});
+  await setState({ windowId: w.id });
+  return w.id;
+}
+
+// The window you review in: the waiting window if there is one, else the working window.
 async function agentWindow() {
   const st = await getState();
-  if (st.windowId) { try { await chrome.windows.get(st.windowId); return st.windowId; } catch (_) { /* closed */ } }
-  return null;
+  return (await liveWindow(st.reviewWindowId)) || (await liveWindow(st.windowId));
 }
 
 async function openJob(job, s) {
@@ -88,14 +109,8 @@ async function openJob(job, s) {
   }
   await setState({ parked: st.parked });
   const url = applyUrl(job);
-  let tabId, windowId = await agentWindow();
-  if (windowId) {
-    tabId = (await chrome.tabs.create({ windowId, url, active: true })).id;
-  } else {
-    // its own window, opened behind yours so it never takes focus from what you're doing
-    const w = await chrome.windows.create({ url, focused: false, width: 1280, height: 900, state: "normal" });
-    windowId = w.id; tabId = w.tabs[0].id;
-  }
+  const windowId = await workWindow();
+  const tabId = (await chrome.tabs.create({ windowId, url, active: true })).id;   // active in its own window only
   const ctx = { turns: 0, budget: s.nav_turns || 14, history: [], asks: 0, plan: [],
     autoSubmit: c.mode === "auto" && (s.auto_submit_ats || []).includes(job.ats) };
   await setState({ windowId, current: { job, tabId, started: Date.now(), phase: "loading", ctx }, last: `${job.company}: ${job.title}` });
@@ -188,22 +203,33 @@ async function finish(status, notes, plan, screenshot, tabGone = false) {
   if (!tabGone) setTimeout(() => chrome.tabs.remove(cur.tabId).catch(() => {}), status === "applied" ? 4000 : 800);
 }
 
-// Keep the tab, file it under its group in the agent window, and move on to the next job.
+// Move the tab to the waiting window, file it under its group, and move on to the next job.
 async function park(kind, note, plan, screenshot) {
   const st = await getState();
   const cur = st.current;
   if (!cur) return;
   await postResult(cur.job, kind, note, plan, screenshot, cur.ctx, cur.started);
   try {
+    let reviewId = await liveWindow(st.reviewWindowId);
+    if (!reviewId) {
+      const w = await chrome.windows.create({ tabId: cur.tabId, focused: false, width: 1280, height: 900, state: "normal" });
+      reviewId = w.id;
+      await setState({ reviewWindowId: reviewId });
+    } else {
+      // if you're looking at a tab in the waiting window, keep it in front
+      const [yours] = await chrome.tabs.query({ windowId: reviewId, active: true });
+      await chrome.tabs.move(cur.tabId, { windowId: reviewId, index: -1 });
+      if (yours) await chrome.tabs.update(yours.id, { active: true }).catch(() => {});
+    }
     const g = GROUPS[kind];
-    const [existing] = await chrome.tabGroups.query({ windowId: st.windowId, title: g.title });
-    const groupId = await chrome.tabs.group(existing ? { tabIds: [cur.tabId], groupId: existing.id } : { tabIds: [cur.tabId], createProperties: { windowId: st.windowId } });
-    await chrome.tabGroups.update(groupId, { title: g.title, color: g.color, collapsed: true });
-  } catch (e) { console.warn("group", e); }
+    const [existing] = await chrome.tabGroups.query({ windowId: reviewId, title: g.title });
+    const groupId = await chrome.tabs.group(existing ? { tabIds: [cur.tabId], groupId: existing.id } : { tabIds: [cur.tabId], createProperties: { windowId: reviewId } });
+    await chrome.tabGroups.update(groupId, { title: g.title, color: g.color });
+  } catch (e) { console.warn("park", e); }
   st.parked[cur.tabId] = { job: cur.job, kind, note, since: Date.now(), started: cur.started };
   await setState({ parked: st.parked, current: null, nextAt: await nextAtAfterPacing() });
   activity(`${kind === "ready" ? "Ready to submit" : "Needs you"}: ${cur.job.company} — ${note}`);
-  notify(kind === "ready" ? `Ready to submit: ${cur.job.company}` : `Needs you: ${cur.job.company}`, note || cur.job.title);
+  if (kind !== "ready") notify(`Needs you: ${cur.job.company}`, note || cur.job.title);
 }
 
 async function focusJob(jobId) {
@@ -240,6 +266,7 @@ chrome.runtime.onMessage.addListener((msg, sender, reply) => {
         return reply({ dataUrl: shot });
       }
       case "notify": notify(msg.title, msg.message); return reply({});
+      case "sleep": setTimeout(() => reply({}), Math.min(msg.ms || 0, 60e3)); return;   // timed here: not slowed when the page is hidden
       case "status":
         if (fromCurrent || !st.current) await activity(st.current ? `${st.current.job.company}: ${msg.text}` : msg.text);
         return reply({});
@@ -311,7 +338,7 @@ chrome.runtime.onMessageExternal.addListener((msg, _sender, reply) => {
 chrome.alarms.onAlarm.addListener((a) => a.name === "tick" && tick());
 chrome.runtime.onStartup.addListener(async () => {
   // Tabs don't survive a browser restart; forget the ones that were waiting.
-  await setState({ parked: {}, current: null, windowId: null });
+  await setState({ parked: {}, current: null, windowId: null, reviewWindowId: null });
   const st = await getState();
   if (st.running) chrome.alarms.create("tick", { periodInMinutes: 0.5 });
 });

@@ -1,0 +1,19 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>Co-op Agent · working</title>
+<style>
+:root{--bg:#f7f7f5;--card:#fff;--ink:#1d1d1b;--mute:#6b6b66;--line:#e4e4df;--ok:#1f8a4c;--acc:#2b5fd9}
+@media (prefers-color-scheme:dark){:root{--bg:#141413;--card:#1e1e1c;--ink:#ecece8;--mute:#9a9a94;--line:#2f2f2c;--ok:#4fc27f;--acc:#7aa2ff}}
+body{margin:0;background:var(--bg);color:var(--ink);font:15px/1.5 -apple-system,system-ui,sans-serif;display:grid;place-items:center;min-height:100vh}
+.box{max-width:520px;padding:28px 32px;background:var(--card);border:1px solid var(--line);border-radius:14px}
+h1{font-size:18px;margin:0 0 6px}.mute{color:var(--mute);font-size:13px}
+.now{display:flex;gap:10px;align-items:flex-start;margin:18px 0 6px;font-size:16px}
+.dot{width:10px;height:10px;border-radius:50%;background:var(--mute);margin-top:7px;flex:none}.dot.on{background:var(--ok);animation:p 1.4s infinite}
+@keyframes p{50%{opacity:.35}}@media (prefers-reduced-motion:reduce){.dot.on{animation:none}}
+a{color:var(--acc)}
+</style></head>
+<body><div class="box">
+<h1>Co-op Agent is working in this window</h1>
+<div class="mute">Leave it in the background; it never takes focus. Forms waiting for you go to a separate window.</div>
+<div class="now"><span class="dot" id="dot"></span><span id="now">…</span></div>
+<div class="mute" id="wait"></div>
+</div><script src="agent.js"></script></body></html>

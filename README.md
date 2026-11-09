@@ -17,7 +17,8 @@ Your own internship auto-applier. It runs on your Mac and applies from your own 
 - Fills each form, uploads a résumé tailored to that job, and answers the screening questions.
 - Then Claude looks at the page (every field, button and error, plus a screenshot) and finishes what the rules couldn't: finding the form behind "Start application", "Next" pages, custom dropdowns, typeaheads, and anything the page flags as wrong. It always gets at least one look before a job counts as ready.
 - In Auto mode, submits on Greenhouse, Lever and Ashby, pulls the email code from Gmail, and logs the confirmation.
-- Everything else (Workday, iCIMS, multi-page portals, Review mode) is filled up to the final Submit and left as a tab in the agent's window, grouped under **Ready to submit** (green) or **Needs you** (orange). The agent moves straight on to the next job; you submit the waiting ones whenever you like and it logs the confirmation.
+- Everything else (Workday, iCIMS, multi-page portals, Review mode) is filled up to the final Submit and moved to a separate **waiting window**, grouped under **Ready to submit** (green) or **Needs you** (orange). The agent moves straight on to the next job; you submit the waiting ones whenever you like and it logs the confirmation.
+- **Two windows of its own, never yours.** The agent works in a window that opens behind yours (a pinned "Co-op Agent is working" tab shows what it's doing). Finished forms move to the waiting window, which only comes forward when you click **Waiting tabs** in the popup or **Open tab** in the dashboard, so it never switches tabs under you while you review. Notifications only appear when a job needs you.
 - A banner at the top right of the page it's working on, the extension popup, and the dashboard's top bar all say what it's doing right now (and the countdown while it paces itself between jobs).
 
 **What comes to you:**
