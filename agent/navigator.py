@@ -38,6 +38,9 @@ Hard rules:
 8. Optional fields that don't matter (e.g. "How did you hear" when no option fits, marketing
    opt-ins) can be left alone. Never opt in to marketing emails or job alerts.
 9. Choose option values copied exactly from the element's options.
+10. If EARLIER TURNS show "handed_back", the candidate stepped in (signed in, solved a check,
+   answered or corrected fields) and handed the form back: carry on from the page as it is now,
+   and keep every value they entered unless the page shows an error on it.
 
 Actions (each has op, id, value; use "" when not needed):
 - click: press a button/link/radio/checkbox/option by id.

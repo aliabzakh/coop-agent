@@ -269,6 +269,30 @@
     }
     b.textContent = "Co-op Agent · " + msg;
   }
+  // On a tab waiting for you: what's needed, and a button to hand the form back to the agent.
+  function parkedBanner(note) {
+    if (window.__caNoLayout) return;
+    overlay("");
+    const b = document.getElementById("__ca_status");
+    b.style.pointerEvents = "auto";
+    b.style.background = "#5a3a06";
+    b.textContent = "";
+    const t = document.createElement("div");
+    t.textContent = "Co-op Agent needs you: " + (note || "see the form");
+    const hint = document.createElement("div");
+    hint.style.cssText = "opacity:.8;margin-top:4px";
+    hint.textContent = "Do that, then hand it back and the agent carries on from this page (it won't change what you filled).";
+    const btn = document.createElement("button");
+    btn.textContent = "Continue ▸";
+    btn.style.cssText = "margin-top:8px;padding:5px 12px;border:0;border-radius:7px;background:#fff;color:#1d2433;font:600 12px -apple-system,system-ui,sans-serif;cursor:pointer";
+    btn.onclick = async () => {
+      btn.disabled = true; btn.textContent = "Handing back…";
+      const r = await send({ type: "resume_parked" });
+      b.style.pointerEvents = "none"; b.style.background = "#1d2433";
+      b.textContent = "Co-op Agent · " + (r.queued ? "Handed back. It continues after the job it's on now." : "Continuing in the agent's window…");
+    };
+    b.append(t, hint, btn);
+  }
   let lastStatus = "";
   function status(msg) {
     if (msg === lastStatus) return;
@@ -418,7 +442,11 @@
 
   // ------------------------------------------------------------------ main
   // ctx comes from the background worker and survives page loads: {turns, budget, history, autoSubmit, asks, plan}
-  async function fillByRules(job, ctx) {
+  const hasValue = (e) => e.tagName === "SELECT"
+    ? e.selectedIndex > 0 && !/^(select|choose|please select|--)/i.test(text(e.options[e.selectedIndex]))
+    : !!(e.checked || (e.value && e.value.trim()) || e.files?.length);
+  // onlyEmpty: leave fields that already hold something (yours, after you handed a form back).
+  async function fillByRules(job, ctx, onlyEmpty = false) {
     status("Reading the form");
     const fields = await collect();
     if (!fields.length) return { plan: [], asks: 0 };
@@ -435,6 +463,7 @@
       const f = REG[step.key];
       if (!f) continue;
       if (step.action === "ask") { mark(f, "#e0a040"); continue; }
+      if (onlyEmpty && f.els.some(hasValue)) continue;
       status(`Filling ${++i}/${steps.length}: ${(f.label || "").slice(0, 50)}`);
       const ok = await apply(step, job, res.upload_name).catch(() => false);
       mark(f, ok ? "#4fc27f" : "#ef6b5b");
@@ -449,7 +478,7 @@
     const since = Math.floor(Date.now() / 1000) - 5;
     let uploadName = ctx.uploadName || "Resume.pdf";
     try {
-      const r = await fillByRules(job, ctx);
+      const r = await fillByRules(job, ctx, !!ctx.resumed);
       if (r.skip) return done("skipped", r.skip);
       ctx.plan = [...ctx.plan, ...r.plan];
       ctx.asks += r.asks;
@@ -468,7 +497,7 @@
       const now = await sig();
       if (now && now !== lastSig) {            // a new step appeared without a page load: rules first, again
         try {
-          const r = await fillByRules(job, ctx);
+          const r = await fillByRules(job, ctx, !!ctx.resumed);
           ctx.plan = [...ctx.plan, ...(r.plan || [])];
           ctx.asks += r.asks || 0;
           send({ type: "ctx", patch: { plan: ctx.plan, asks: ctx.asks } });
@@ -528,8 +557,9 @@
     if (msg.type === "run") { run(msg.job, msg.mode, msg.ctx || {}); reply({ started: true }); }
     if (msg.type === "after_submit") { afterSubmit(msg.job, [], Math.floor(Date.now() / 1000) - 120, msg.waitMs || 45e3); reply({}); }
     if (msg.type === "status") { overlay(msg.text); reply({}); }
+    if (msg.type === "parked_banner") { parkedBanner(msg.note); reply({}); }
   });
 
   // test hook
-  window.__caTest = { collect, apply: (s, j, n) => apply(s, j, n), best, REG: () => REG, snapshot, doAction, NAV: () => NAV };
+  window.__caTest = { collect, apply: (s, j, n) => apply(s, j, n), best, REG: () => REG, snapshot, doAction, NAV: () => NAV, fillByRules };
 })();

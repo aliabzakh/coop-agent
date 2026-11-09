@@ -69,6 +69,8 @@ async function tick() {
   }
   const s = await api("/api/status").catch(() => null);
   if (!s) { await setState({ nextAt: Date.now() + 60e3 }); return activity("Local server not reachable — is `python -m agent serve` running?"); }
+  const handedBack = Object.entries(st.parked).filter(([, p]) => p.resumeRequested).sort((a, b) => a[1].resumeRequested - b[1].resumeRequested)[0];
+  if (handedBack) return resumeParked(+handedBack[0], s);
   const waiting = Object.keys(st.parked).length;
   if (waiting >= (s.park_limit || 10)) return activity(`Paused: ${waiting} jobs are waiting for you in the agent window`);
   if (Date.now() < st.nextAt) return activity(/^(Queue|Paused|Local server|Server error)/.test(st.activity) ? "" : "Pausing between jobs (keeps the pace human)");
@@ -131,6 +133,7 @@ chrome.tabs.onUpdated.addListener(async (tabId, info) => {
   if (p) {   // you pressed Submit (or signed in) on a waiting tab: watch for the confirmation
     await sleep(1500); await inject(tabId);
     sendBest(tabId, { type: "after_submit", job: p.job, waitMs: 10 * 60e3 });
+    if (p.kind === "needs_you" && !p.resumeRequested) sendBest(tabId, { type: "parked_banner", note: p.note });
   }
 });
 
@@ -226,10 +229,42 @@ async function park(kind, note, plan, screenshot) {
     const groupId = await chrome.tabs.group(existing ? { tabIds: [cur.tabId], groupId: existing.id } : { tabIds: [cur.tabId], createProperties: { windowId: reviewId } });
     await chrome.tabGroups.update(groupId, { title: g.title, color: g.color });
   } catch (e) { console.warn("park", e); }
-  st.parked[cur.tabId] = { job: cur.job, kind, note, since: Date.now(), started: cur.started };
+  st.parked[cur.tabId] = { job: cur.job, kind, note, since: Date.now(), started: cur.started, ctx: cur.ctx };
   await setState({ parked: st.parked, current: null, nextAt: await nextAtAfterPacing() });
   activity(`${kind === "ready" ? "Ready to submit" : "Needs you"}: ${cur.job.company} — ${note}`);
-  if (kind !== "ready") notify(`Needs you: ${cur.job.company}`, note || cur.job.title);
+  if (kind !== "ready") {
+    notify(`Needs you: ${cur.job.company}`, note || cur.job.title);
+    sendBest(cur.tabId, { type: "parked_banner", note });
+  }
+}
+
+// You did what a "needs you" job was waiting for and handed it back: take the tab back into the
+// working window and carry on from the page as it is now. If the agent is busy, it goes next.
+async function resumeParked(tabId, status = null) {
+  const st = await getState();
+  const p = st.parked[tabId];
+  if (!p) return { ok: false };
+  if (st.current) {
+    st.parked[tabId] = { ...p, resumeRequested: p.resumeRequested || Date.now() };
+    await setState({ parked: st.parked });
+    activity(`${st.current.job.company}: working · ${p.job.company} is next (you handed it back)`);
+    return { ok: true, queued: true };
+  }
+  const s = status || (await api("/api/status").catch(() => ({})));
+  delete st.parked[tabId];
+  const windowId = await workWindow();
+  await chrome.tabs.ungroup(tabId).catch(() => {});
+  await chrome.tabs.move(tabId, { windowId, index: -1 }).catch(() => {});
+  await chrome.tabs.update(tabId, { active: true }).catch(() => {});
+  const old = p.ctx || {};
+  const ctx = { ...old, resumed: true, turns: 0, budget: s.nav_turns || 14, asks: 0,
+    history: [...(old.history || []).slice(-6), { status: "handed_back", progress: "You handed the form back",
+      reason: `The agent had stopped because: ${p.note}. You've done what was needed; carry on from the page as it is now and keep what's filled.`, actions: [] }] };
+  const cur = { job: p.job, tabId, started: Date.now(), phase: "running", ctx };
+  await setState({ parked: st.parked, current: cur });
+  activity(`${p.job.company}: continuing after you`);
+  await resumeInPage(cur);
+  return { ok: true };
 }
 
 async function focusJob(jobId) {
@@ -310,6 +345,7 @@ chrome.runtime.onMessage.addListener((msg, sender, reply) => {
       case "stop": await setState({ running: false }); chrome.power.releaseKeepAwake(); chrome.alarms.clear("tick"); activity("Stopped"); return reply(await getState());
       case "state": return reply(await getState());
       case "focus_job": return reply({ ok: await focusJob(msg.job_id) });
+      case "resume_parked": return reply(sender.tab ? await resumeParked(sender.tab.id) : { ok: false });
       case "show_window": { const w = await agentWindow(); if (w) await chrome.windows.update(w, { focused: true }); return reply({ ok: !!w }); }
       case "fill_active": {
         const [tab] = await chrome.tabs.query({ active: true, lastFocusedWindow: true });
@@ -329,6 +365,11 @@ chrome.runtime.onMessage.addListener((msg, sender, reply) => {
 chrome.runtime.onMessageExternal.addListener((msg, _sender, reply) => {
   (async () => {
     if (msg.type === "focus_job") return reply({ ok: await focusJob(msg.job_id) });
+    if (msg.type === "resume_job") {
+      const st = await getState();
+      const entry = Object.entries(st.parked).find(([, p]) => p.job.id === msg.job_id);
+      return reply(entry ? await resumeParked(+entry[0]) : { ok: false });
+    }
     if (msg.type === "show_window") { const w = await agentWindow(); if (w) await chrome.windows.update(w, { focused: true }); return reply({ ok: !!w }); }
     reply({});
   })();

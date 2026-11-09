@@ -114,7 +114,7 @@ details summary{cursor:pointer;color:var(--acc);font-size:12.5px}details ul{marg
 
   <div class="section" id="needsSec">
     <div class="section-head"><h2>Stuck <span class="count" id="ncount"></span></h2>
-      <div class="sub">Jobs the agent couldn't finish. Retry after answering questions, or finish them yourself.</div></div>
+      <div class="sub">Jobs the agent couldn't finish. Do what's needed in the tab, then Continue (it carries on from there), or finish them yourself.</div></div>
     <div class="cards" id="needs"></div>
   </div>
 
@@ -237,7 +237,7 @@ async function loadToday(){
   needs.innerHTML=d.needs.map(x=>`<div class="jobcard warn">
       <div><div class="co">${jobLink(x)}</div><div class="ti">${esc(x.title)}</div></div>
       <div class="why" title="${esc(x.note)}">${esc(x.note||"")}</div>
-      <div class="row">${isParked(x.id)?`<button class="primary" onclick="openTab('${esc(x.id)}','${esc(x.url)}')">Open tab</button>`:""}<button onclick="setS('${x.id}','queued')">Retry</button><button onclick="setS('${x.id}','applied')">I applied</button><span class="spacer"></span><button class="ghost" onclick="setS('${x.id}','skipped')">Skip</button></div></div>`).join("");
+      <div class="row">${isParked(x.id)?`<button class="primary" onclick="openTab('${esc(x.id)}','${esc(x.url)}')">Open tab</button><button onclick="resumeJob('${esc(x.id)}')" title="You've done what it needed: the agent carries on from the page as it is, keeping what you filled">Continue</button>`:`<button onclick="setS('${x.id}','queued')" title="Start over in a new tab">Retry</button>`}<button onclick="setS('${x.id}','applied')">I applied</button><span class="spacer"></span><button class="ghost" onclick="setS('${x.id}','skipped')">Skip</button></div></div>`).join("");
   drawQueue();
 }
 function drawQueue(){
@@ -274,6 +274,8 @@ function drawNow(){
 }
 function ext(msg){return new Promise(r=>{try{if(!ACT.ext_id||!window.chrome||!chrome.runtime)return r({});chrome.runtime.sendMessage(ACT.ext_id,msg,res=>r(res||{}))}catch(e){r({})}})}
 async function openTab(id,url){const r=await ext({type:"focus_job",job_id:id});if(!r.ok){window.open(url,"_blank");toast("That tab is gone (browser restarted?), so the posting opened in a new tab.",5000)}}
+async function resumeJob(id){const r=await ext({type:"resume_job",job_id:id});
+  toast(!r.ok?"That tab is gone (browser restarted?). Use Retry to start over.":r.queued?"Handed back. It continues after the job it's on now.":"Handed back. The agent is continuing in its window.",5000);loadToday()}
 async function showWin(){const r=await ext({type:"show_window"});if(!r.ok)toast("Reload the extension once so the dashboard can talk to it.",5000)}
 pollActivity();setInterval(pollActivity,2000);setInterval(drawNow,1000);
 setInterval(()=>{if(tab==="today"&&!document.activeElement?.matches("textarea,input,select"))loadToday()},20000);

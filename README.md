@@ -96,6 +96,7 @@ python -m agent serve       # prints the dashboard URL and the pairing token; le
 
 ## Daily use
 - **Week 1, Review mode.** It fills each form and highlights every field: green means filled, orange means it needs you, red means it couldn't fill. Finished forms wait as tabs in the agent window's **Ready to submit** group; open one (or press **Open tab** in the dashboard), check it and press Submit, and it logs the confirmation. After about 10–15 forms look right, switch to **Auto**.
+- **Handing a job back.** A "Needs you" tab shows what it's waiting for (sign in, a CAPTCHA, a question) and a **Continue** button; the dashboard's Stuck cards have one too. Do the thing, press Continue, and the agent takes the tab back and carries on from that page, keeping everything you filled (it only fills empty fields). If it's busy, your job goes next. **Retry** instead starts over in a new tab.
 - **Waiting tabs.** The queue pauses when 10 jobs are waiting for you (`navigator.park_limit` in `targets.yaml`). Tabs don't survive a browser restart; the jobs stay in the dashboard with the posting link.
 - **Auto mode.** It submits on Greenhouse, Lever and Ashby. Everything else stays in assist mode: it fills the page and you finish.
 - **Dashboard** at http://127.0.0.1:8765:
