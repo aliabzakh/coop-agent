@@ -248,7 +248,7 @@ def dashboard_data():
         apps = [db.row(r) for r in c.execute(
             "SELECT a.*, j.company, j.title, j.url FROM applications a JOIN jobs j ON j.id=a.job_id ORDER BY a.finished DESC LIMIT 100")]
     today, week, by_status = _counts()
-    return {"today": today, "week": week, "jobs": by_status, "questions": q, "needs": needs, "ready": ready, "queue": queue,
+    return {"today": today, "week": week, "cap": targets()["caps"]["per_day"], "jobs": by_status, "questions": q, "needs": needs, "ready": ready, "queue": queue,
             "apps": apps, "activity": activity_out()}
 
 

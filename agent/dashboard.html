@@ -4,73 +4,129 @@
 <meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Co-op Agent</title>
 <style>
-:root{--bg:#f7f7f5;--card:#fff;--ink:#1d1d1b;--mute:#6b6b66;--line:#e4e4df;--acc:#2b5fd9;--ok:#1f8a4c;--warn:#b26a00;--bad:#c0392b;--claude:#c15f3c}
-@media (prefers-color-scheme:dark){:root{--bg:#141413;--card:#1e1e1c;--ink:#ecece8;--mute:#9a9a94;--line:#2f2f2c;--acc:#7aa2ff;--ok:#4fc27f;--warn:#e0a040;--bad:#ef6b5b;--claude:#e08a68}}
-*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--ink);font:14px/1.45 -apple-system,BlinkMacSystemFont,"Inter",system-ui,sans-serif}
-main{max-width:1180px;margin:0 auto;padding:20px 16px 60px}
-h1{font-size:20px;margin:0}h2{font-size:15px;margin:28px 0 10px;display:flex;gap:8px;align-items:center;flex-wrap:wrap}
-.top{display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap}
-.tabs{display:flex;gap:4px;margin-top:14px;border-bottom:1px solid var(--line)}
-.tabs button{border:0;border-bottom:2px solid transparent;border-radius:0;background:none;padding:8px 12px;color:var(--mute)}
-.tabs button.on{color:var(--ink);border-bottom-color:var(--acc);font-weight:600}
-.stats{display:flex;gap:10px;flex-wrap:wrap;margin-top:14px}
-.stat{background:var(--card);border:1px solid var(--line);border-radius:10px;padding:10px 14px;min-width:120px}
-.stat b{display:block;font-size:22px}.stat span{color:var(--mute);font-size:12px}
-.card{background:var(--card);border:1px solid var(--line);border-radius:10px;overflow:hidden}
-table{width:100%;border-collapse:collapse}td,th{padding:8px 10px;border-bottom:1px solid var(--line);text-align:left;vertical-align:top}
-th{font-size:12px;color:var(--mute);font-weight:600}tr:last-child td{border-bottom:0}
+:root{--bg:#f6f6f3;--card:#fff;--sunk:#f0f0ec;--ink:#1c1c1a;--ink2:#3d3d39;--mute:#72726c;--line:#e5e5df;--line2:#d6d6cf;
+  --acc:#2f5fd0;--acc-bg:#eaf0fd;--ok:#1d7f47;--ok-bg:#e6f4ec;--warn:#a65f00;--warn-bg:#fdf1df;--bad:#b83a2c;--bad-bg:#fbe9e6;--claude:#bd5b37;
+  --r:12px;--shadow:0 1px 2px rgba(20,20,10,.05),0 2px 8px rgba(20,20,10,.04)}
+@media (prefers-color-scheme:dark){:root{--bg:#121211;--card:#1b1b19;--sunk:#161614;--ink:#ecece7;--ink2:#cfcfc8;--mute:#96968f;--line:#2b2b28;--line2:#3a3a36;
+  --acc:#82a6ff;--acc-bg:#1d2740;--ok:#55c98a;--ok-bg:#16291f;--warn:#e6a54a;--warn-bg:#2d2414;--bad:#f07a6b;--bad-bg:#311b18;--claude:#e8916f;--shadow:none}}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--ink);font:14px/1.5 -apple-system,BlinkMacSystemFont,"Inter",system-ui,sans-serif;-webkit-font-smoothing:antialiased}
+main{max-width:1120px;margin:0 auto;padding:0 16px 80px}
 a{color:var(--acc);text-decoration:none}a:hover{text-decoration:underline}
-button{font:inherit;border:1px solid var(--line);background:var(--card);color:var(--ink);border-radius:7px;padding:4px 10px;cursor:pointer}
-button:disabled{opacity:.6;cursor:wait}
-button.primary{background:var(--acc);border-color:var(--acc);color:#fff}
-button.claude{border-color:var(--claude);color:var(--claude)}
+h2{font-size:15px;margin:0;display:flex;gap:8px;align-items:center}
+/* header */
+header.top{position:sticky;top:0;z-index:5;background:color-mix(in srgb,var(--bg) 88%,transparent);backdrop-filter:blur(8px);padding:14px 0 0;margin-bottom:6px}
+.brand{display:flex;align-items:center;gap:14px;flex-wrap:wrap}
+.brand h1{font-size:19px;margin:0;letter-spacing:-.01em}
+.live{flex:1;min-width:240px;display:flex;align-items:center;gap:9px;padding:7px 12px;border:1px solid var(--line);border-radius:99px;background:var(--card);font-size:13px;color:var(--ink2);overflow:hidden}
+.live .txt{white-space:nowrap;overflow:hidden;text-overflow:ellipsis;flex:1}
+.dot{width:8px;height:8px;border-radius:50%;background:var(--mute);flex:none}
+.dot.on{background:var(--ok);animation:pulse 1.4s ease-in-out infinite}.dot.warn{background:var(--warn)}
+@keyframes pulse{50%{opacity:.3}}@media (prefers-reduced-motion:reduce){.dot.on{animation:none}}
+.tabs{display:flex;gap:2px;margin-top:12px;border-bottom:1px solid var(--line);overflow-x:auto}
+.tabs button{border:0;border-bottom:2px solid transparent;border-radius:0;background:none;padding:9px 12px;color:var(--mute);white-space:nowrap}
+.tabs button.on{color:var(--ink);border-bottom-color:var(--acc);font-weight:600}
+.tabs .n{display:inline-block;min-width:18px;padding:0 6px;margin-left:5px;border-radius:99px;background:var(--sunk);color:var(--mute);font-size:11px;font-weight:600}
+.tabs .n.hot{background:var(--warn-bg);color:var(--warn)}
+/* building blocks */
+.section{margin-top:26px}.section-head{display:flex;align-items:center;gap:10px;margin-bottom:10px;flex-wrap:wrap}
+.section-head .sub{color:var(--mute);font-size:12.5px;flex:1 1 100%;margin-top:-6px}
+.count{font-size:12px;color:var(--mute);font-weight:500}
+.spacer{flex:1}
+.card{background:var(--card);border:1px solid var(--line);border-radius:var(--r);box-shadow:var(--shadow);overflow:hidden}
+.wrap{overflow-x:auto}
+.empty{padding:18px;color:var(--mute);text-align:center;font-size:13px}
+.mute{color:var(--mute);font-size:12.5px}.note{font-size:12.5px;color:var(--mute);margin-top:4px}
+button{font:inherit;font-size:13px;border:1px solid var(--line2);background:var(--card);color:var(--ink);border-radius:8px;padding:5px 11px;cursor:pointer;white-space:nowrap}
+button:hover{border-color:var(--mute)}button:disabled{opacity:.55;cursor:wait}
+button.primary{background:var(--acc);border-color:var(--acc);color:#fff}button.primary:hover{filter:brightness(1.07)}
+button.claude{border-color:color-mix(in srgb,var(--claude) 55%,transparent);color:var(--claude)}
 button.ghost{border-color:transparent;background:none;color:var(--mute)}button.ghost:hover{color:var(--bad);border-color:var(--line)}
-input,select,textarea{font:inherit;background:var(--bg);color:var(--ink);border:1px solid var(--line);border-radius:7px;padding:5px 8px;width:100%}
-.pill{font-size:11px;border-radius:99px;padding:1px 8px;border:1px solid var(--line);color:var(--mute);white-space:nowrap}
-.applied{color:var(--ok);border-color:var(--ok)}.needs_you{color:var(--warn);border-color:var(--warn)}.failed{color:var(--bad);border-color:var(--bad)}
-.mute{color:var(--mute);font-size:12px}.count{font-size:12px;color:var(--mute);font-weight:400}
-.empty{padding:14px;color:var(--mute)}.wrap{overflow-x:auto}
-.row{display:flex;gap:6px;flex-wrap:wrap;margin-top:6px}
-.bar{display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin-bottom:10px}
-.bar input{max-width:260px}.bar .chip.on{background:var(--acc);border-color:var(--acc);color:#fff}
-details summary{cursor:pointer;color:var(--acc);font-size:12px}
-details ul{margin:6px 0 0;padding-left:16px;font-size:12px}details li{margin:2px 0}
-.note{font-size:12px;color:var(--mute);margin-top:4px}
-#toast{position:fixed;bottom:18px;left:50%;transform:translateX(-50%);background:var(--ink);color:var(--bg);padding:8px 14px;border-radius:8px;font-size:13px;display:none;max-width:90vw}
+button.chip{border-radius:99px;padding:3px 11px;font-size:12.5px}button.chip.on{background:var(--ink);border-color:var(--ink);color:var(--bg)}
+input,select,textarea{font:inherit;font-size:13.5px;background:var(--bg);color:var(--ink);border:1px solid var(--line2);border-radius:8px;padding:7px 10px;width:100%}
+input:focus,select:focus,textarea:focus{outline:2px solid color-mix(in srgb,var(--acc) 35%,transparent);border-color:var(--acc)}
+textarea{resize:vertical}
+.pill{display:inline-block;font-size:11px;border-radius:99px;padding:1px 8px;border:1px solid var(--line2);color:var(--mute);white-space:nowrap}
+.pill.applied{color:var(--ok);border-color:var(--ok)}.pill.needs_you{color:var(--warn);border-color:var(--warn)}.pill.failed{color:var(--bad);border-color:var(--bad)}.pill.ready{color:var(--ok);border-color:var(--ok)}
+.pill.fresh{background:var(--ok-bg);border-color:transparent;color:var(--ok)}
+.row{display:flex;gap:6px;flex-wrap:wrap;margin-top:8px;align-items:center}
+.bar{display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin-bottom:12px}.bar input{max-width:280px}
+table{width:100%;border-collapse:collapse}
+td,th{padding:10px 12px;border-bottom:1px solid var(--line);text-align:left;vertical-align:top}
+th{font-size:11.5px;color:var(--mute);font-weight:600;text-transform:uppercase;letter-spacing:.03em;background:var(--sunk)}
+tr:last-child td{border-bottom:0}tbody tr:hover td{background:color-mix(in srgb,var(--sunk) 60%,transparent)}
+details summary{cursor:pointer;color:var(--acc);font-size:12.5px}details ul{margin:6px 0 0;padding-left:16px;font-size:12.5px}details li{margin:2px 0}
+#toast{position:fixed;bottom:20px;left:50%;transform:translateX(-50%);background:var(--ink);color:var(--bg);padding:9px 16px;border-radius:9px;font-size:13px;display:none;max-width:90vw;z-index:20;box-shadow:0 6px 24px rgba(0,0,0,.25)}
 [hidden]{display:none!important}
-.now{display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin-top:14px;padding:10px 14px;background:var(--card);border:1px solid var(--line);border-radius:10px}
-.now .dot{width:9px;height:9px;border-radius:50%;background:var(--mute);flex:none}
-.now .dot.on{background:var(--ok);animation:pulse 1.4s ease-in-out infinite}.now .dot.warn{background:var(--warn)}
-.now .txt{flex:1;min-width:200px}
-@keyframes pulse{50%{opacity:.35}}
-@media (prefers-reduced-motion:reduce){.now .dot.on{animation:none}}
-.ready{color:var(--ok);border-color:var(--ok)}
+/* Today */
+.stats{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:10px;margin-top:18px}
+.stat{background:var(--card);border:1px solid var(--line);border-radius:var(--r);padding:12px 14px;box-shadow:var(--shadow)}
+.stat b{display:block;font-size:24px;line-height:1.15;letter-spacing:-.02em}.stat span{color:var(--mute);font-size:12px}
+.stat .meter{height:4px;border-radius:99px;background:var(--sunk);margin-top:8px;overflow:hidden}.stat .meter i{display:block;height:100%;background:var(--acc)}
+.stat.hot b{color:var(--warn)}.stat.good b{color:var(--ok)}
+.cards{display:grid;grid-template-columns:repeat(auto-fill,minmax(320px,1fr));gap:10px}
+.jobcard{background:var(--card);border:1px solid var(--line);border-left:3px solid var(--ok);border-radius:var(--r);padding:12px 14px;box-shadow:var(--shadow);display:flex;flex-direction:column;gap:6px}
+.jobcard.warn{border-left-color:var(--warn)}
+.jobcard .co{font-weight:600}.jobcard .ti{color:var(--ink2);font-size:13px}
+.jobcard .why{color:var(--mute);font-size:12.5px;display:-webkit-box;-webkit-line-clamp:3;-webkit-box-orient:vertical;overflow:hidden}
+.jobcard .row{margin-top:auto;padding-top:4px}
+.qlist{display:flex;flex-direction:column;gap:10px}
+.qcard{background:var(--card);border:1px solid var(--line);border-radius:var(--r);padding:14px;box-shadow:var(--shadow);display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1.2fr);gap:14px}
+.qcard .q{font-weight:600;font-size:14px}.qcard .src{font-size:12.5px;margin-top:3px}
+.qcard .acts{display:flex;gap:6px;flex-wrap:wrap;margin-top:8px}
+@media (max-width:720px){.qcard{grid-template-columns:1fr}}
+.score{display:inline-block;min-width:38px;text-align:center;font-weight:600;font-size:12.5px;padding:2px 6px;border-radius:7px;background:var(--acc-bg);color:var(--acc)}
+.jobline .co{font-weight:600}.jobline .why{color:var(--mute);font-size:12px;margin-top:2px}
+.more{display:block;width:100%;border:0;border-top:1px solid var(--line);border-radius:0;padding:10px;color:var(--acc);background:none}
 </style>
 </head>
 <body><main>
-<div class="top"><h1>Co-op Agent</h1><div><button id="scrape">Scrape now</button></div></div>
-<div class="now" id="nowBar"><span class="dot" id="nowDot"></span><span class="txt" id="nowTxt">Checking on the extension…</span><span id="nowWait"></span></div>
-<nav class="tabs">
-  <button data-tab="today" class="on">Today</button>
-  <button data-tab="history">History</button>
-  <button data-tab="bank">Question bank</button>
-  <button data-tab="letters">Cover letters</button>
-</nav>
+<header class="top">
+  <div class="brand">
+    <h1>Co-op Agent</h1>
+    <div class="live" id="nowBar"><span class="dot" id="nowDot"></span><span class="txt" id="nowTxt">Checking on the extension…</span></div>
+    <button id="waitBtn" onclick="showWin()" hidden></button>
+    <button id="scrape">Scrape now</button>
+  </div>
+  <nav class="tabs">
+    <button data-tab="today" class="on">Today<span class="n" id="tn-today" hidden></span></button>
+    <button data-tab="history">History</button>
+    <button data-tab="bank">Question bank<span class="n" id="tn-bank" hidden></span></button>
+    <button data-tab="letters">Cover letters</button>
+  </nav>
+</header>
 
 <section id="tab-today">
   <div class="stats" id="stats"></div>
-  <h2>Ready to submit <span class="count" id="rcount"></span></h2>
-  <div class="note" style="margin:-4px 0 10px">Filled and checked by the agent, waiting as tabs in its window. Open one, look it over, press Submit; the confirmation is logged.</div>
-  <div class="card wrap" id="ready"></div>
-  <h2>Needs you <span class="count" id="qcount"></span><button id="qclear" class="ghost" onclick="clearQuestions()" hidden>Clear all</button></h2>
-  <div class="card wrap" id="questions"></div>
-  <div class="card wrap" id="needs" style="margin-top:10px"></div>
-  <h2>Queue <span class="count">top 100 by score</span></h2>
-  <div class="card wrap" id="queue"></div>
+
+  <div class="section" id="readySec">
+    <div class="section-head"><h2>Ready to submit <span class="count" id="rcount"></span></h2>
+      <div class="sub">Filled and checked by the agent. Open one, look it over, press Submit; the confirmation is logged.</div></div>
+    <div class="cards" id="ready"></div>
+  </div>
+
+  <div class="section">
+    <div class="section-head"><h2>Questions for you <span class="count" id="qcount"></span></h2><span class="spacer"></span>
+      <button id="qclear" class="ghost" onclick="clearQuestions()" hidden>Clear all</button>
+      <div class="sub">Answer once; every later form asking the same thing reuses it.</div></div>
+    <div class="qlist" id="questions"></div>
+  </div>
+
+  <div class="section" id="needsSec">
+    <div class="section-head"><h2>Stuck <span class="count" id="ncount"></span></h2>
+      <div class="sub">Jobs the agent couldn't finish. Retry after answering questions, or finish them yourself.</div></div>
+    <div class="cards" id="needs"></div>
+  </div>
+
+  <div class="section">
+    <div class="section-head"><h2>Queue <span class="count" id="queueCount"></span></h2></div>
+    <div class="bar"><input id="qsearch" placeholder="Search company, title or place"><span id="qchips"></span></div>
+    <div class="card wrap" id="queue"></div>
+  </div>
 </section>
 
 <section id="tab-history" hidden>
-  <h2>Applications <span class="count" id="hcount"></span></h2>
+  <div class="section"><div class="section-head"><h2>Applications <span class="count" id="hcount"></span></h2></div></div>
   <div class="bar">
     <input id="hsearch" placeholder="Search company or title">
     <span id="hchips"></span>
@@ -80,8 +136,8 @@ details ul{margin:6px 0 0;padding-left:16px;font-size:12px}details li{margin:2px
 </section>
 
 <section id="tab-bank" hidden>
-  <h2>Question bank <span class="count" id="bcount"></span></h2>
-  <div class="note" style="margin:-4px 0 10px">Every question seen on a form, grouped by wording. Answer a question once here and every later form reuses it.</div>
+  <div class="section"><div class="section-head"><h2>Question bank <span class="count" id="bcount"></span></h2>
+    <div class="sub">Every question seen on a form, grouped by wording. Answer a question once here and every later form reuses it.</div></div></div>
   <div class="bar">
     <input id="bsearch" placeholder="Search questions">
     <span id="bchips"></span>
@@ -89,14 +145,14 @@ details ul{margin:6px 0 0;padding-left:16px;font-size:12px}details li{margin:2px
   <div class="card wrap" id="bankTable"></div>
 </section>
 <section id="tab-letters" hidden>
-  <h2>Cover letters <span class="count" id="lcount"></span></h2>
-  <div class="note" style="margin:-4px 0 10px">Claude writes only the opening paragraph (researched once per company); the rest is copied from your paragraph library below. Draft one from any row in the Queue, edit it here, then Approve.</div>
+  <div class="section"><div class="section-head"><h2>Cover letters <span class="count" id="lcount"></span></h2></div></div>
+  <div class="note" style="margin:-4px 0 12px">Claude writes only the opening paragraph (researched once per company); the rest is copied from your paragraph library below. Draft one from any row in the Queue, edit it here, then Approve.</div>
   <div class="bar">
     <label class="mute">Word budget <input id="lwords" type="number" min="120" max="500" step="10" style="width:80px"></label>
     <label class="mute"><input id="lresearch" type="checkbox" style="width:auto"> research the company on the web</label>
   </div>
   <div id="letters"></div>
-  <h2>Paragraph library <span class="count" id="libcount"></span></h2>
+  <div class="section"><div class="section-head"><h2>Paragraph library <span class="count" id="libcount"></span></h2></div></div>
   <div class="note" style="margin:-4px 0 10px">Saved in config/letter_blocks.yaml. Every paragraph must be true; letters copy them word for word.</div>
   <div class="card wrap" id="library"></div>
 </section>
@@ -142,47 +198,79 @@ const qBodies={};   // id -> request body for the two Claude endpoints
 function claudeButtons(key,boxId){return `<div class="row"><button class="claude" onclick="suggestFor(this,qBodies['${key}'],'${boxId}')" title="Claude looks up the company and drafts a short answer from your profile">✦ Suggest</button><button onclick="openClaude(qBodies['${key}'])" title="Open a new claude.ai chat with this question">Ask in Claude ↗</button></div>`}
 
 // ---------------------------------------------------------------- Today
+let D=null, qFilter=store.get("qFilter")||"all", qShown=25;
+const QF=[["all","All"],["fresh","Posted this week"],["canada","Canada"],["new","Needs approval"]];
+const fresh=x=>x.posted&&Date.now()/1e3-x.posted<7*86400;
+const jobLink=x=>`<a href="${esc(x.url)}" target="_blank">${esc(x.company)}</a>`;
 async function loadToday(){
-  const d=await api("/api/dashboard");
-  const j=d.jobs||{};
-  stats.innerHTML=[["Today",d.today],["This week",d.week],["Queued",j.queued||0],["Ready to submit",(j.ready||0)],["Needs you",(j.needs_you||0)],["Applied total",j.applied||0],["Filtered out",j.filtered||0]]
-    .map(([k,v])=>`<div class="stat"><b>${v}</b><span>${k}</span></div>`).join("");
-  qcount.textContent=d.questions.length?`${d.questions.length} question(s)`:"";
-  document.getElementById("qclear").hidden=!d.questions.length;
-  questions.innerHTML=d.questions.length?`<table><tr><th>Question</th><th style="width:44%">Your answer (saved for every future form)</th><th></th></tr>`+
-    d.questions.map(q=>{const opts=(q.options||[]).filter(Boolean);qBodies["q"+q.id]={question_id:q.id};
-      const input=opts.length?`<select id="a${q.id}">${opts.map(o=>`<option>${esc(o)}</option>`).join("")}</select>`:`<textarea id="a${q.id}" rows="2"></textarea>`;
-      return `<tr><td>${esc(q.label)}<div class="mute"><a href="${esc(q.url)}" target="_blank">${esc(q.company)} · ${esc(q.title)}</a></div></td><td>${input}${claudeButtons("q"+q.id,"a"+q.id)}</td><td style="white-space:nowrap"><button class="primary" onclick="ans(${q.id})">Save</button> <button class="ghost" title="Delete this question" onclick="delQuestion(${q.id})">Delete</button></td></tr>`}).join("")+"</table>"
-    :`<div class="empty">No open questions.</div>`;
-  rcount.textContent=d.ready.length?`${d.ready.length} job(s)`:"";
-  ready.innerHTML=d.ready.length?`<table><tr><th>Job</th><th>Agent's note</th><th>Waiting</th><th></th></tr>`+d.ready.map(x=>
-    `<tr><td><a href="${esc(x.url)}" target="_blank">${esc(x.company)} · ${esc(x.title)}</a></td><td class="mute">${esc(x.note)}</td><td class="mute">${ago(x.updated)}</td>
-     <td style="white-space:nowrap"><button class="primary" onclick="openTab('${esc(x.id)}','${esc(x.url)}')">Open tab</button> <button onclick="setS('${x.id}','applied')">I applied</button> <button onclick="setS('${x.id}','queued')">Redo</button> <button onclick="setS('${x.id}','skipped')">Skip</button></td></tr>`).join("")+"</table>"
-    :`<div class="empty">Nothing waiting. Hard applications the agent fills land here for you to submit.</div>`;
-  needs.innerHTML=d.needs.length?`<table><tr><th>Job</th><th>Why</th><th></th></tr>`+d.needs.map(x=>
-    `<tr><td><a href="${esc(x.url)}" target="_blank">${esc(x.company)} · ${esc(x.title)}</a></td><td class="mute">${esc(x.note)}</td>
-     <td style="white-space:nowrap">${isParked(x.id)?`<button class="primary" onclick="openTab('${esc(x.id)}','${esc(x.url)}')">Open tab</button> `:""}<button onclick="setS('${x.id}','queued')">Retry</button> <button onclick="setS('${x.id}','applied')">I applied</button> <button onclick="setS('${x.id}','skipped')">Skip</button></td></tr>`).join("")+"</table>"
-    :`<div class="empty">Nothing blocked.</div>`;
-  queue.innerHTML=d.queue.length?`<table><tr><th>Score</th><th>Job</th><th>Where</th><th>ATS</th><th>Posted</th><th></th></tr>`+d.queue.map(x=>
-    `<tr><td>${x.score}</td><td><a href="${esc(x.url)}" target="_blank">${esc(x.company)} · ${esc(x.title)}</a><div class="mute">${esc(x.reasons)}</div></td>
-     <td class="mute">${esc((x.locations||[]).slice(0,2).join("; "))}</td><td><span class="pill">${esc(x.ats)}</span></td><td class="mute">${ago(x.posted)}</td>
-     <td style="white-space:nowrap">${x.status==="new"?`<button onclick="setS('${x.id}','queued')">Approve</button> `:""}<button onclick="setS('${x.id}','skipped')">Skip</button> <button class="claude" onclick="draftLetter('${x.id}',this)">Cover letter</button></td></tr>`).join("")+"</table>"
-    :`<div class="empty">Queue is empty. Hit "Scrape now".</div>`;
+  D=await api("/api/dashboard");const d=D,j=d.jobs||{};
+  const cap=d.cap||20;
+  stats.innerHTML=[
+    {k:"Applied today",v:`${d.today}<span class="mute" style="font-size:14px"> / ${cap}</span>`,meter:Math.min(1,d.today/cap)},
+    {k:"This week",v:d.week},
+    {k:"Ready to submit",v:j.ready||0,cls:(j.ready?"good":"")},
+    {k:"Questions for you",v:d.questions.length,cls:(d.questions.length?"hot":"")},
+    {k:"In the queue",v:(j.queued||0).toLocaleString()},
+    {k:"Applied in total",v:j.applied||0},
+  ].map(x=>`<div class="stat ${x.cls||""}"><b>${x.v}</b><span>${x.k}</span>${x.meter!=null?`<div class="meter"><i style="width:${Math.round(x.meter*100)}%"></i></div>`:""}</div>`).join("");
+  const waitingN=d.questions.length+(j.ready||0);
+  const tn=document.getElementById("tn-today");tn.hidden=!waitingN;tn.textContent=waitingN;tn.className="n"+(d.questions.length?" hot":"");
+
+  rcount.textContent=d.ready.length?`${d.ready.length}`:"";
+  ready.innerHTML=d.ready.length?d.ready.map(x=>`<div class="jobcard">
+      <div><div class="co">${jobLink(x)}</div><div class="ti">${esc(x.title)}</div></div>
+      <div class="why" title="${esc(x.note)}">${esc(x.note||"Filled and checked.")}</div>
+      <div class="mute">waiting ${ago(x.updated)}</div>
+      <div class="row"><button class="primary" onclick="openTab('${esc(x.id)}','${esc(x.url)}')">Open tab</button><button onclick="setS('${x.id}','applied')">I applied</button><span class="spacer"></span><button class="ghost" onclick="setS('${x.id}','queued')" title="Let the agent fill it again">Redo</button><button class="ghost" onclick="setS('${x.id}','skipped')">Skip</button></div></div>`).join("")
+    :`<div class="card empty" style="grid-column:1/-1">Nothing waiting. Hard applications the agent fills land here for you to submit.</div>`;
+
+  qcount.textContent=d.questions.length?`${d.questions.length}`:"";
+  qclear.hidden=!d.questions.length;
+  questions.innerHTML=d.questions.length?d.questions.map(q=>{const opts=(q.options||[]).filter(o=>o&&!/^(select|choose)\b/i.test(o));qBodies["q"+q.id]={question_id:q.id};
+      const input=opts.length?`<select id="a${q.id}"><option value="">Choose…</option>${opts.map(o=>`<option>${esc(o)}</option>`).join("")}</select>`:`<textarea id="a${q.id}" rows="2" placeholder="Your answer"></textarea>`;
+      return `<div class="qcard"><div><div class="q">${esc(q.label)}</div><div class="src mute">${jobLink(q)} · ${esc(q.title)} · ${ago(q.created)} ago</div></div>
+        <div>${input}<div class="acts"><button class="primary" onclick="ans(${q.id})">Save</button><button class="claude" onclick="suggestFor(this,qBodies['q${q.id}'],'a${q.id}')" title="Claude looks up the company and drafts a short answer from your profile">✦ Suggest</button><button onclick="openClaude(qBodies['q${q.id}'])" title="Open a new claude.ai chat with this question">Ask in Claude ↗</button><span class="spacer"></span><button class="ghost" onclick="delQuestion(${q.id})" title="Delete this question">Delete</button></div></div></div>`}).join("")
+    :`<div class="card empty">No questions for you right now.</div>`;
+
+  ncount.textContent=d.needs.length?`${d.needs.length}`:"";
+  needsSec.hidden=!d.needs.length;
+  needs.innerHTML=d.needs.map(x=>`<div class="jobcard warn">
+      <div><div class="co">${jobLink(x)}</div><div class="ti">${esc(x.title)}</div></div>
+      <div class="why" title="${esc(x.note)}">${esc(x.note||"")}</div>
+      <div class="row">${isParked(x.id)?`<button class="primary" onclick="openTab('${esc(x.id)}','${esc(x.url)}')">Open tab</button>`:""}<button onclick="setS('${x.id}','queued')">Retry</button><button onclick="setS('${x.id}','applied')">I applied</button><span class="spacer"></span><button class="ghost" onclick="setS('${x.id}','skipped')">Skip</button></div></div>`).join("");
+  drawQueue();
 }
+function drawQueue(){
+  if(!D)return;
+  const q=qsearch.value.trim().toLowerCase();
+  const tests={all:()=>true,fresh,canada:x=>(x.locations||[]).some(l=>/canada|, (on|bc|qc|ab|mb|ns|nb|sk)\b|ontario|toronto|waterloo|vancouver|montr/i.test(l)),new:x=>x.status==="new"};
+  qchips.innerHTML=QF.map(([k,l])=>`<button class="chip ${k===qFilter?"on":""}" onclick="qFilter='${k}';store.set('qFilter','${k}');qShown=25;drawQueue()">${l} ${D.queue.filter(tests[k]).length}</button>`).join(" ");
+  const rows=D.queue.filter(tests[qFilter]).filter(x=>!q||`${x.company} ${x.title} ${(x.locations||[]).join(" ")}`.toLowerCase().includes(q));
+  queueCount.textContent=`top ${D.queue.length} by score`;
+  queue.innerHTML=rows.length?`<table><thead><tr><th>Score</th><th>Job</th><th>Where</th><th>Posted</th><th></th></tr></thead><tbody>`+rows.slice(0,qShown).map(x=>
+    `<tr><td><span class="score">${Math.round(x.score*10)/10}</span></td>
+     <td class="jobline"><span class="co">${jobLink(x)}</span> · ${esc(x.title)} <span class="pill">${esc(x.ats)}</span><div class="why">${esc(x.reasons)}</div></td>
+     <td class="mute">${esc((x.locations||[]).slice(0,2).join("; "))}</td>
+     <td>${x.posted?(fresh(x)?`<span class="pill fresh">${ago(x.posted)}</span>`:`<span class="mute">${ago(x.posted)}</span>`):""}</td>
+     <td style="white-space:nowrap;text-align:right">${x.status==="new"?`<button class="primary" onclick="setS('${x.id}','queued')">Approve</button> `:""}<button class="claude" onclick="draftLetter('${x.id}',this)">Cover letter</button> <button class="ghost" onclick="setS('${x.id}','skipped')">Skip</button></td></tr>`).join("")+"</tbody></table>"
+    +(rows.length>qShown?`<button class="more" onclick="qShown+=50;drawQueue()">Show more (${rows.length-qShown} left)</button>`:"")
+    :`<div class="empty">${D.queue.length?"Nothing matches.":"Queue is empty. Hit \"Scrape now\"."}</div>`;
+}
+qsearch.oninput=()=>{qShown=25;drawQueue()};
+
 // ---------------------------------------------------------------- live activity from the extension
 let ACT={};
-const nowDot=document.getElementById("nowDot"),nowTxt=document.getElementById("nowTxt"),nowWait=document.getElementById("nowWait");
 const isParked=id=>(ACT.parked||[]).some(p=>p.job_id===id);
 async function pollActivity(){try{ACT=await api("/api/activity")}catch(e){ACT={}}drawNow()}
 function drawNow(){
   const a=ACT;let t,cls="";
-  if(!a.at)t="The extension hasn't checked in since the server started. Open its popup and press Start.";
+  if(!a.at)t="Extension hasn't checked in yet. Open its popup and press Start.";
   else if(a.stale){t="No word from the extension for a while. Is Chrome open?";cls="warn"}
   else if(!a.running)t="Stopped. Press Start in the extension popup.";
   else{t=a.text||"Running";cls="on";if(!(a.job&&a.job.id)&&a.next_at>Date.now())t+=` · next job in ${Math.ceil((a.next_at-Date.now())/1000)}s`}
-  nowDot.className="dot "+cls;nowTxt.textContent=t;
+  nowDot.className="dot "+cls;nowTxt.textContent=t;nowTxt.title=t;
   const n=(a.parked||[]).length;
-  nowWait.innerHTML=n?`<b>${n}</b> waiting in the agent window <button onclick="showWin()">Show window</button>`:"";
+  waitBtn.hidden=!n;waitBtn.textContent=`${n} waiting tab${n>1?"s":""} →`;
 }
 function ext(msg){return new Promise(r=>{try{if(!ACT.ext_id||!window.chrome||!chrome.runtime)return r({});chrome.runtime.sendMessage(ACT.ext_id,msg,res=>r(res||{}))}catch(e){r({})}})}
 async function openTab(id,url){const r=await ext({type:"focus_job",job_id:id});if(!r.ok){window.open(url,"_blank");toast("That tab is gone (browser restarted?), so the posting opened in a new tab.",5000)}}
@@ -234,6 +322,7 @@ function drawBank(){
   const counts={gaps:B.filter(isGap).length,saved:B.filter(r=>r.saved).length,all:B.length};
   bchips.innerHTML=BF.map(([k,l])=>`<button class="chip ${k===bFilter?"on":""}" onclick="bFilter='${k}';store.set('bFilter','${k}');drawBank()">${l} ${counts[k]}</button>`).join(" ");
   bcount.textContent=`${B.length} question types · ${counts.gaps} still need an answer`;
+  {const tb=document.getElementById("tn-bank");tb.hidden=!counts.gaps;tb.textContent=counts.gaps;tb.className="n hot"}
   const rows=B.filter(r=>(bFilter==="all"||(bFilter==="gaps"?isGap(r):r.saved))&&(!q||r.label.toLowerCase().includes(q))).slice(0,250);
   bankTable.innerHTML=rows.length?`<table><tr><th style="width:38%">Question</th><th>Seen</th><th>Answered by</th><th style="width:36%">Answer</th><th></th></tr>`+rows.map((r,i)=>{
     const opts=(r.options||[]).filter(o=>o&&!/^(select|choose|--)/i.test(o));const k="b"+i;qBodies[k]={label:r.label,options:opts};
