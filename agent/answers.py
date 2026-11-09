@@ -25,9 +25,9 @@ def choose(value, options):
     """Pick the option that means `value`. Returns the exact option text or None."""
     if not options:
         return value
-    if value is None:
+    v = _n(value) if value is not None else ""
+    if not v:                       # blank matches nothing (it used to match the first option)
         return None
-    v = _n(value)
     opts = [o for o in options if _n(o) and not re.match(r"^(select|choose|please select|--)", _n(o))]
     if v == "decline":
         return next((o for o in opts if DECLINE.search(o)), None)

@@ -57,6 +57,7 @@ def test_self_answer_needs_evidence():
 def test_choose():
     assert choose("Yes", ["Yes, I will require sponsorship", "No, I will not"]) == "Yes, I will require sponsorship"
     assert choose("decline", ["Yes", "No", "I don't wish to answer"]) == "I don't wish to answer"
+    assert choose("", ["NeurIPS", "ICML", "Other"]) is None and choose("  ", ["Yes", "No"]) is None
 
 
 def test_filters():
