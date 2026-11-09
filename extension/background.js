@@ -9,8 +9,10 @@
 const DEFAULTS = { server: "http://127.0.0.1:8765", token: "", mode: "review" };
 const cfg = () => chrome.storage.local.get(DEFAULTS);
 const EMPTY = { running: false, current: null, nextAt: 0, windowId: null, reviewWindowId: null, last: "", activity: "", parked: {} };
-const getState = async () => ({ ...EMPTY, ...(await chrome.storage.session.get({ st: EMPTY })).st });
-const setState = async (patch) => { const st = { ...(await getState()), ...patch }; await chrome.storage.session.set({ st }); return st; };
+// Kept in local storage (not session) so reloading or updating the extension doesn't forget which
+// tabs it owns; a browser restart clears it in onStartup, since the tabs are gone then.
+const getState = async () => ({ ...EMPTY, ...(await chrome.storage.local.get({ st: EMPTY })).st });
+const setState = async (patch) => { const st = { ...(await getState()), ...patch }; await chrome.storage.local.set({ st }); return st; };
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const GROUPS = { ready: { title: "Ready to submit", color: "green" }, needs_you: { title: "Needs you", color: "orange" } };
 
@@ -377,9 +379,37 @@ chrome.runtime.onMessageExternal.addListener((msg, _sender, reply) => {
 });
 
 chrome.alarms.onAlarm.addListener((a) => a.name === "tick" && tick());
+// After the extension is reloaded or updated, every tab lost its script. Put fresh copies back:
+// the job in progress carries on from its page (keeping what's filled), waiting tabs get their
+// banner back and are watched for your Submit again.
+chrome.runtime.onInstalled.addListener(async ({ reason }) => {
+  if (reason !== "update") return;      // "update" also covers reloading the unpacked extension
+  const st = await getState();
+  for (const id of Object.keys(st.parked)) {
+    const tab = await chrome.tabs.get(+id).catch(() => null);
+    if (!tab) { delete st.parked[id]; continue; }
+    const p = st.parked[id];
+    await inject(+id);
+    sendBest(+id, { type: "after_submit", job: p.job, waitMs: 24 * 3600e3 });
+    if (p.kind === "needs_you") sendBest(+id, { type: "parked_banner", note: p.note });
+  }
+  await setState({ parked: st.parked });
+  if (st.current) {
+    const tab = await chrome.tabs.get(st.current.tabId).catch(() => null);
+    if (!tab) await setState({ current: null });
+    else {
+      const cur = { ...st.current, phase: "running", ctx: { ...st.current.ctx, resumed: true } };
+      await setState({ current: cur });
+      await resumeInPage(cur);
+    }
+  }
+  if (st.running) { chrome.alarms.create("tick", { periodInMinutes: 0.5 }); chrome.power.requestKeepAwake("system"); }
+  activity(st.running ? "Extension updated; picked up where it left off" : "");
+});
+
 chrome.runtime.onStartup.addListener(async () => {
   // Tabs don't survive a browser restart; forget the ones that were waiting.
   await setState({ parked: {}, current: null, windowId: null, reviewWindowId: null });
   const st = await getState();
-  if (st.running) chrome.alarms.create("tick", { periodInMinutes: 0.5 });
+  if (st.running) { chrome.alarms.create("tick", { periodInMinutes: 0.5 }); chrome.power.requestKeepAwake("system"); }
 });

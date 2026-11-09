@@ -8,19 +8,39 @@
 // It never touches CAPTCHAs, never signs in, and never presses the final Submit on Claude's say-so.
 // A banner at the top right of the page says what it's doing.
 (() => {
-  if (window.__caLoaded) return;
+  if (window.__caLoaded && window.__caAlive?.()) return;   // a working copy is already here
   window.__caLoaded = true;
+
+  // When the extension is reloaded or updated, a script already running in a tab loses its
+  // connection ("Extension context invalidated"). This copy then stops quietly; the reloaded
+  // extension injects a fresh copy into the tabs it was tracking and carries on there.
+  const GEN = Date.now() + "-" + Math.random().toString(36).slice(2);
+  document.documentElement.dataset.caGen = GEN;          // the newest copy on this page owns the banner
+  let orphaned = false;
+  const alive = () => !orphaned && !!chrome.runtime?.id;
+  window.__caAlive = alive;
+  function orphan() {
+    if (orphaned) return;
+    orphaned = true;
+    if (document.documentElement.dataset.caGen !== GEN) return;   // a newer copy has taken over
+    const b = document.getElementById("__ca_status");
+    if (b) b.textContent = "Co-op Agent was updated and lost track of this tab. Finish it yourself (then \"I applied\" in the dashboard), or Retry it there.";
+  }
 
   // Chrome slows timers on pages whose window is hidden behind yours (down to once a minute),
   // which showed up as random pauses. While the page is hidden, waits are timed by the
   // extension's background worker instead, which Chrome doesn't slow down.
   const pageSleep = (ms) => new Promise((r) => setTimeout(r, ms));
-  const sleep = (ms) => (document.hidden && !window.__caNoLayout && chrome.runtime?.id
-    ? new Promise((r) => chrome.runtime.sendMessage({ type: "sleep", ms }, () => r()))
+  const sleep = (ms) => (document.hidden && !window.__caNoLayout && alive()
+    ? new Promise((r) => { try { chrome.runtime.sendMessage({ type: "sleep", ms }, () => r()); } catch (_) { orphan(); pageSleep(ms).then(r); } })
     : pageSleep(ms));
   const jitter = (a, b) => sleep(a + Math.random() * (b - a));
   const norm = (s) => String(s || "").toLowerCase().replace(/[^a-z0-9+#' ]+/g, " ").replace(/\s+/g, " ").trim();
-  const send = (msg) => new Promise((res) => chrome.runtime.sendMessage(msg, (r) => res(r || {})));
+  const send = (msg) => new Promise((res) => {
+    if (!alive()) { orphan(); return res({ error: "extension reloaded" }); }
+    try { chrome.runtime.sendMessage(msg, (r) => res(r || {})); }
+    catch (_) { orphan(); res({ error: "extension reloaded" }); }
+  });
   const text = (el) => (el?.innerText || el?.textContent || "").replace(/\s+/g, " ").trim();
   const pageText = () => (document.body?.innerText ?? document.body?.textContent ?? "");
   const visible = (el) => !!el && (window.__caNoLayout || el.getClientRects().length > 0) && getComputedStyle(el).visibility !== "hidden";
@@ -267,6 +287,7 @@
         "background:#1d2433;color:#fff;font:12px/1.4 -apple-system,system-ui,sans-serif;box-shadow:0 4px 18px rgba(0,0,0,.25);pointer-events:none;opacity:.94";
       (document.body || document.documentElement).appendChild(b);
     }
+    document.documentElement.dataset.caGen = GEN;
     b.textContent = "Co-op Agent · " + msg;
   }
   // On a tab waiting for you: what's needed, and a button to hand the form back to the agent.
@@ -414,7 +435,7 @@
   async function afterSubmit(job, plan, since, waitForHumanMs = 45e3) {
     const end = Date.now() + waitForHumanMs;
     let codeTries = 0, warned = false;
-    while (Date.now() < end) {
+    while (Date.now() < end && !orphaned) {
       await pageSleep(1000);
       if (confirmed()) { status("Submitted — confirmation shown"); return done("applied", "confirmation shown", plan); }
       const boxes = codeInputs();
@@ -436,6 +457,7 @@
         return afterSubmit(job, plan, since, 10 * 60e3);
       }
     }
+    if (orphaned) return;
     const errs = errorsOnPage();
     return done("needs_you", errs.length ? "form errors: " + errs.join(" | ") : "no confirmation seen", plan);
   }
@@ -493,6 +515,7 @@
     let lastSig = await sig();
     let verdict = null;
     while (!verdict) {
+      if (orphaned) return;
       if (confirmed()) return done("applied", "confirmation shown", ctx.plan);
       const now = await sig();
       if (now && now !== lastSig) {            // a new step appeared without a page load: rules first, again

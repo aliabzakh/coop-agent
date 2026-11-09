@@ -1,7 +1,7 @@
 // The pinned status tab in the agent's working window.
 const $ = (id) => document.getElementById(id);
 async function draw() {
-  const { st } = await chrome.storage.session.get({ st: {} });
+  const { st } = await chrome.storage.local.get({ st: {} });
   let now = !st.running ? "Stopped. Press Start in the extension popup." : st.activity || "Running";
   if (st.running && !st.current && st.nextAt > Date.now()) now += ` · next job in ${Math.ceil((st.nextAt - Date.now()) / 1000)}s`;
   $("now").textContent = now;
