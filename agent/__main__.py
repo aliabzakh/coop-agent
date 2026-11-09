@@ -11,7 +11,18 @@
   harvest [N]    read the forms of the top N Greenhouse/Lever jobs into the question catalog (applies to nothing)
   harvest --reclassify   re-check the question bank after editing rules or profile.yaml
 """
+import os
+import pathlib
 import sys
+
+# Started with the system Python instead of the project's virtual environment (so uvicorn,
+# fastapi etc. are missing)? Re-run the same command with .venv's Python.
+_ROOT = pathlib.Path(__file__).resolve().parent.parent
+_VENV_PY = _ROOT / ".venv" / "bin" / "python"
+if sys.prefix == sys.base_prefix and _VENV_PY.exists() and not os.environ.get("COOP_AGENT_NO_VENV_SWITCH"):
+    os.environ["COOP_AGENT_NO_VENV_SWITCH"] = "1"     # never loop
+    os.chdir(_ROOT)
+    os.execv(str(_VENV_PY), [str(_VENV_PY), "-m", "agent", *sys.argv[1:]])
 
 
 def main():
