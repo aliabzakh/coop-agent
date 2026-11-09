@@ -28,6 +28,10 @@ Hard rules:
    left, return status "ready_to_submit".
 3. Never touch CAPTCHAs or "I'm not a robot" boxes. Never create an account, type a password or
    sign in. If the page needs either, return status "needs_you" and say what's needed.
+   Not every bot check needs the candidate: an invisible reCAPTCHA/hCaptcha ("Protected by
+   hCaptcha" badge, no checkbox or puzzle showing) is no obstacle, so carry on and press Next. A
+   "Just a moment / Checking your browser" page clears by itself: use wait. A ticked checkbox is done.
+   Cookie banners: click "Reject all" / "Necessary only" (or close it with X); never "Accept all".
 4. Don't click "Apply with LinkedIn/Indeed/Google", social logins, other job postings, or links
    that leave the application.
 5. Values already filled by the rule engine are correct. Leave them unless the page shows an

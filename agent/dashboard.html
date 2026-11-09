@@ -107,6 +107,7 @@ details summary{cursor:pointer;color:var(--acc);font-size:12.5px}details ul{marg
 
   <div class="section">
     <div class="section-head"><h2>Questions for you <span class="count" id="qcount"></span></h2><span class="spacer"></span>
+      <button class="claude" onclick="selfAnswer(this)" title="Claude answers what it can from your profile and résumé; facts only you know stay here">✦ Let Claude answer</button>
       <button id="qclear" class="ghost" onclick="clearQuestions()" hidden>Clear all</button>
       <div class="sub">Answer once; every later form asking the same thing reuses it.</div></div>
     <div class="qlist" id="questions"></div>
@@ -141,6 +142,8 @@ details summary{cursor:pointer;color:var(--acc);font-size:12.5px}details ul{marg
   <div class="bar">
     <input id="bsearch" placeholder="Search questions">
     <span id="bchips"></span>
+    <span class="spacer"></span>
+    <button class="claude" onclick="selfAnswer(this)" title="Claude answers every question it can from your profile and résumé (it also does this on its own as new questions appear)">✦ Let Claude answer</button>
   </div>
   <div class="card wrap" id="bankTable"></div>
 </section>
@@ -228,7 +231,7 @@ async function loadToday(){
   qclear.hidden=!d.questions.length;
   questions.innerHTML=d.questions.length?d.questions.map(q=>{const opts=(q.options||[]).filter(o=>o&&!/^(select|choose)\b/i.test(o));qBodies["q"+q.id]={question_id:q.id};
       const input=opts.length?`<select id="a${q.id}"><option value="">Choose…</option>${opts.map(o=>`<option>${esc(o)}</option>`).join("")}</select>`:`<textarea id="a${q.id}" rows="2" placeholder="Your answer"></textarea>`;
-      return `<div class="qcard"><div><div class="q">${esc(q.label)}</div><div class="src mute">${jobLink(q)} · ${esc(q.title)} · ${ago(q.created)} ago</div></div>
+      return `<div class="qcard"><div><div class="q">${esc(q.label)}</div><div class="src mute">${jobLink(q)} · ${esc(q.title)} · ${ago(q.created)} ago</div>${q.claude_note?`<div class="mute" title="Claude looked at this one">✦ ${esc(q.claude_note)}</div>`:""}</div>
         <div>${input}<div class="acts"><button class="primary" onclick="ans(${q.id})">Save</button><button class="claude" onclick="suggestFor(this,qBodies['q${q.id}'],'a${q.id}')" title="Claude looks up the company and drafts a short answer from your profile">✦ Suggest</button><button onclick="openClaude(qBodies['q${q.id}'])" title="Open a new claude.ai chat with this question">Ask in Claude ↗</button><span class="spacer"></span><button class="ghost" onclick="delQuestion(${q.id})" title="Delete this question">Delete</button></div></div></div>`}).join("")
     :`<div class="card empty">No questions for you right now.</div>`;
 
@@ -332,13 +335,20 @@ function drawBank(){
     const input=opts.length&&opts.length<=40?`<select id="${k}"><option value="">Choose…</option>${opts.map(o=>`<option ${o===val?"selected":""}>${esc(o)}</option>`).join("")}</select>`:`<textarea id="${k}" rows="2">${esc(val)}</textarea>`;
     const editable=isGap(r)||r.saved;
     return `<tr><td>${esc(r.label)}<div class="mute">${esc(r.field_type)}${r.required?" · required":""}${opts.length?" · "+opts.length+" options":""} · ${esc((r.companies||[]).slice(0,4).join(", "))}${(r.companies||[]).length>4?"…":""}</div></td>
-      <td>${r.seen}</td><td class="mute">${esc(r.handled_by)}</td>
+      <td>${r.seen}</td><td class="mute">${esc(r.saved_by==="claude"?"Claude (from your profile)":r.handled_by)}${r.claude_note?`<div title="Claude's note">✦ ${esc(r.claude_note)}</div>`:""}</td>
       <td>${editable?`${input}${claudeButtons(k,k)}<div class="row"><button class="primary" onclick="saveBank(${i})">Save for all forms</button></div>`
         :`<span class="mute">${esc(String(r.sample_answer??"").slice(0,140))}</span>`}</td>
       <td style="white-space:nowrap">${r.saved?`<button class="ghost" title="Forget your saved answer; keep the question" onclick="forgetBank(${i})">Forget answer</button> `:""}<button class="ghost" title="Remove this question from the bank" onclick="delBank(${i})">Delete</button></td></tr>`}).join("")+"</table>"
     :`<div class="empty">${bFilter==="gaps"?"Every required question has an answer. 🎉":"No questions yet. Run: python -m agent harvest"}</div>`;
   bankTable._rows=rows;
 }
+async function selfAnswer(btn){
+  const t=btn.textContent;btn.disabled=true;btn.textContent="Claude is answering…";
+  try{const r=await api("/api/selfanswer",{method:"POST"});
+    const o=r.open||{},b=r.bank||{};
+    toast(`Claude answered ${(o.answered||0)+(b.saved||0)} question(s)${b.per_form?`, will write ${b.per_form} on each form`:""}; ${(o.still_needs_you||0)+(b.needs_you||0)} still need you.${(o.requeued||[]).length?` Retrying: ${o.requeued.join(", ")}.`:""}`,9000)}
+  catch(e){toast("Claude couldn't answer: "+e.message,6000)}
+  btn.disabled=false;btn.textContent=t;(tab==="bank"?loadBank:loadToday)()}
 async function saveBank(i){const r=bankTable._rows[i];const v=document.getElementById("b"+i).value.trim();if(!v||/^NEEDS YOU/.test(v))return toast("Write your answer first.");
   await api("/api/bank",{method:"POST",body:JSON.stringify({label:r.label,answer:v})});toast("Saved. Forms asking this will use it.");loadBank()}
 async function delBank(i){const r=bankTable._rows[i];

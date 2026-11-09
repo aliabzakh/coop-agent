@@ -13,6 +13,7 @@
   failures [H]   JSON report of what went wrong in the last H hours (default 24); the nightly fixer reads it
   harvest [N]    read the forms of the top N Greenhouse/Lever jobs into the question catalog (applies to nothing)
   harvest --reclassify   re-check the question bank after editing rules or profile.yaml
+  selfanswer [--redo]    Claude answers the question bank and open "Needs you" questions from your profile
 """
 import os
 import pathlib
@@ -68,6 +69,10 @@ def main():
     elif cmd == "failures":
         from . import fixer
         fixer.main(sys.argv[2:])
+    elif cmd == "selfanswer":
+        import json
+        from . import selfanswer
+        print(json.dumps(selfanswer.run(redo="--redo" in sys.argv), indent=2))
     elif cmd == "rescore":
         from .score import rescore_all
         kept, dropped = rescore_all()

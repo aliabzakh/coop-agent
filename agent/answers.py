@@ -280,9 +280,13 @@ def build_plan(fields, job, page_text=""):
                         step = None
                     break
         if step is None:
+            mine = db.job_answer_get(job.get("id"), label)       # written for this job's form
+            if mine is not None:
+                step = _finish(f, mine, "answer for this job")
+        if step is None:
             saved = db.bank_get(label)
             if saved is not None:
-                step = _finish(f, saved, "your saved answer")
+                step = _finish(f, saved, "Claude's saved answer" if db.bank_source(label) == "claude" else "your saved answer")
         if step is None and f["type"] == "file" and re.search(r"resume|cv", label, re.I):
             step = _finish(f, "__RESUME__", "profile")
         # A file input labelled only "Attach" / "Upload" / "Drop files here" is the résumé slot
@@ -328,6 +332,16 @@ def build_plan(fields, job, page_text=""):
     return out
 
 
+# Lets Claude answer "Do you have X?" from the absence of X, without inventing anything.
+RECORD_RULE = (
+    "COMPLETE RECORD: the profile and résumé list ALL of the candidate's education, jobs, internships, "
+    "certifications, clearances, awards and test results. So a question about having one of those "
+    "(\"Do you have Security+?\", \"internship at a trading firm?\", \"How many prior internships?\") "
+    "is answered from that record: if it isn't listed, the answer is No / None / 0. This does NOT cover "
+    "facts outside that record (current offers, prior interviews, relatives, a GPA that isn't given, "
+    "dates of citizenship): those still need the candidate.\n")
+
+
 def model_answers(fields, job, page_text, p):
     spec = [{"key": f["key"], "question": f["label"], "type": f["type"], "required": bool(f.get("required")),
              "options": f.get("options") or None} for f in fields]
@@ -336,6 +350,7 @@ def model_answers(fields, job, page_text, p):
         "1. Use only facts in the PROFILE and RÉSUMÉ. Never invent experience, numbers, dates, grades, "
         "skills, people or preferences.\n"
         "2. If a question asks for a fact about the candidate that is not given, return {\"ask\": true}.\n"
+        + RECORD_RULE +
         "3. Open-ended questions (why this company, describe a project, what interests you) may be written "
         "in the candidate's voice, 50-140 words, plain and specific, built only from given facts and the job "
         "description. No clichés, no exaggeration.\n"

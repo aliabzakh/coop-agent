@@ -31,7 +31,26 @@ CREATE TABLE IF NOT EXISTS question_catalog (
 CREATE TABLE IF NOT EXISTS answer_bank (
   key TEXT PRIMARY KEY, label TEXT, answer TEXT, updated INTEGER
 );
+-- Answers that only hold for one job ("Why us?", "If other, please specify"), written by Claude
+-- or by you for that job's form. Checked before the answer bank.
+CREATE TABLE IF NOT EXISTS job_answers (
+  job_id TEXT, key TEXT, label TEXT, answer TEXT, updated INTEGER, PRIMARY KEY (job_id, key)
+);
+-- Tabs waiting for you (Ready to submit / Needs you), so they can be put back after Chrome restarts.
+CREATE TABLE IF NOT EXISTS tabs (
+  job_id TEXT PRIMARY KEY, kind TEXT, note TEXT, url TEXT, since INTEGER, updated INTEGER, open INTEGER DEFAULT 1
+);
 """
+
+# Columns added after the first release: (table, column, type)
+_COLUMNS = [
+    ("applications", "trace", "TEXT"),             # what the navigator saw and did (read by the nightly fixer)
+    ("answer_bank", "source", "TEXT DEFAULT 'you'"),  # you | claude
+    ("question_catalog", "claude_at", "INTEGER"),  # when Claude last tried to answer it
+    ("question_catalog", "claude_note", "TEXT"),   # Claude's verdict, e.g. why it needs you
+    ("questions", "claude_at", "INTEGER"),
+    ("questions", "claude_note", "TEXT"),
+]
 
 
 _migrated = False
@@ -43,10 +62,9 @@ def conn():
     c.row_factory = sqlite3.Row
     c.executescript(SCHEMA)
     if not _migrated:
-        # trace: what the navigator saw and did on each turn (read by the nightly fixer)
-        cols = {r[1] for r in c.execute("PRAGMA table_info(applications)")}
-        if "trace" not in cols:
-            c.execute("ALTER TABLE applications ADD COLUMN trace TEXT")
+        for table, col, kind in _COLUMNS:
+            if col not in {r[1] for r in c.execute(f"PRAGMA table_info({table})")}:
+                c.execute(f"ALTER TABLE {table} ADD COLUMN {col} {kind}")
         _migrated = True
     return c
 
@@ -89,13 +107,34 @@ def bank_get(label):
         return r["answer"] if r else None
 
 
-def bank_put(label, answer):
+def bank_source(label):
+    with conn() as c:
+        r = c.execute("SELECT source FROM answer_bank WHERE key=?", (norm_key(label),)).fetchone()
+        return (r["source"] or "you") if r else None
+
+
+def bank_put(label, answer, source="you"):
     with conn() as c:
         c.execute(
-            "INSERT INTO answer_bank(key,label,answer,updated) VALUES(?,?,?,?) "
-            "ON CONFLICT(key) DO UPDATE SET answer=excluded.answer, updated=excluded.updated",
-            (norm_key(label), label, answer, now()),
+            "INSERT INTO answer_bank(key,label,answer,updated,source) VALUES(?,?,?,?,?) "
+            "ON CONFLICT(key) DO UPDATE SET answer=excluded.answer, updated=excluded.updated, source=excluded.source",
+            (norm_key(label), label, answer, now(), source),
         )
+
+
+def job_answer_get(job_id, label):
+    if not job_id:
+        return None
+    with conn() as c:
+        r = c.execute("SELECT answer FROM job_answers WHERE job_id=? AND key=?", (job_id, norm_key(label))).fetchone()
+        return r["answer"] if r else None
+
+
+def job_answer_put(job_id, label, answer):
+    with conn() as c:
+        c.execute("INSERT INTO job_answers(job_id,key,label,answer,updated) VALUES(?,?,?,?,?) "
+                  "ON CONFLICT(job_id,key) DO UPDATE SET answer=excluded.answer, updated=excluded.updated",
+                  (job_id, norm_key(label), label, answer, now()))
 
 
 def catalog_record(label, field_type, options, required, company, handled_by, answer):

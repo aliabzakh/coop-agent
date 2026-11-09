@@ -8,8 +8,13 @@ from agent.answers import build_plan, choose
 from agent.config import targets
 from agent.gmail_codes import extract_code
 from agent.score import countries, evaluate, needs_review, page_blockers
-from agent import scrape, sources
+from agent import db, llm, scrape, selfanswer, sources
 from agent import tailor
+
+# Tests use the rules alone: no Claude calls and none of your saved answers in data/agent.db.
+llm.available = lambda: False
+db.bank_get = lambda label: None
+db.job_answer_get = lambda job_id, label: None
 
 US_JOB = {"id": "t-us", "title": "Software Engineer Intern", "company": "Acme", "locations": ["New York, NY"]}
 CA_JOB = {"id": "t-ca", "title": "Software Engineer Intern", "company": "Acme", "locations": ["Toronto, ON"]}
@@ -36,6 +41,17 @@ def test_traps():
     assert plan_for("How did you hear about this job?", "select", ["LinkedIn", "Job Board", "Other"])["value"] == "Job Board"
     assert plan_for("Have you previously worked for Acme?")["value"] == "No"
     assert plan_for("Gender", "select", ["Male", "Female", "Decline to self-identify"])["value"] == "Decline to self-identify"
+
+
+def test_self_answer_needs_evidence():
+    rec = selfanswer._flat("Sightline built with PyTorch and ONNX. Intern at Northwind Credit Union.")
+    ok = lambda **a: selfanswer.supported({"kind": "answer", **a}, rec)
+    assert not ok(value="NeurIPS", evidence="absent from record")          # a made-up fact
+    assert not ok(value="NeurIPS", evidence="published at NeurIPS 2025")   # evidence that isn't there
+    assert ok(value="No", evidence="absent from record")
+    assert ok(value="Yes", evidence="Sightline built with PyTorch")
+    assert selfanswer.supported({"kind": "needs_you", "value": ""}, rec)
+    assert selfanswer.EEO.search("Do you identify as Hispanic/Latino?") and not selfanswer.EEO.search("Security+ certification?")
 
 
 def test_choose():

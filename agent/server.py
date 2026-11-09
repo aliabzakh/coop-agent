@@ -9,7 +9,7 @@ from fastapi import Depends, FastAPI, Header, HTTPException
 from fastapi.responses import FileResponse, HTMLResponse
 from pydantic import BaseModel
 
-from . import answers, db, gmail_codes, scrape, tailor
+from . import answers, db, gmail_codes, scrape, selfanswer, tailor
 from .config import DATA, ROOT, targets, token
 from .score import countries, evaluate, page_blockers
 
@@ -127,6 +127,8 @@ def plan(body: PlanIn):
             if not c.execute("SELECT 1 FROM questions WHERE job_id=? AND label=? AND status='open'", (job["id"], f.get("label"))).fetchone():
                 c.execute("INSERT INTO questions(job_id,label,field_type,options,status,created) VALUES(?,?,?,?, 'open', ?)",
                           (job["id"], f.get("label"), f.get("type"), json.dumps(f.get("options") or []), db.now()))
+    if asks or any("needs you" in str(s.get("source", "")) for s in steps):
+        selfanswer.kick()            # Claude tries these in the background before they bother you
     return {"plan": steps, "resume_note": note, "asks": len(asks), "upload_name": tailor.upload_name()}
 
 
@@ -207,6 +209,8 @@ def navigate(body: NavIn):
             if label and not c.execute("SELECT 1 FROM questions WHERE job_id=? AND label=? AND status='open'", (job["id"], label)).fetchone():
                 c.execute("INSERT INTO questions(job_id,label,field_type,options,status,created) VALUES(?,?,'text','[]','open',?)",
                           (job["id"], label[:300], db.now()))
+    if out.get("asks"):
+        selfanswer.kick()
     return out
 
 
@@ -221,13 +225,49 @@ class ActivityIn(BaseModel):
     next_at: int = 0       # ms epoch of the next job when waiting
     running: bool = False
     ext_id: str = ""
-    parked: list = []      # [{job_id, kind}] tabs waiting for you
+    parked: list = []      # [{job_id, kind, note, url, since}] tabs waiting for you
 
 
 @app.post("/api/activity", dependencies=[Depends(auth)])
 def activity_in(body: ActivityIn):
     ACTIVITY.update(body.model_dump(), at=db.now())
+    _save_tabs(body.parked)
     return {"ok": True}
+
+
+def _save_tabs(parked):
+    """Keep the list of waiting tabs on disk too, so they can be put back after Chrome restarts."""
+    if not parked or not all(isinstance(p, dict) and p.get("job_id") for p in parked):
+        return
+    with db.conn() as c:
+        for p in parked:
+            c.execute("INSERT INTO tabs(job_id,kind,note,url,since,updated,open) VALUES(?,?,?,?,?,?,1) "
+                      "ON CONFLICT(job_id) DO UPDATE SET kind=excluded.kind, note=excluded.note, "
+                      "url=COALESCE(NULLIF(excluded.url,''), tabs.url), updated=excluded.updated, open=1",
+                      (p["job_id"], p.get("kind", ""), (p.get("note") or "")[:500], p.get("url") or "",
+                       int((p.get("since") or 0) / 1000) or db.now(), db.now()))
+
+
+class TabClosedIn(BaseModel):
+    job_id: str
+
+
+@app.post("/api/tabs/closed", dependencies=[Depends(auth)])
+def tab_closed(body: TabClosedIn):
+    """You closed a waiting tab yourself (or it was submitted): don't bring it back after a restart."""
+    with db.conn() as c:
+        c.execute("UPDATE tabs SET open=0, updated=? WHERE job_id=?", (db.now(), body.job_id))
+    return {"ok": True}
+
+
+@app.get("/api/tabs", dependencies=[Depends(auth)])
+def tabs_open():
+    """Waiting tabs to put back after a restart, for jobs that are still waiting for you."""
+    with db.conn() as c:
+        rows = [db.row(r) for r in c.execute(
+            "SELECT t.*, j.company, j.title, j.url job_url, j.ats, j.locations, j.status FROM tabs t JOIN jobs j ON j.id=t.job_id "
+            "WHERE t.open=1 AND j.status IN ('ready','needs_you') ORDER BY t.since")]
+    return {"tabs": rows}
 
 
 @app.get("/api/activity", dependencies=[Depends(auth)])
@@ -266,7 +306,9 @@ def answer(body: AnswerIn):
             raise HTTPException(404)
         c.execute("UPDATE questions SET answer=?, status='answered' WHERE id=?", (body.answer, body.id))
         left = c.execute("SELECT COUNT(*) FROM questions WHERE job_id=? AND status='open'", (q["job_id"],)).fetchone()[0]
-    db.bank_put(q["label"], body.answer)   # saved answers are reused on every later form
+    db.job_answer_put(q["job_id"], q["label"], body.answer)
+    if body.remember:
+        db.bank_put(q["label"], body.answer)   # saved answers are reused on every later form
     if not left:
         db.set_job(q["job_id"], status="queued", note="answers added, retrying")
     return {"ok": True, "requeued": not left}
@@ -338,6 +380,20 @@ def suggest(body: AskIn):
     return {"answer": text.strip()}
 
 
+@app.post("/api/selfanswer", dependencies=[Depends(auth)])
+def selfanswer_now(redo: bool = False):
+    """Claude works through the question bank and the open "Needs you" questions right now."""
+    from . import llm
+    if not llm.available():
+        raise HTTPException(400, "add ANTHROPIC_API_KEY to data/.env so Claude can answer")
+    if not selfanswer._lock.acquire(blocking=False):
+        raise HTTPException(409, "Claude is already working through the questions")
+    try:
+        return selfanswer.run(redo=redo, log=lambda m: print("self-answer:", m.strip()))
+    finally:
+        selfanswer._lock.release()
+
+
 @app.post("/api/claude_prompt", dependencies=[Depends(auth)])
 def claude_prompt(body: AskIn):
     """Text for a new claude.ai chat. Only the question and the job go in the link; the profile
@@ -374,10 +430,12 @@ def catalog():
     with db.conn() as c:
         rows = [db.row(r) for r in c.execute("SELECT * FROM question_catalog ORDER BY seen DESC, required DESC LIMIT 600")]
         bank = {r["key"]: r["answer"] for r in c.execute("SELECT key, answer FROM answer_bank")}
+        src = {r["key"]: r["source"] or "you" for r in c.execute("SELECT key, source FROM answer_bank")}
         forms = c.execute("SELECT COUNT(DISTINCT companies) FROM question_catalog").fetchone()[0]
     for r in rows:
         r["companies"] = json.loads(r["companies"] or "[]")
         r["saved"] = bank.get(r["key"])
+        r["saved_by"] = src.get(r["key"])
     return {"rows": rows, "forms_hint": forms}
 
 
@@ -391,7 +449,7 @@ def bank(body: BankIn):
     """Save an answer for a question type; every later form with that question reuses it."""
     if not body.label.strip() or not body.answer.strip():
         raise HTTPException(400)
-    db.bank_put(body.label, body.answer.strip())
+    db.bank_put(body.label, body.answer.strip(), source="you")
     with db.conn() as c:
         c.execute("UPDATE question_catalog SET handled_by='your saved answer', sample_answer=? WHERE key=?",
                   (body.answer.strip()[:300], db.norm_key(body.label)))
@@ -441,7 +499,8 @@ def bank_forget(body: CatalogDeleteIn):
     """Forget your saved answer but keep the question in the bank."""
     with db.conn() as c:
         c.execute("DELETE FROM answer_bank WHERE key=?", (body.key,))
-        c.execute("UPDATE question_catalog SET handled_by='needs you', sample_answer=NULL WHERE key=? AND handled_by='your saved answer'", (body.key,))
+        c.execute("UPDATE question_catalog SET handled_by='needs you', sample_answer=NULL, claude_at=NULL WHERE key=? "
+                  "AND handled_by IN ('your saved answer', 'Claude (from your profile)')", (body.key,))
     return {"ok": True}
 
 
@@ -563,3 +622,5 @@ def _background():
 @app.on_event("startup")
 def _start():
     threading.Thread(target=_background, daemon=True).start()
+    threading.Thread(target=selfanswer.worker, daemon=True).start()
+    selfanswer.kick()            # catch up on anything that piled up while the server was off
