@@ -398,6 +398,53 @@ def bank(body: BankIn):
     return {"ok": True}
 
 
+# ---------------------------------------------------------------- deleting questions
+@app.delete("/api/questions/{qid}", dependencies=[Depends(auth)])
+def question_delete(qid: int):
+    """Drop one question from "Needs you". The job keeps its status; Retry it if you want."""
+    with db.conn() as c:
+        n = c.execute("DELETE FROM questions WHERE id=?", (qid,)).rowcount
+    if not n:
+        raise HTTPException(404)
+    return {"ok": True}
+
+
+class ClearIn(BaseModel):
+    older_than_days: float = 0     # 0 = every open question
+
+
+@app.post("/api/questions/clear", dependencies=[Depends(auth)])
+def questions_clear(body: ClearIn):
+    with db.conn() as c:
+        n = c.execute("DELETE FROM questions WHERE status='open' AND created<=?",
+                      (db.now() - int(body.older_than_days * 86400),)).rowcount
+    return {"ok": True, "deleted": n}
+
+
+class CatalogDeleteIn(BaseModel):
+    key: str
+    forget_answer: bool = True     # also drop your saved answer for it
+
+
+@app.post("/api/catalog/delete", dependencies=[Depends(auth)])
+def catalog_delete(body: CatalogDeleteIn):
+    """Remove a question type from the bank. It reappears if a later form asks it again."""
+    with db.conn() as c:
+        n = c.execute("DELETE FROM question_catalog WHERE key=?", (body.key,)).rowcount
+        if body.forget_answer:
+            n += c.execute("DELETE FROM answer_bank WHERE key=?", (body.key,)).rowcount
+    return {"ok": True, "deleted": n}
+
+
+@app.post("/api/bank/forget", dependencies=[Depends(auth)])
+def bank_forget(body: CatalogDeleteIn):
+    """Forget your saved answer but keep the question in the bank."""
+    with db.conn() as c:
+        c.execute("DELETE FROM answer_bank WHERE key=?", (body.key,))
+        c.execute("UPDATE question_catalog SET handled_by='needs you', sample_answer=NULL WHERE key=? AND handled_by='your saved answer'", (body.key,))
+    return {"ok": True}
+
+
 # ---------------------------------------------------------------- cover letters
 @app.get("/api/letters", dependencies=[Depends(auth)])
 def letters_list():

@@ -24,6 +24,7 @@ button{font:inherit;border:1px solid var(--line);background:var(--card);color:va
 button:disabled{opacity:.6;cursor:wait}
 button.primary{background:var(--acc);border-color:var(--acc);color:#fff}
 button.claude{border-color:var(--claude);color:var(--claude)}
+button.ghost{border-color:transparent;background:none;color:var(--mute)}button.ghost:hover{color:var(--bad);border-color:var(--line)}
 input,select,textarea{font:inherit;background:var(--bg);color:var(--ink);border:1px solid var(--line);border-radius:7px;padding:5px 8px;width:100%}
 .pill{font-size:11px;border-radius:99px;padding:1px 8px;border:1px solid var(--line);color:var(--mute);white-space:nowrap}
 .applied{color:var(--ok);border-color:var(--ok)}.needs_you{color:var(--warn);border-color:var(--warn)}.failed{color:var(--bad);border-color:var(--bad)}
@@ -61,7 +62,7 @@ details ul{margin:6px 0 0;padding-left:16px;font-size:12px}details li{margin:2px
   <h2>Ready to submit <span class="count" id="rcount"></span></h2>
   <div class="note" style="margin:-4px 0 10px">Filled and checked by the agent, waiting as tabs in its window. Open one, look it over, press Submit; the confirmation is logged.</div>
   <div class="card wrap" id="ready"></div>
-  <h2>Needs you <span class="count" id="qcount"></span></h2>
+  <h2>Needs you <span class="count" id="qcount"></span><button id="qclear" class="ghost" onclick="clearQuestions()" hidden>Clear all</button></h2>
   <div class="card wrap" id="questions"></div>
   <div class="card wrap" id="needs" style="margin-top:10px"></div>
   <h2>Queue <span class="count">top 100 by score</span></h2>
@@ -147,10 +148,11 @@ async function loadToday(){
   stats.innerHTML=[["Today",d.today],["This week",d.week],["Queued",j.queued||0],["Ready to submit",(j.ready||0)],["Needs you",(j.needs_you||0)],["Applied total",j.applied||0],["Filtered out",j.filtered||0]]
     .map(([k,v])=>`<div class="stat"><b>${v}</b><span>${k}</span></div>`).join("");
   qcount.textContent=d.questions.length?`${d.questions.length} question(s)`:"";
+  document.getElementById("qclear").hidden=!d.questions.length;
   questions.innerHTML=d.questions.length?`<table><tr><th>Question</th><th style="width:44%">Your answer (saved for every future form)</th><th></th></tr>`+
     d.questions.map(q=>{const opts=(q.options||[]).filter(Boolean);qBodies["q"+q.id]={question_id:q.id};
       const input=opts.length?`<select id="a${q.id}">${opts.map(o=>`<option>${esc(o)}</option>`).join("")}</select>`:`<textarea id="a${q.id}" rows="2"></textarea>`;
-      return `<tr><td>${esc(q.label)}<div class="mute"><a href="${esc(q.url)}" target="_blank">${esc(q.company)} · ${esc(q.title)}</a></div></td><td>${input}${claudeButtons("q"+q.id,"a"+q.id)}</td><td><button class="primary" onclick="ans(${q.id})">Save</button></td></tr>`}).join("")+"</table>"
+      return `<tr><td>${esc(q.label)}<div class="mute"><a href="${esc(q.url)}" target="_blank">${esc(q.company)} · ${esc(q.title)}</a></div></td><td>${input}${claudeButtons("q"+q.id,"a"+q.id)}</td><td style="white-space:nowrap"><button class="primary" onclick="ans(${q.id})">Save</button> <button class="ghost" title="Delete this question" onclick="delQuestion(${q.id})">Delete</button></td></tr>`}).join("")+"</table>"
     :`<div class="empty">No open questions.</div>`;
   rcount.textContent=d.ready.length?`${d.ready.length} job(s)`:"";
   ready.innerHTML=d.ready.length?`<table><tr><th>Job</th><th>Agent's note</th><th>Waiting</th><th></th></tr>`+d.ready.map(x=>
@@ -188,6 +190,9 @@ async function showWin(){const r=await ext({type:"show_window"});if(!r.ok)toast(
 pollActivity();setInterval(pollActivity,2000);setInterval(drawNow,1000);
 setInterval(()=>{if(tab==="today"&&!document.activeElement?.matches("textarea,input,select"))loadToday()},20000);
 
+async function delQuestion(id){await api(`/api/questions/${id}`,{method:"DELETE"});toast("Question deleted.");loadToday()}
+async function clearQuestions(){if(!confirm("Delete every open question? Jobs stay where they are; answer later questions as they come."))return;
+  const r=await api("/api/questions/clear",{method:"POST",body:JSON.stringify({})});toast(`Deleted ${r.deleted} question(s).`);loadToday()}
 async function ans(id){const v=document.getElementById("a"+id).value.trim();if(!v||/^NEEDS YOU/.test(v))return toast("Write your answer first.");await api("/api/answer",{method:"POST",body:JSON.stringify({id,answer:v})});toast("Saved. It's reused on every future form.");loadToday()}
 async function setS(id,s){await api(`/api/jobs/${id}/status`,{method:"POST",body:JSON.stringify({status:s})});(tab==="history"?loadHistory:loadToday)()}
 
@@ -230,7 +235,7 @@ function drawBank(){
   bchips.innerHTML=BF.map(([k,l])=>`<button class="chip ${k===bFilter?"on":""}" onclick="bFilter='${k}';store.set('bFilter','${k}');drawBank()">${l} ${counts[k]}</button>`).join(" ");
   bcount.textContent=`${B.length} question types · ${counts.gaps} still need an answer`;
   const rows=B.filter(r=>(bFilter==="all"||(bFilter==="gaps"?isGap(r):r.saved))&&(!q||r.label.toLowerCase().includes(q))).slice(0,250);
-  bankTable.innerHTML=rows.length?`<table><tr><th style="width:38%">Question</th><th>Seen</th><th>Answered by</th><th style="width:36%">Answer</th></tr>`+rows.map((r,i)=>{
+  bankTable.innerHTML=rows.length?`<table><tr><th style="width:38%">Question</th><th>Seen</th><th>Answered by</th><th style="width:36%">Answer</th><th></th></tr>`+rows.map((r,i)=>{
     const opts=(r.options||[]).filter(o=>o&&!/^(select|choose|--)/i.test(o));const k="b"+i;qBodies[k]={label:r.label,options:opts};
     const val=r.saved||"";
     const input=opts.length&&opts.length<=40?`<select id="${k}"><option value="">Choose…</option>${opts.map(o=>`<option ${o===val?"selected":""}>${esc(o)}</option>`).join("")}</select>`:`<textarea id="${k}" rows="2">${esc(val)}</textarea>`;
@@ -238,12 +243,17 @@ function drawBank(){
     return `<tr><td>${esc(r.label)}<div class="mute">${esc(r.field_type)}${r.required?" · required":""}${opts.length?" · "+opts.length+" options":""} · ${esc((r.companies||[]).slice(0,4).join(", "))}${(r.companies||[]).length>4?"…":""}</div></td>
       <td>${r.seen}</td><td class="mute">${esc(r.handled_by)}</td>
       <td>${editable?`${input}${claudeButtons(k,k)}<div class="row"><button class="primary" onclick="saveBank(${i})">Save for all forms</button></div>`
-        :`<span class="mute">${esc(String(r.sample_answer??"").slice(0,140))}</span>`}</td></tr>`}).join("")+"</table>"
+        :`<span class="mute">${esc(String(r.sample_answer??"").slice(0,140))}</span>`}</td>
+      <td style="white-space:nowrap">${r.saved?`<button class="ghost" title="Forget your saved answer; keep the question" onclick="forgetBank(${i})">Forget answer</button> `:""}<button class="ghost" title="Remove this question from the bank" onclick="delBank(${i})">Delete</button></td></tr>`}).join("")+"</table>"
     :`<div class="empty">${bFilter==="gaps"?"Every required question has an answer. 🎉":"No questions yet. Run: python -m agent harvest"}</div>`;
   bankTable._rows=rows;
 }
 async function saveBank(i){const r=bankTable._rows[i];const v=document.getElementById("b"+i).value.trim();if(!v||/^NEEDS YOU/.test(v))return toast("Write your answer first.");
   await api("/api/bank",{method:"POST",body:JSON.stringify({label:r.label,answer:v})});toast("Saved. Forms asking this will use it.");loadBank()}
+async function delBank(i){const r=bankTable._rows[i];
+  if(r.saved&&!confirm(`Delete "${r.label.slice(0,80)}" and your saved answer?`))return;
+  await api("/api/catalog/delete",{method:"POST",body:JSON.stringify({key:r.key,forget_answer:true})});toast("Deleted from the question bank.");loadBank()}
+async function forgetBank(i){const r=bankTable._rows[i];await api("/api/bank/forget",{method:"POST",body:JSON.stringify({key:r.key})});toast("Saved answer forgotten.");loadBank()}
 bsearch.oninput=drawBank;
 
 // ---------------------------------------------------------------- Cover letters
