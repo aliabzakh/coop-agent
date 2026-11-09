@@ -319,7 +319,7 @@
     return true;
   }
   // Cookie banners: always the privacy-friendly choice (reject / necessary only), never "Accept all".
-  const COOKIE_REJECT = /^(reject( all)?( cookies)?|decline( all)?( cookies)?|deny( all)?|refuse( all)?|disagree|only (necessary|essential|required)( cookies)?|(use |allow |accept )?(only )?(strictly )?(necessary|essential|required) (cookies )?only|continue without accepting|necessary cookies only)$/i;
+  const COOKIE_REJECT = /^(reject( all)?( non-?essential| optional)?( cookies)?|decline( all)?( optional| non-?essential)?( cookies)?|deny( all)?|refuse( all)?|disagree|only (necessary|essential|required)( cookies)?|(use |allow |accept )?(only )?(strictly )?(necessary|essential|required) (cookies )?only|continue without accepting|necessary cookies only)$/i;
   function dismissCookies() {
     if (window.__caNoLayout) return false;
     for (const b of deepAll("button, [role=button], a")) {

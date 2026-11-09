@@ -26,6 +26,12 @@ assert.equal(solved.visibleChallenge(), false);
 // a picture puzzle that popped up always needs a person
 assert.equal(page(`<iframe src="${HC}#frame=challenge"></iframe><textarea name="h-captcha-response">${"t".repeat(80)}</textarea>`).visibleChallenge(), true);
 
+// cookie banners: the privacy-friendly button, whatever it's called
+const src = fs.readFileSync(ROOT + "/extension/content.js", "utf8");
+const rx = eval(src.match(/const COOKIE_REJECT = (\/.*\/i);/)[1]);
+for (const label of ["Reject All", "Reject all Non-essential Cookies", "Necessary cookies only", "Decline optional cookies", "Reject all cookies"]) assert.ok(rx.test(label), label);
+for (const label of ["Accept All Cookies", "Accept all", "Manage Preferences"]) assert.ok(!rx.test(label), label);
+
 // sign-in walls
 assert.equal(page(`<input type=email><input type=password><button>Sign In</button>`).signinWall(), true);
 assert.equal(page(`<p>Apply with</p><button>Continue with email</button><button>Continue with phone</button>`).signinWall(), true);
