@@ -180,6 +180,47 @@ def result(body: ResultIn):
     return {"ok": True}
 
 
+# ---------------------------------------------------------------- accounts on hiring sites (passwords stay in the Keychain)
+class AccountIn(BaseModel):
+    host: str
+    action: str = "get"    # peek (is there one? may I?) | get (email + password, made on first use) | mark
+    state: str = ""        # for mark: active | exists | failed
+    note: str = ""
+
+
+@app.post("/api/account", dependencies=[Depends(auth)])
+def account(body: AccountIn):
+    """Only the extension's background worker calls this, and only for the host of the agent's
+    own tab. The password in the reply is typed into that page and kept nowhere else."""
+    from . import vault
+    host = vault.host_of(body.host)
+    if body.action == "mark":
+        vault.mark(host, body.state, body.note)
+        return {"ok": True}
+    ok, why = vault.allowed(host)
+    if body.action == "peek":
+        row = vault._row(host)
+        return {"allowed": ok, "reason": why, "state": row["state"] if row else None, "email": (row or {}).get("email")}
+    try:
+        return vault.credentials(host)
+    except RuntimeError as e:
+        return {"blocked": str(e)}
+
+
+@app.get("/api/accounts", dependencies=[Depends(auth)])
+def accounts():
+    from . import vault
+    return {"accounts": vault.listing()}
+
+
+@app.delete("/api/accounts/{host}", dependencies=[Depends(auth)])
+def account_forget(host: str):
+    """Forget an account: its Keychain password and its row. The account on the site stays."""
+    from . import vault
+    vault.forget(host)
+    return {"ok": True}
+
+
 # ---------------------------------------------------------------- navigator (Claude looks at the page)
 class NavIn(BaseModel):
     job_id: str

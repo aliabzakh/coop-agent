@@ -103,6 +103,15 @@ pacing_seconds: [60, 150] # pause between applications (rate-limit friendly)
 # (Workday, iCIMS, ...) gets "assist": filled as far as possible, then handed to you.
 auto_submit_ats: ["greenhouse", "lever", "ashby"]
 
+# Accounts on hiring sites. Most of the queue needs one ("create an account to apply"; every
+# Workday employer has its own). The agent makes one per site with your application email and a
+# generated password kept in your macOS Keychain (Keychain Access -> "coop-agent"), confirms the
+# email from Gmail, and signs back in later. It never does this on sign-in providers (Google,
+# Microsoft, Apple, LinkedIn...) and never sends a password to Claude.
+accounts:
+  create: true         # false = never sign in or create accounts; those jobs wait for you
+  other_sites: false   # true = also on career sites that aren't a known hiring system (company-built ones)
+
 # Claude looks at each page after the rule-based fill and works out what's left: finding the
 # form, "Next" pages, odd widgets, fixing errors. Jobs it gets to the final Submit (or that need
 # you) wait as tabs in the agent's window, grouped "Ready to submit" / "Needs you", while it

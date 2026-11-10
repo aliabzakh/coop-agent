@@ -36,6 +36,11 @@ CREATE TABLE IF NOT EXISTS answer_bank (
 CREATE TABLE IF NOT EXISTS job_answers (
   job_id TEXT, key TEXT, label TEXT, answer TEXT, updated INTEGER, PRIMARY KEY (job_id, key)
 );
+-- Sites the agent has an account on. Passwords are NOT here: they live in the macOS Keychain
+-- (service "coop-agent", account = host). state: new | active | exists | failed
+CREATE TABLE IF NOT EXISTS accounts (
+  host TEXT PRIMARY KEY, email TEXT, state TEXT, note TEXT, created INTEGER, updated INTEGER
+);
 -- Tabs waiting for you (Ready to submit / Needs you), so they can be put back after Chrome restarts.
 CREATE TABLE IF NOT EXISTS tabs (
   job_id TEXT PRIMARY KEY, kind TEXT, note TEXT, url TEXT, since INTEGER, updated INTEGER, open INTEGER DEFAULT 1

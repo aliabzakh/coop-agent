@@ -212,6 +212,35 @@ def test_work_history_fields():
     assert build_plan([{"key": "y", "label": "Employer", "section": "Employment History", "type": "text", "required": True}, one], CA_JOB)[1]["value"] == "07/01/2025"
 
 
+def test_vault():
+    import tempfile
+    from agent import vault
+    chain = {}
+    real = (db.DATA, vault.keychain_get, vault.keychain_set, vault.keychain_delete)
+    db.DATA = pathlib.Path(tempfile.mkdtemp())
+    vault.keychain_get, vault.keychain_set, vault.keychain_delete = chain.get, chain.__setitem__, lambda h: chain.pop(h, None)
+    try:
+        pw = vault.new_password()
+        assert len(pw) == 18 and any(c.isupper() for c in pw) and any(c.isdigit() for c in pw) and any(c in "!@#%*" for c in pw)
+        host = "acme.wd5.myworkdayjobs.com"
+        a = vault.credentials("https://Acme.wd5.myworkdayjobs.com/careers/job/1")
+        assert a["new"] and a["email"].endswith("@gmail.com") and chain[host] == a["password"]
+        assert vault.credentials(host)["password"] == a["password"]            # the same one every time
+        vault.mark(host, "active")
+        assert vault.credentials(host)["new"] is False
+        with db.conn() as c:                                                   # the database never holds a password
+            assert a["password"] not in " ".join(map(str, c.execute("SELECT * FROM accounts").fetchone()))
+        assert "blocked" in vault.credentials("accounts.google.com") and "blocked" in vault.credentials("login.microsoftonline.com")
+        assert "blocked" in vault.credentials("www.tesla.com")                 # not a known hiring system
+        vault.mark("old.icims.com", "exists")
+        assert "already exists" in vault.credentials("old.icims.com")["blocked"]
+        assert vault.same_site(host, host) and not vault.same_site(host, "evil.wd5.myworkdayjobs.com") and not vault.same_site(host, "evil.com")
+        vault.forget(host)
+        assert host not in chain and not vault._row(host)
+    finally:
+        db.DATA, vault.keychain_get, vault.keychain_set, vault.keychain_delete = real
+
+
 def test_regions():
     assert countries(["NYC"]) == {"United States"} and countries(["London, ON"]) == {"Canada"}
     assert countries(["London, UK"]) == {"Europe"} and countries(["Amsterdam, NL"]) == {"Europe"}
