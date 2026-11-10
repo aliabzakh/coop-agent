@@ -98,8 +98,19 @@ def run(log=print):
         if any(watch.get(k) for k in ("greenhouse", "lever", "ashby")):
             sources.append(("company boards", watched(client, watch)))
         sources += more.boards(client, watch)
+        INSERT = ("INSERT OR IGNORE INTO jobs(id,company,title,url,ats,locations,terms,category,posted,source,"
+                  "score,reasons,jd,status,created,updated) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)")
+        pending = []
+
+        def flush():   # short write transactions only: never hold the DB lock across network fetches
+            if pending:
+                with db.conn() as w:
+                    w.executemany(INSERT, pending)
+                pending.clear()
+
         with db.conn() as c:
             rows = list(c.execute("SELECT url, company, title FROM jobs"))
+        if True:
             seen_urls = {clean_url(r[0]) for r in rows}
             seen_jobs = {_same(r[1], r[2]) for r in rows}
             for name, src in sources:
@@ -123,9 +134,7 @@ def run(log=print):
                             reasons.append("approve first: outside your work-authorized countries")
                         else:
                             status = ("queued" if t.get("auto_queue", True) else "new") if keep else "filtered"
-                        c.execute(
-                            "INSERT OR IGNORE INTO jobs(id,company,title,url,ats,locations,terms,category,posted,source,"
-                            "score,reasons,jd,status,created,updated) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+                        pending.append(
                             (job["id"], job["company"], job["title"], job["url"], ats_of(job["url"]),
                              json.dumps(job["locations"]), json.dumps(job["terms"]), job["category"],
                              job["posted"] or db.now(), job["source"], score, ", ".join(reasons),
@@ -134,8 +143,11 @@ def run(log=print):
                         queued += keep
                         n_added += 1
                         n_kept += keep
+                        if len(pending) >= 50:
+                            flush()
                 except Exception as e:  # one bad source shouldn't stop the others
                     log(f"  {name}: failed ({e!r:.200})")
+                flush()
                 log(f"  {name}: {n_added} new, {n_kept} passed your filters")
     log(f"scrape: {added} new postings, {queued} passed your filters")
     return added, queued
