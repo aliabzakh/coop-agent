@@ -785,10 +785,13 @@ def catalog():
         bank = {r["key"]: r["answer"] for r in c.execute("SELECT key, answer FROM answer_bank")}
         src = {r["key"]: r["source"] or "you" for r in c.execute("SELECT key, source FROM answer_bank")}
         forms = c.execute("SELECT COUNT(DISTINCT companies) FROM question_catalog").fetchone()[0]
+    written = claude_settings()["written_answers"]
     for r in rows:
         r["companies"] = json.loads(r["companies"] or "[]")
         r["saved"] = bank.get(r["key"])
         r["saved_by"] = src.get(r["key"])
+        if not written and (r.get("handled_by") or "").startswith(("Claude writes it", "model")):
+            r["handled_by"] = "needs you (open-ended: Claude doesn't write these while filling)"
     return {"rows": rows, "forms_hint": forms}
 
 

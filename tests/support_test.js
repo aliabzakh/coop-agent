@@ -25,6 +25,7 @@ function page() {
   w.chrome = { runtime: { id: "x", onMessage: { addListener: (fn) => (listener = fn) }, sendMessage: (m, cb) => {
     if (m.type === "api") { log.paths.push(m.path); if (m.body) log.bodies.push(m.body); }
     if (m.type === "file") { log.files.push(m.kind); return cb({ b64: "JVBERg==" }); }
+    if (m.type === "park") log.parked = m;
     if (m.type === "api" && m.path === "/api/plan") {
       return cb({ job_id: "known-job", upload_name: "R.pdf", asks: 0, plan: m.body.fields.map((f) => VAL[f.label]
         ? { key: f.key, label: f.label, action: "fill", value: VAL[f.label], source: "profile" }
@@ -55,6 +56,14 @@ function page() {
   assert.ok(up.ok, JSON.stringify(up));
   assert.deepEqual(log.files, ["resume_2031"], "the 2031 résumé goes in the résumé slot");
 
+  // Blended: when only your questions are left ("Why do you want to work here?"), no Claude look is spent
+  ({ d, log, ask } = page());
+  d.defaultView.__caTest.run({ id: "j9", company: "Acme", title: "Intern" }, "blended", { budget: 1, totalBudget: 1 });
+  for (let i = 0; i < 2000 && !log.parked; i++) await new Promise((r) => setTimeout(r, 5));
+  assert.ok(log.parked && log.parked.kind === "needs_you" && /question\(s\) waiting/.test(log.parked.note), JSON.stringify(log.parked && log.parked.note));
+  assert.ok(!log.paths.includes("/api/navigate"), "no look for questions that are yours");
+  assert.deepEqual(log.clicks, []);
+
   // Stop: the fill stops between two fields
   ({ d, log, ask } = page());
   const w = d.defaultView;
@@ -64,6 +73,6 @@ function page() {
   const filled = ["fn", "ln", "em"].filter((id) => d.getElementById(id).value).length;
   assert.ok(filled < 3, `stopped part-way (filled ${filled} of 3)`);
   assert.match(d.getElementById("__ca_status")?.textContent || "Stopped", /Stopped|Filled|Co-op/);
-  console.log("ok: support — fills the easy fields by rules only (no Claude, no Next/Submit), uploads the 2031 résumé, Stop halts mid-fill");
+  console.log("ok: support — fills the easy fields by rules only (no Claude, no Next/Submit), uploads the 2031 résumé, Stop halts mid-fill; no Claude look when only your questions are left");
   process.exit(0);
 })().catch((e) => { console.error(e); process.exit(1); });

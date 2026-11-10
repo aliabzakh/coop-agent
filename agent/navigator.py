@@ -11,7 +11,7 @@ import yaml
 
 from . import answers, db, llm
 from .answers import job_country
-from .config import MODEL_SMART, NAV_EFFORT, profile
+from .config import MODEL_SMART, NAV_EFFORT, claude_settings, profile
 
 RULES = """You operate a job-application form in a browser for the candidate described below.
 Each turn you get the page as a list of elements (id, kind, label, current value, options,
@@ -43,8 +43,7 @@ Hard rules:
 6. Work-authorization questions: use the WORK AUTHORIZATION FOR THIS JOB block exactly.
    Email fields take contact.email; only a field that asks for a school / university / student
    email takes contact.school_email.
-7. Open-ended questions ("Why this company?") may be written in the candidate's voice, 50-120
-   words, built only from given facts and the job description. No clichés.
+7. {open_ended}
 8. Optional fields that don't matter (e.g. "How did you hear" when no option fits, marketing
    opt-ins) can be left alone. Never opt in to marketing emails or job alerts.
 9. Choose option values copied exactly from the element's options.
@@ -117,7 +116,11 @@ def _system():
     with db.conn() as c:     # sorted by question, not by date, so the text only changes where an answer did
         saved = [(r["label"], r["answer"]) for r in c.execute("SELECT label, answer FROM answer_bank ORDER BY key LIMIT 150")]
     rest = {k: v for k, v in p.items() if k != "fixed_answers"}
-    stable = (RULES
+    open_ended = ("Open-ended questions (\"Why this company?\") may be written in the candidate's voice, 50-120\n"
+                  "   words, built only from given facts and the job description. No clichés." if claude_settings()["written_answers"] else
+                  "Open-ended questions (\"Why this company?\") are the candidate's to answer: leave them empty,\n"
+                  "   don't add them to \"asks\", and don't count them in \"issue\".")
+    stable = (RULES.replace("{open_ended}", open_ended)
               + f"\n\nPROFILE (YAML):\n{yaml.safe_dump(rest, sort_keys=False, allow_unicode=True)}"
               + "\nPRESET ANSWERS (question pattern -> answer):\n" + "\n".join(f"- {k} -> {v}" for k, v in fixed.items())
               + f"\n\nRÉSUMÉ:\n{answers.resume_text()[:6000]}")

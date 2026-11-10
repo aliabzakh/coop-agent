@@ -149,6 +149,15 @@ def _clean(value, options):
     return answers.choose(value, options)
 
 
+def _per_form_ok(a):
+    """"Claude writes it on each form" only holds while claude.written_answers is on. Otherwise the
+    filler leaves open-ended questions to you, so they stay with you (closing them would send the
+    job back to the queue only to stop on the same empty box)."""
+    if a.get("kind") == "per_form" and not claude_settings()["written_answers"]:
+        return {"kind": "needs_you", "note": "open-ended, so it's yours to answer (Ask in Claude opens your project with it)"}
+    return a
+
+
 # ---------------------------------------------------------------- 1. the question bank
 def answer_catalog(redo=False, limit=None, log=print):
     """Answer question types that still need an answer. redo=True re-checks ones Claude already looked at."""
@@ -175,6 +184,7 @@ def answer_catalog(redo=False, limit=None, log=print):
                 a = {"kind": "needs_you", "note": "demographic question: only your profile's EEO choices answer these"}
             elif not supported(a, record):
                 a = {"kind": "needs_you", "note": f"Claude's answer ({(a.get('value') or '')[:60]}) isn't backed by your profile or résumé"}
+            a = _per_form_ok(a)
             value = _clean(a.get("value"), r.get("options")) if a["kind"] in ("answer", "this_job") else None
             with db.conn() as c:
                 if a["kind"] == "answer" and value:
@@ -220,6 +230,7 @@ def answer_open(redo=False, log=print):
                 a = {"kind": "needs_you", "note": "demographic question: only your profile's EEO choices answer these"}
             elif not supported(a, record):
                 a = {"kind": "needs_you", "note": f"Claude's answer ({(a.get('value') or '')[:60]}) isn't backed by your profile or résumé"}
+            a = _per_form_ok(a)
             value = _clean(a.get("value"), q.get("options")) if a["kind"] in ("answer", "this_job") else None
             with db.conn() as c:
                 if value:

@@ -1209,6 +1209,14 @@
           break;
         }
       }
+      // Only questions waiting for you are left (the plan marked them "ask"): no look, since Claude
+      // doesn't write your answers; the form waits for you with the rest filled.
+      const openReq = Object.entries(REG).filter(([, f]) => f.required && !fieldFilled(f));
+      const askedKeys = new Set((lastPlan || []).filter((st) => st.action === "ask").map((st) => st.key));
+      if (openReq.length && openReq.every(([k]) => askedKeys.has(k)) && !errorsOnPage().length) {
+        verdict = { status: "needs_you", reason: `${openReq.length} question(s) waiting for you in the dashboard; the rest is filled`, asks: [] };
+        break;
+      }
       // Claude gets a fixed number of looks per job (targets.yaml -> claude.looks: 1 on Greenhouse,
       // Lever and Ashby, 3 on Workday, none for forms you reopen). Out of looks, the page is still put
       // on record for the nightly fixer, as it is now and with no Claude call, then waits for you.
