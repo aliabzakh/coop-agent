@@ -10,7 +10,7 @@ import re
 import yaml
 
 from . import db, history, learn, llm
-from .config import MODEL_SMART, ROOT, profile
+from .config import MODEL_SMART, ROOT, claude_settings, profile, resume_variant
 from .score import countries
 
 DECLINE = re.compile(r"decline|not (wish|want) to|prefer not|don.?t wish|choose not|rather not|not to (answer|disclose|self)|no answer", re.I)
@@ -266,8 +266,20 @@ def resume_text():
     return plain(body)
 
 
-def build_plan(fields, job, page_text=""):
+def profile_for(variant=None):
+    """The profile as a form should see it. Variant "2031" (targets.yaml -> resume.variant, or the
+    Support page's pick for one form) says you graduate in April 2031, matching that résumé."""
     p = profile()
+    if (variant or resume_variant()) == "2031":
+        p["education"] = {**p["education"], "graduation_year": 2031}
+    return p
+
+
+def build_plan(fields, job, page_text="", variant=None, use_llm=None):
+    """use_llm: may Claude write answers no rule covers? Default: targets.yaml -> claude.written_answers.
+    Without it those questions are left for you (Needs you, or the Support page)."""
+    p = profile_for(variant)
+    use_llm = claude_settings()["written_answers"] if use_llm is None else use_llm
     table = rules(p)
     fixed = [(re.compile(k, re.I), v) for k, v in (p.get("fixed_answers") or {}).items()]
     plan, todo = [], []
@@ -347,13 +359,13 @@ def build_plan(fields, job, page_text=""):
             if s.get("value") == gh and not re.search(r"github", f["label"], re.I) and not f.get("required"):
                 s.update(action="ask", value=None, source="left blank: the form has its own GitHub field")
 
-    if todo and llm.available():
+    if todo and use_llm and llm.available():
         try:
             plan += model_answers(todo, job, page_text, p)
         except Exception as e:
             plan += [{"key": f["key"], "action": "ask", "source": f"model error: {e!r}"[:200]} for f in todo]
     else:
-        plan += [{"key": f["key"], "action": "ask", "source": "no rule"} for f in todo]
+        plan += [{"key": f["key"], "action": "ask", "source": "needs you: no rule or saved answer"} for f in todo]
 
     # optional fields we couldn't answer are simply left blank
     by_key = {f["key"]: f for f in fields}

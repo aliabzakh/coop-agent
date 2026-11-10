@@ -397,6 +397,7 @@
   }
 
   async function upload(el, job, kind, name) {
+    if (kind === "resume" && job.variant) kind = "resume_" + job.variant;     // Support: the résumé you picked
     const r = await send({ type: "file", job_id: job.id, kind });
     if (!r.b64) return false;
     const bytes = Uint8Array.from(atob(r.b64), (c) => c.charCodeAt(0));
@@ -568,7 +569,7 @@
       b = document.createElement("div");
       b.id = "__ca_status";
       b.setAttribute("data-ca-ignore", "");
-      b.style.cssText = "position:fixed;top:10px;right:10px;z-index:2147483647;max-width:340px;padding:8px 12px;border-radius:9px;" +
+      b.style.cssText = `position:fixed;top:${document.getElementById("__ca_support") ? 60 : 10}px;right:10px;z-index:2147483647;` + "max-width:340px;padding:8px 12px;border-radius:9px;" +
         "background:#1d2433;color:#fff;font:12px/1.4 -apple-system,system-ui,sans-serif;box-shadow:0 4px 18px rgba(0,0,0,.25);pointer-events:none;opacity:.94";
       (document.body || document.documentElement).appendChild(b);
     }
@@ -1036,8 +1037,10 @@
     status(`Working out answers for ${fields.length} fields`);
     const t0 = Date.now();
     const page_text = pageText().slice(0, 20000);
-    const res = await send({ type: "api", path: "/api/plan", method: "POST", body: { job_id: job.id, url: location.href, page_text, fields } });
+    const res = await send({ type: "api", path: "/api/plan", method: "POST",
+      body: { job_id: job.id, url: location.href, page_text, fields, support: !!ctx.support, variant: job.variant || "" } });
     if (res.error) throw new Error("agent error: " + res.error);
+    if (res.job_id) job.id = res.job_id;        // Support: a job already known at this address (its answers, its cover letter)
     if (res.skip) return { skip: res.skip };
     if (Date.now() - t0 > 4000) status(`Answers ready (${Math.round((Date.now() - t0) / 1000)}s)`);
     const steps = res.plan.filter((s) => s.action !== "ask" && REG[s.key]);
@@ -1187,7 +1190,8 @@
       }
       if (!captchaBoxOnForm() && await challengeBlocking()) { verdict = { status: "needs_you", reason: "a CAPTCHA is on the form", wall: "captcha" }; break; }
       if (dismissCookies()) await sleep(800);
-      if (!ctx.pageTurns) {
+      // Before any look, or once the looks are used up (a look's fix may have finished the page):
+      if (!ctx.pageTurns || (ctx.turns || 0) >= (ctx.totalBudget || 0)) {
         // A page of a longer form that the rules filled completely: press Next without asking Claude.
         if (!noAdvance && (ctx.auto || 0) < 12 && await canAdvance(lastPlan)) {
           const hadPassword = pwFields().length > 0;
@@ -1205,11 +1209,19 @@
           break;
         }
       }
-      if ((ctx.pageTurns || 0) >= ctx.budget) { verdict = { status: "needs_you", reason: `stopped after ${ctx.pageTurns} looks on this page without finishing it` }; break; }
-      if (ctx.turns >= ctx.totalBudget) { verdict = { status: "needs_you", reason: `stopped after ${ctx.turns} looks on this job without finishing` }; break; }
+      // Claude gets a fixed number of looks per job (targets.yaml -> claude.looks: 1 on Greenhouse,
+      // Lever and Ashby, 3 on Workday, none for forms you reopen). Out of looks, the page is still put
+      // on record for the nightly fixer, as it is now and with no Claude call, then waits for you.
+      if ((ctx.turns || 0) >= (ctx.totalBudget || 0) || (ctx.pageTurns || 0) >= (ctx.budget || 0)) {
+        await send({ type: "api", path: "/api/navigate", method: "POST", body: { job_id: job.id, page: snapshot(), history: ctx.history, screenshot: await screenshot(), record_only: true } });
+        const n = ctx.totalBudget || 0;
+        verdict = { status: "needs_you", reason: ctx.reopen ? "filled what the rules could; the rest is yours (recorded for the nightly fixer)"
+          : `the rules couldn't finish this page${n ? ` and Claude's ${n === 1 ? "look is" : n + " looks are"} used` : ""}; recorded for the nightly fixer` };
+        break;
+      }
 
       if (ctx.pageTurns) await remember(job, ctx);        // what Claude's last turn left on this page
-      status(`Claude is looking at the page (look ${(ctx.pageTurns || 0) + 1} of ${ctx.budget} on this page)`);
+      status(`Claude is looking at the page (look ${(ctx.turns || 0) + 1} of ${ctx.totalBudget} for this job)`);
       let page = snapshot();
       for (let k = 0; k < 2 && !page.elements.length; k++) { await sleep(2500); page = snapshot(); }   // still rendering
       // Claude's last steps changed nothing on the page: looking again would only repeat them.
@@ -1262,7 +1274,7 @@
       await park("ready", "Filled. Tick the \"I'm not a robot\" box, then press Submit", ctx.plan);
       return afterSubmit(job, ctx.plan, since, 24 * 3600e3);
     }
-    if (mode === "auto" && ctx.autoSubmit && !ctx.manual && !orphaned) {
+    if (mode === "blended" && ctx.autoSubmit && !ctx.manual && !orphaned) {
       const btn = submitButton();
       if (!btn) return park("ready", "filled; couldn't find the Submit button", ctx.plan);
       preShot = await screenshot();
@@ -1277,7 +1289,42 @@
     return afterSubmit(job, ctx.plan, since, 24 * 3600e3);   // you press Submit whenever you get to it; the confirmation is logged
   }
 
+  // ------------------------------------------------------------------ Support mode (the on-page button)
+  // One pass of the rules over this page: your profile, work history and saved answers only. No
+  // Claude, nothing queued, never a Next or Submit click. Orange fields are yours; red ones didn't take.
+  async function supportFill(job, variant) {
+    job = { ...job, variant };
+    const ctx = { support: true, plan: [], tried: {} };
+    try {
+      if (dismissCookies()) await sleep(700);
+      await ensureEntries(ctx);
+      const r = await fillByRules(job, ctx);
+      const plan = r.plan || [];
+      const filled = plan.filter((x) => x.filled === true).length, failed = plan.filter((x) => x.filled === false).length;
+      const left = Object.values(REG).filter((f) => f.required && !fieldFilled(f)).length;
+      const msg = `Filled ${filled} field${filled === 1 ? "" : "s"} from your profile` + (failed ? ` · ${failed} didn't take (red)` : "")
+        + (left ? ` · ${left} required left for you (orange)` : "");
+      overlay(msg);
+      return { ok: true, filled, failed, left, msg };
+    } catch (e) {
+      overlay("Couldn't fill this page: " + String(e.message || e).slice(0, 120));
+      return { ok: false, error: String(e.message || e) };
+    }
+  }
+  // Put the résumé you picked into this page's résumé slot (or its only file slot).
+  async function supportUpload(job, variant, name) {
+    await collect({ withOptions: false });
+    const files = Object.values(REG).filter((f) => f.type === "file");
+    const slot = files.find((f) => /resume|résumé|\bcv\b/i.test(f.label)) || (files.length === 1 ? files[0] : null);
+    if (!slot) return { ok: false, error: files.length ? "more than one upload box here: drag the file from the Support page instead" : "no upload box found on this page" };
+    const ok = await upload(slot.els[0], { ...job, variant }, "resume", name || "Resume.pdf");
+    mark(slot, ok ? "#4fc27f" : "#ef6b5b");
+    return ok ? { ok: true } : { ok: false, error: "the agent couldn't send the file (is `python -m agent serve` running?)" };
+  }
+
   chrome.runtime.onMessage.addListener((msg, _s, reply) => {
+    if (msg.type === "support_fill") { supportFill(msg.job, msg.variant).then(reply); return true; }
+    if (msg.type === "support_upload") { supportUpload(msg.job, msg.variant, msg.name).then(reply); return true; }
     if (msg.type === "run") {
       // one run per page: a page that finishes loading right after a hand-back would otherwise start twice
       if (Date.now() - (window.__caRunAt || 0) < 5000) return reply({ started: false });

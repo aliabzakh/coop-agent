@@ -81,6 +81,21 @@ details summary{cursor:pointer;color:var(--acc);font-size:12.5px}details ul{marg
 td.sel,th.sel{width:30px;padding-right:0}td.sel input,th.sel input{width:auto}
 #toast button{margin-left:10px;border-color:transparent;background:var(--bg);color:var(--ink);padding:2px 9px}
 .more{display:block;width:100%;border:0;border-top:1px solid var(--line);border-radius:0;padding:10px;color:var(--acc);background:none}
+/* Support */
+.sgrid{display:grid;grid-template-columns:repeat(auto-fill,minmax(300px,1fr));gap:10px}
+.sbox{background:var(--card);border:1px solid var(--line);border-radius:var(--r);padding:12px 14px;box-shadow:var(--shadow)}
+.sbox h3{font-size:12px;text-transform:uppercase;letter-spacing:.04em;color:var(--mute);margin:0 0 6px}
+.kv{display:grid;grid-template-columns:minmax(0,.9fr) minmax(0,1.3fr);gap:2px 10px;align-items:start}
+.kv .k{color:var(--mute);font-size:12.5px;padding:4px 0}
+.cp{all:unset;cursor:copy;padding:3px 7px;margin:0 -7px;border-radius:6px;font-size:13px;overflow-wrap:anywhere}
+.cp:hover{background:var(--acc-bg)}.cp.did{background:var(--ok-bg);color:var(--ok)}
+.entry{background:var(--card);border:1px solid var(--line);border-radius:var(--r);padding:12px 14px;box-shadow:var(--shadow)}
+.entry .hd{display:flex;gap:8px;align-items:baseline;flex-wrap:wrap}.entry .hd b{font-size:14px}
+.entry ul{margin:8px 0 0;padding:0;list-style:none;display:flex;flex-direction:column;gap:4px}
+.entry li .cp{display:block;margin:0 -7px;font-size:13px;line-height:1.45}
+.drag{display:inline-flex;align-items:center;gap:8px;padding:10px 12px;border:1px dashed var(--line2);border-radius:10px;cursor:grab;background:var(--sunk);font-weight:600;color:var(--ink)}
+.drag:hover{text-decoration:none;border-color:var(--acc)}
+.seg{display:inline-flex;border:1px solid var(--line2);border-radius:8px;overflow:hidden}.seg button{border:0;border-radius:0;padding:5px 12px}.seg button.on{background:var(--ink);color:var(--bg)}
 </style>
 </head>
 <body><main>
@@ -98,6 +113,7 @@ td.sel,th.sel{width:30px;padding-right:0}td.sel input,th.sel input{width:auto}
     <button data-tab="bank">Question bank<span class="n" id="tn-bank" hidden></span></button>
     <button data-tab="letters">Cover letters</button>
     <button data-tab="accounts">Accounts</button>
+    <button data-tab="support">Support</button>
   </nav>
 </header>
 
@@ -181,6 +197,32 @@ td.sel,th.sel{width:30px;padding-right:0}td.sel input,th.sel input{width:auto}
   <div class="note" style="margin:-4px 0 10px">Saved in config/letter_blocks.yaml. Every paragraph must be true; letters copy them word for word.</div>
   <div class="card wrap" id="library"></div>
 </section>
+<section id="tab-support" hidden>
+  <div class="section"><div class="section-head"><h2>Support</h2><span class="spacer"></span>
+    <span class="mute">Graduation year</span><span class="seg" id="svar"><button data-v="regular">2030</button><button data-v="2031">2031</button></span>
+    <div class="sub">Your reference sheet for applying yourself. Keep it open beside the job: click any value to copy it, drag a résumé onto the form. In Support mode, the <b>Co-op Support</b> button at the top right of a job page fills the easy fields for you (no Claude). Nothing on this page calls Claude except the cover letter button.</div></div>
+  <div class="sgrid">
+    <div class="sbox"><h3>Résumé</h3><div id="sresume"></div></div>
+    <div class="sbox"><h3>Claude</h3>
+      <div class="mute">For "Why us?" and other open questions: chats in your Claude project, which knows your profile and résumé.</div>
+      <div class="row"><button class="claude" onclick="openProject()">Open my Claude project ↗</button><button onclick="copyProject(this)" title="Paste this into the project's instructions once (and again after you change your profile)">Copy project instructions</button></div>
+      <div class="note" id="sproj"></div></div>
+    <div class="sbox"><h3>Cover letter</h3>
+      <form id="sLetter" onsubmit="supportLetter(event)">
+        <input id="slUrl" type="url" placeholder="Link to the posting">
+        <div class="row"><input id="slCo" placeholder="or company" style="flex:1;min-width:0"><input id="slTitle" placeholder="job title" style="flex:1;min-width:0"></div>
+        <div class="row"><textarea id="slText" rows="2" placeholder="Job description (paste for postings behind a login)"></textarea></div>
+        <div class="row"><button class="claude" id="slBtn">✦ Draft cover letter</button><span class="mute">PDF in your LaTeX layout, from your paragraph library</span></div>
+      </form>
+      <div id="sletters" style="margin-top:8px"></div></div>
+  </div>
+  <div class="section"><div class="section-head"><h2>Basic info</h2><div class="sub">Click a value to copy it.</div></div><div class="sgrid" id="sbasics"></div></div>
+  <div class="section"><div class="section-head"><h2>Résumé entries</h2><div class="sub">For forms that make you type your history in again. Click a line to copy it, or copy a whole entry.</div></div><div class="sgrid" id="sentries"></div></div>
+  <div class="section"><div class="section-head"><h2>Jobs to apply to yourself <span class="count" id="sjcount"></span></h2>
+    <div class="sub">Blended runs Greenhouse, Lever, Ashby and Workday by itself. These are the rest (or all of them, if you'd rather do one yourself). Open one in a tab beside this page.</div></div>
+    <div class="bar"><span id="sjchips"></span><input id="sjsearch" placeholder="Search company, title or system"></div>
+    <div class="card wrap" id="sjobs"></div></div>
+</section>
 <section id="tab-accounts" hidden>
   <div class="section"><div class="section-head"><h2>Accounts on hiring sites <span class="count" id="acount"></span></h2>
     <div class="sub">Sites where the agent made an account to apply, with your application email. Each has its own generated password, kept in your Mac's Keychain
@@ -202,8 +244,8 @@ const store={get:k=>{try{return localStorage.getItem(k)}catch(e){return null}},s
 // ---------------------------------------------------------------- tabs
 let tab=store.get("tab")||"today";
 function show(t){tab=t;store.set("tab",t);document.querySelectorAll(".tabs button").forEach(b=>b.classList.toggle("on",b.dataset.tab===t));
-  for(const s of ["today","history","bank","letters","accounts"])document.getElementById("tab-"+s).hidden=s!==t;
-  ({today:loadToday,history:loadHistory,bank:loadBank,letters:loadLetters,accounts:loadAccounts})[t]()}
+  for(const s of ["today","history","bank","letters","accounts","support"])document.getElementById("tab-"+s).hidden=s!==t;
+  ({today:loadToday,history:loadHistory,bank:loadBank,letters:loadLetters,accounts:loadAccounts,support:loadSupport})[t]()}
 document.querySelectorAll(".tabs button").forEach(b=>b.onclick=()=>show(b.dataset.tab));
 
 // ---------------------------------------------------------------- Claude buttons (shared)
@@ -359,7 +401,7 @@ async function delQuestion(id){await api(`/api/questions/${id}`,{method:"DELETE"
 async function clearQuestions(){if(!confirm("Delete every open question? Jobs stay where they are; answer later questions as they come."))return;
   const r=await api("/api/questions/clear",{method:"POST",body:JSON.stringify({})});toast(`Deleted ${r.deleted} question(s).`);loadToday()}
 async function ans(id){const v=document.getElementById("a"+id).value.trim();if(!v||/^NEEDS YOU/.test(v))return toast("Write your answer first.");await api("/api/answer",{method:"POST",body:JSON.stringify({id,answer:v})});toast("Saved. It's reused on every future form.");loadToday()}
-async function setS(id,s){await api(`/api/jobs/${id}/status`,{method:"POST",body:JSON.stringify({status:s})});(tab==="history"?loadHistory:loadToday)()}
+async function setS(id,s){await api(`/api/jobs/${id}/status`,{method:"POST",body:JSON.stringify({status:s})});(tab==="history"?loadHistory:tab==="support"?loadSupportJobs:loadToday)()}
 
 // ---------------------------------------------------------------- History
 let H=[],hFilter=store.get("hFilter")||"applied";
@@ -508,6 +550,63 @@ async function delBlock(i){const b=LS.blocks[i];if(!confirm(`Delete "${b.title}"
 scrape.onclick=async()=>{scrape.disabled=true;scrape.textContent="Scraping…";const r=await api("/api/scrape",{method:"POST"});scrape.textContent=`+${r.queued} queued`;scrape.disabled=false;loadToday()};
 // Auto-refresh the Today tab, but never while you're typing or have an unsaved answer in a box.
 const dirty=()=>[...document.querySelectorAll("#tab-today textarea, #tab-today select")].some(el=>el===document.activeElement||(el.tagName==="TEXTAREA"&&el.value.trim()));
+// ---------------------------------------------------------------- Support (reference sheet)
+let SUP=null,SJ=null,sScope=store.get("sjscope")||"other",sVar=store.get("svar")||"";
+async function copyText(t){try{await navigator.clipboard.writeText(t);return true}catch(e){const a=document.createElement("textarea");a.value=t;document.body.append(a);a.select();const ok=document.execCommand("copy");a.remove();return ok}}
+async function cp(el){const t=el.dataset.v??el.textContent;if(await copyText(t)){el.classList.add("did");setTimeout(()=>el.classList.remove("did"),900);toast("Copied: "+(t.length>60?t.slice(0,60)+"…":t),1600)}}
+const cpv=v=>`<button class="cp" onclick="cp(this)" data-v="${esc(v)}">${esc(v)}</button>`;
+async function loadSupport(){
+  SUP=await api("/api/support"+(sVar?"?variant="+sVar:""));sVar=SUP.variant;
+  document.querySelectorAll("#svar button").forEach(b=>{b.classList.toggle("on",b.dataset.v===sVar);b.onclick=()=>{sVar=b.dataset.v;store.set("svar",sVar);loadSupport()}});
+  const v=SUP.variants.find(x=>x.key===sVar)||SUP.variants[0],abs=location.origin+`/resume/${v.key}.pdf?t=${T}`;
+  sresume.innerHTML=`<a class="drag" draggable="true" href="${abs}" target="_blank" ondragstart="dragPdf(event,'${esc(v.file)}','${abs}&dl=1')" title="Drag onto an upload box, your desktop or Finder">📄 ${esc(v.file)}</a>
+    <div class="mute" style="margin-top:6px">${esc(v.label)}${v.key===SUP.default_variant?" · what Blended sends":""}</div>
+    <div class="row"><a href="${abs}" target="_blank"><button>Open</button></a><a href="${abs}&dl=1"><button>Download</button></a></div>
+    <div class="note">If dropping it straight onto a form doesn't take, press Download and drag it from Chrome's downloads bubble (or Finder). The Co-op Support button on the job page can also upload it for you.</div>`;
+  sproj.innerHTML=SUP.claude_project?`Project: <a href="${esc(SUP.claude_project)}" target="_blank">${esc(SUP.claude_project.replace("https://",""))}</a>`:`Set <code>support.claude_project</code> in targets.yaml to your project's link.`;
+  sletters.innerHTML=SUP.letters.length?SUP.letters.slice(0,5).map(l=>{const u=`/files/${encodeURIComponent(l.job_id)}/cover?t=${T}`;
+    return `<div class="row" style="margin-top:4px"><span style="flex:1;min-width:0"><b>${esc(l.company)}</b> <span class="mute">${esc(l.title||"")} · ${ago(l.updated)} ago</span></span>${l.has_pdf?`<a class="drag" style="padding:3px 9px;font-weight:500" draggable="true" href="${u}" target="_blank" ondragstart="dragPdf(event,'Cover_Letter.pdf','${location.origin+u}')">📄 PDF</a>`:""}<button class="ghost" onclick="show('letters')">Edit</button></div>`}).join(""):`<div class="mute">No letters yet.</div>`;
+  sbasics.innerHTML=SUP.basics.map(([g,rows])=>`<div class="sbox"><h3>${esc(g)}</h3><div class="kv">${rows.map(([k,v])=>`<div class="k">${esc(k)}</div><div>${cpv(v)}</div>`).join("")}</div></div>`).join("");
+  sentries.innerHTML=SUP.entries.map((e,i)=>{const when=e.start?`${e.start} → ${e.end}`:"";
+    const head=[e.title,e.where,e.dates||e.tech].filter(Boolean);
+    return `<div class="entry"><div class="mute" style="font-size:11.5px;text-transform:uppercase;letter-spacing:.04em">${esc(e.section)}</div>
+      <div class="hd"><b>${cpv(e.name)}</b></div>
+      <div class="kv" style="margin-top:4px">${e.title?`<div class="k">Title</div><div>${cpv(e.title)}</div>`:""}${e.where?`<div class="k">Location</div><div>${cpv(e.where)}</div>`:""}
+        ${e.dates?`<div class="k">Dates</div><div>${cpv(e.dates)}</div>`:""}${e.start?`<div class="k">Start</div><div>${cpv(e.start)}</div><div class="k">End</div><div>${cpv(e.end)}</div>`:""}
+        ${e.tech?`<div class="k">Built with</div><div>${cpv(e.tech)}</div>`:""}${e.link?`<div class="k">Link</div><div>${cpv(e.link)}</div>`:""}${!e.dates&&!e.start?`<div class="k">Dates</div><div class="mute" style="padding:4px 0">not on your résumé</div>`:""}</div>
+      <ul>${e.bullets.map(b=>`<li>${cpv(b)}</li>`).join("")}</ul>
+      <div class="row"><button onclick="copyEntry(${i},false)">Copy description</button><button class="ghost" onclick="copyEntry(${i},true)">as bullets</button></div></div>`}).join("");
+  loadSupportJobs()}
+function copyEntry(i,bul){const e=SUP.entries[i];copyText(bul?e.bullets.map(b=>"• "+b).join("\n"):e.bullets.join(" ")).then(()=>toast("Copied the description of "+e.name+"."))}
+function dragPdf(ev,name,url){ev.dataTransfer.setData("DownloadURL",`application/pdf:${name}:${url}`);ev.dataTransfer.setData("text/uri-list",url)}
+async function openProject(){window.open(SUP?.claude_project||"https://claude.ai/new","_blank")}
+async function copyProject(btn){btn.disabled=true;try{const r=await api("/api/support/project");await copyText(r.text);toast("Copied. In your Claude project, paste it into the instructions (or add data/claude_project.md as a file).",7000)}catch(e){toast("Couldn't build it: "+e.message,6000)}btn.disabled=false}
+async function supportLetter(ev){ev.preventDefault();
+  const body={url:slUrl.value.trim(),company:slCo.value.trim(),title:slTitle.value.trim(),text:slText.value.trim(),locations:[],research:true};
+  if(!body.url&&!(body.company&&(body.title||body.text)))return toast("Paste a link, or give the company and the job title or description.");
+  slBtn.disabled=true;slBtn.textContent="Drafting…";
+  try{const l=await api("/api/letters/new",{method:"POST",body:JSON.stringify(body)});sLetter.reset();toast(`Cover letter ready for ${l.company}: drag its PDF onto the form, or edit it in Cover letters.`,7000);loadSupport()}
+  catch(e){toast("Couldn't draft: "+e.message,7000)}
+  slBtn.disabled=false;slBtn.textContent="✦ Draft cover letter"}
+async function loadSupportJobs(){SJ=await api("/api/support/jobs?scope="+sScope);drawSupportJobs()}
+function drawSupportJobs(){
+  sjchips.innerHTML=[["other","Other systems"],["all","All jobs"]].map(([k,l])=>`<button class="chip${sScope===k?" on":""}" onclick="sScope='${k}';store.set('sjscope','${k}');loadSupportJobs()">${l}</button>`).join(" ");
+  const q=(sjsearch.value||"").toLowerCase();
+  const rows=SJ.jobs.filter(x=>!q||[x.company,x.title,x.ats,(x.locations||[]).join(" ")].join(" ").toLowerCase().includes(q));
+  sjcount.textContent=`${SJ.total} ${sScope==="all"?"queued":"on other systems"}${SJ.total>SJ.jobs.length?` · best ${SJ.jobs.length} shown`:""}`;
+  sjobs.innerHTML=rows.length?`<table><tr><th>Job</th><th>System</th><th>Where</th><th></th></tr>`+rows.map(x=>`<tr>
+    <td class="jobline"><div class="co">${esc(x.company)}</div><div>${esc(x.title)}</div><div class="why">${x.posted?ago(x.posted)+" ago":""}${x.deadline?` · due ${day(x.deadline)}`:""}</div></td>
+    <td><span class="pill">${esc(x.ats)}</span></td><td class="mute">${esc((x.locations||[]).slice(0,2).join("; "))}</td>
+    <td style="white-space:nowrap"><a href="${esc(x.url)}" target="_blank"><button class="primary">Open ↗</button></a> <button class="claude" onclick="askJob('${esc(x.id)}')" title="Copies this job's details and opens your Claude project">Ask Claude</button> <button class="claude" onclick="draftLetter('${esc(x.id)}',this)">Cover letter</button> <button onclick="setS('${esc(x.id)}','applied')">I applied</button> <button class="ghost" onclick="setS('${esc(x.id)}','skipped')">Skip</button></td></tr>`).join("")+"</table>"
+    :`<div class="empty">Nothing here.</div>`}
+sjsearch.oninput=()=>SJ&&drawSupportJobs();
+async function askJob(id){const w=window.open("about:blank","_blank");
+  try{const r=await api("/api/support/prompt?job_id="+encodeURIComponent(id));const ok=await copyText(r.text);
+    if(w)w.location=SUP?.claude_project||"https://claude.ai/new";toast(ok?"Opened your Claude project. The job's details are on the clipboard: start a chat and paste (⌘V).":"Opened your Claude project.",7000)}
+  catch(e){if(w)w.close();toast("Couldn't: "+e.message,6000)}}
+
+if(location.hash==="#support")tab="support";      // the extension's "Reference sheet" button
+addEventListener("hashchange",()=>{if(location.hash==="#support")show("support")});
 show(tab);setInterval(()=>tab==="today"&&!dirty()&&loadToday(),30000);
 </script>
 </body></html>

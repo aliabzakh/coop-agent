@@ -6,8 +6,12 @@
 //   - the waiting window: forms ready for you. Only comes forward when you ask.
 // State lives in storage so a worker restart picks up where it left off.
 
-const DEFAULTS = { server: "http://127.0.0.1:8765", token: "", mode: "review", away: 0, wwLast: 0 };   // away: minutes you must be idle before a job starts (0 = any time)
-const cfg = () => chrome.storage.local.get(DEFAULTS);
+const DEFAULTS = { server: "http://127.0.0.1:8765", token: "", mode: "blended", away: 0, wwLast: 0 };   // away: minutes you must be idle before a job starts (0 = any time)
+// Two modes. blended: the queue (Greenhouse, Lever, Ashby submitted by the extension; Workday filled
+// for you to submit). support: no queue; a button on any job page fills the easy fields from your
+// profile, with the dashboard's Support page as a reference sheet. The old review/auto are blended.
+const modeOf = (m) => (m === "support" ? "support" : "blended");
+const cfg = async () => { const c = await chrome.storage.local.get(DEFAULTS); return { ...c, mode: modeOf(c.mode) }; };
 const EMPTY = { running: false, current: null, nextAt: 0, windowId: null, reviewWindowId: null, last: "", activity: "", parked: {}, ww: null };
 // Kept in local storage (not session) so reloading or updating the extension doesn't forget which
 // tabs it owns; a browser restart clears it in onStartup, since the tabs are gone then.
@@ -80,10 +84,15 @@ function badge(st) {
   chrome.action.setBadgeBackgroundColor({ color: waiting ? "#2f9e5b" : "#2b5fd9" });
 }
 
+// How many times Claude may look at this job's pages, in total (targets.yaml -> claude.looks).
+// The server keeps the real count across retries and hand-backs; this only saves a round trip.
+const looksFor = (job, s) => Math.max(0, +((s.looks || {})[job.ats] ?? 0));
+
 // ------------------------------------------------------------------ loop
 async function tick() {
   let st = await getState();
   if (!st.running) return;
+  if ((await cfg()).mode === "support") return activity("Support mode: the queue is off. Switch to Blended to run it");
   if (st.current) {
     const age = Date.now() - st.current.started;
     if (age > 20 * 60e3) await finish("needs_you", `timed out in phase "${st.current.phase}"`, [], "");
@@ -190,8 +199,9 @@ async function openJob(job, s) {
   job = { ...job, applyUrl: url };            // where to come back to after a sign-in or a confirmation link
   const windowId = await workWindow();
   const tabId = (await chrome.tabs.create({ windowId, url, active: true })).id;   // active in its own window only
-  const ctx = { turns: 0, budget: s.nav_turns || 3, totalBudget: s.nav_total_turns || 30, history: [], asks: 0, plan: [],
-    autoSubmit: c.mode === "auto" && (s.auto_submit_ats || []).includes(job.ats) };
+  const looks = looksFor(job, s);
+  const ctx = { turns: 0, budget: looks, totalBudget: looks, history: [], asks: 0, plan: [],
+    autoSubmit: c.mode === "blended" && (s.auto_submit_ats || []).includes(job.ats) };
   if (!(await getState()).running) {        // Stop was pressed while this job was being picked
     chrome.tabs.remove(tabId).catch(() => {});
     api(`/api/jobs/${encodeURIComponent(job.id)}/status`, { method: "POST", body: { status: "queued" }, tries: 1 }).catch(() => {});
@@ -276,7 +286,7 @@ async function startInPage(cur) {
 }
 
 // A job you opened from the dashboard: fill its form again in that tab, from the profile and the
-// values saved for this job. Claude only gets a few looks, for anything that didn't come back.
+// values saved for this job, by the rules only (no Claude).
 async function runReopened(tabId) {
   const p = (await getState()).parked[tabId];
   if (!p) return;
@@ -288,7 +298,7 @@ async function runReopened(tabId) {
     await inject(tabId);
     f = await bestFrame(tabId);
   }
-  chrome.tabs.sendMessage(tabId, { type: "run", job: p.job, mode: "review", ctx: { ...(p.ctx || {}), manual: true, reopen: true, budget: 4, pageTurns: 0, turns: 0 } }, { frameId: f.id }).catch(() => {});
+  chrome.tabs.sendMessage(tabId, { type: "run", job: p.job, mode: "review", ctx: { ...(p.ctx || {}), manual: true, reopen: true, budget: 0, totalBudget: 0, pageTurns: 0, turns: 0 } }, { frameId: f.id }).catch(() => {});
 }
 
 async function reopenJob(job, url) {
@@ -354,6 +364,43 @@ async function stopAll() {
   for (const [id, p] of Object.entries(st.parked)) if (p.reopen) await halt(+id);
   await activity(cur ? `Stopped. ${cur.job.company} went back to the queue; its tab was left as it is` : "Stopped");
   return getState();
+}
+
+// ------------------------------------------------------------------ Support mode
+// The on-page button only exists while Mode is Support: a content script registered for every page
+// then, and unregistered when you switch back to Blended.
+async function syncSupport() {
+  if (!chrome.scripting.registerContentScripts) return;
+  const on = (await cfg()).mode === "support";
+  const have = await chrome.scripting.getRegisteredContentScripts({ ids: ["support"] }).catch(() => []);
+  if (on && !have.length) {
+    await chrome.scripting.registerContentScripts([{ id: "support", matches: ["http://*/*", "https://*/*"], excludeMatches: ["http://127.0.0.1/*", "http://localhost/*"],
+      js: ["support.js"], runAt: "document_idle", allFrames: false }]).catch((e) => console.warn("support script", e));
+    for (const tab of await chrome.tabs.query({ active: true })) {      // pages already open get it too
+      if (/^https?:/.test(tab.url || "") && !/^http:\/\/(127\.0\.0\.1|localhost)/.test(tab.url)) chrome.scripting.executeScript({ target: { tabId: tab.id }, files: ["support.js"] }).catch(() => {});
+    }
+  }
+  if (!on && have.length) await chrome.scripting.unregisterContentScripts({ ids: ["support"] }).catch(() => {});
+}
+chrome.storage.onChanged?.addListener((ch) => { if (ch.mode) syncSupport(); });
+
+let SUPPORT = { at: 0 };
+async function supportInfo() {        // your Claude project, the default résumé, the upload's file name
+  if (Date.now() - SUPPORT.at < 60e3) return SUPPORT;
+  const s = await api("/api/status", { tries: 1 }).catch(() => null);
+  if (s?.support) SUPPORT = { ...s.support, at: Date.now() };
+  return SUPPORT;
+}
+
+// Fill (or upload the résumé) on one of your own tabs: rules only, nothing queued, no Claude.
+async function supportOnTab(tab, type, variant = "") {
+  await inject(tab.id);
+  const s = await supportInfo();
+  const id = "m-" + Math.abs([...tab.url].reduce((h, ch) => (h * 31 + ch.charCodeAt(0)) | 0, 7)).toString(36);
+  const job = { id, company: new URL(tab.url).hostname, title: tab.title, url: tab.url, ats: "manual" };
+  const f = await bestFrame(tab.id);
+  const r = await chrome.tabs.sendMessage(tab.id, { type, job, variant: variant || s.variant || "regular", name: s.upload_name }, { frameId: f.id }).catch((e) => ({ error: e.message }));
+  return r || { error: "no answer from the page" };
 }
 
 // Put a tab in the waiting window under its group ("Ready to submit" / "Needs you").
@@ -437,7 +484,8 @@ async function resumeParked(tabId, status = null, { auto = false } = {}) {
         reason: `Chrome restarted, so this page was reloaded and may have lost what was filled. Earlier it stopped because: ${p.note}. Fill what's empty again and carry on.`, actions: [] }
     : { status: "handed_back", progress: "You handed the form back",
         reason: `The agent had stopped because: ${p.note}. You've done what was needed; carry on from the page as it is now and keep what's filled.`, actions: [] };
-  const ctx = { ...old, resumed: true, turns: 0, pageTurns: 0, budget: s.nav_turns || 3, totalBudget: s.nav_total_turns || 30, asks: 0, history: [...(old.history || []).slice(-6), back] };
+  const looks = looksFor(p.job, s);
+  const ctx = { ...old, resumed: true, turns: 0, pageTurns: 0, budget: looks, totalBudget: looks, asks: 0, history: [...(old.history || []).slice(-6), back] };
   const cur = { job: p.job, tabId, started: Date.now(), phase: "running", ctx, inPlace: !!(p.inPlace || p.reopen), reopen: !!p.reopen };
   await setState({ parked: st.parked, current: cur });
   activity(`${p.job.company}: ${p.restored ? "filling it again after the restart" : "continuing after you"}`);
@@ -545,6 +593,7 @@ chrome.runtime.onMessage.addListener((msg, sender, reply) => {
       }
       // popup
       case "start":
+        if ((await cfg()).mode === "support") { await activity("Support mode doesn't run the queue. Switch Mode to Blended, then Start"); return reply(await getState()); }
         await setState({ running: true, nextAt: 0 });
         chrome.power.requestKeepAwake("system"); chrome.alarms.create("tick", { periodInMinutes: 0.5 });
         tick(); activity("Starting"); return reply(await getState());
@@ -569,13 +618,26 @@ chrome.runtime.onMessage.addListener((msg, sender, reply) => {
         const body = { url: tab.url, title: tab.title || "", text: res?.result || "" };
         return reply(await api("/api/letters/new", { method: "POST", body }).catch((e) => ({ error: e.message })));
       }
-      case "fill_active": {
+      case "fill_active": {     // the popup's "Fill this page": the same rules-only fill as Support's button
         const [tab] = await chrome.tabs.query({ active: true, lastFocusedWindow: true });
-        await inject(tab.id);
-        const id = "m-" + Math.abs([...tab.url].reduce((h, ch) => (h * 31 + ch.charCodeAt(0)) | 0, 7)).toString(36);
-        await sendBest(tab.id, { type: "run", job: { id, company: new URL(tab.url).hostname, title: tab.title, url: tab.url, ats: "manual" },
-          mode: "review", ctx: { manual: true, budget: 14 } });
-        return reply({ ok: true });
+        if (!tab?.url || !/^https?:/.test(tab.url)) return reply({ error: "open a job application first" });
+        return reply(await supportOnTab(tab, "support_fill"));
+      }
+      // Support mode's on-page button
+      case "support_hello": {
+        const c = await cfg();
+        const { supportHidden = [], supportVariant = "" } = await chrome.storage.local.get({ supportHidden: [], supportVariant: "" });
+        const s = await supportInfo();
+        let hostName = ""; try { hostName = new URL(sender.tab?.url || "").hostname; } catch (_) { /* no address */ }
+        const agentTab = st.current?.tabId === sender.tab?.id || !!st.parked[sender.tab?.id] || sender.tab?.windowId === st.windowId;
+        return reply({ show: c.mode === "support" && !agentTab && !supportHidden.includes(hostName), variant: supportVariant || s.variant || "regular" });
+      }
+      case "support_fill": case "support_upload": return reply(sender.tab ? await supportOnTab(sender.tab, msg.type, msg.variant) : { error: "no tab" });
+      case "support_open": {
+        const c = await cfg(), s = await supportInfo();
+        const url = msg.what === "claude" ? s.claude_project || "https://claude.ai/new" : c.server + "/#support";
+        const tab = await chrome.tabs.create({ url, active: true, ...(sender.tab ? { index: sender.tab.index + 1, windowId: sender.tab.windowId } : {}) });
+        return reply({ ok: !!tab });
       }
     }
     reply({});
@@ -611,6 +673,7 @@ chrome.alarms.onAlarm.addListener((a) => a.name === "tick" && tick());
 // the job in progress carries on from its page (keeping what's filled), waiting tabs get their
 // banner back and are watched for your Submit again.
 chrome.runtime.onInstalled.addListener(async ({ reason }) => {
+  syncSupport();
   if (reason !== "update") return;      // "update" also covers reloading the unpacked extension
   const st = await getState();
   for (const id of Object.keys(st.parked)) {
@@ -669,6 +732,7 @@ async function restoreTabs() {
 }
 
 chrome.runtime.onStartup.addListener(async () => {
+  syncSupport();
   await sleep(4000);          // let Chrome finish restoring its own tabs first
   await restoreTabs().catch((e) => console.warn("restore", e));
   const st = await getState();

@@ -23,6 +23,8 @@ def report(hours=24):
         rows = [db.row(r) for r in c.execute(
             "SELECT a.*, j.company, j.title, j.url, j.ats FROM applications a JOIN jobs j ON j.id=a.job_id "
             "WHERE a.finished>=? ORDER BY a.finished DESC", (since,))]
+        issues = [db.row(r) for r in c.execute(
+            "SELECT * FROM issues WHERE created>=? ORDER BY created DESC", (since,))]
         open_q = [db.row(r) for r in c.execute(
             "SELECT q.label, q.field_type, q.created, j.company FROM questions q JOIN jobs j ON j.id=q.job_id "
             "WHERE q.status='open' AND q.created>=? ORDER BY q.created DESC", (since,))]
@@ -50,9 +52,17 @@ def report(hours=24):
             "by_status": dict(Counter(r["status"] for r in rows)),
             "needing_attention_by_ats": dict(Counter(a["ats"] for a in attempts if a["status"] != "applied")),
             "claude_looks_total": sum(len(a["claude_turns"]) for a in attempts),
+            "issues_recorded": len(issues),
+            "issues_by_ats": dict(Counter(i["ats"] for i in issues)),
             "top_notes": Counter((a["notes"] or "")[:80] for a in attempts if a["notes"]).most_common(10),
         },
         "attempts": attempts,
+        # What the rules couldn't do, page by page: Claude's record (source "claude") or the page as it
+        # was when no look was left (source "rules"). Kept even when you finished the form yourself.
+        "issues": [{"job_id": i["job_id"], "company": i["company"], "ats": i["ats"], "page": i["url"], "title": i["page_title"],
+                    "source": i["source"], "summary": i["summary"], "detail": json.loads(i["detail"] or "{}"),
+                    "screenshot": str(DATA / "screenshots" / i["screenshot"]) if i.get("screenshot") else None,
+                    "when": time.strftime("%Y-%m-%d %H:%M", time.localtime(i["created"]))} for i in issues],
         "open_questions": open_q,
     }
 

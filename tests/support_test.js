@@ -1,0 +1,69 @@
+// Support mode's on-page button, and Stop.  Run: node tests/support_test.js
+//  - "Fill easy fields" is one pass of the rules: the plan is asked for as a Support fill, Claude is
+//    never called, and Next / Submit are never pressed.
+//  - "Upload résumé here" sends the variant you picked (2031) into the résumé slot.
+//  - Stop halts a fill between two fields.
+const fs = require("fs"), assert = require("assert"), { JSDOM } = require("jsdom");
+const ROOT = require("path").resolve(__dirname, "..");
+
+function page() {
+  const dom = new JSDOM(`<!doctype html><body><form>
+   <div class="field"><label for="fn">First name</label><input id="fn" required></div>
+   <div class="field"><label for="ln">Last name</label><input id="ln" required></div>
+   <div class="field"><label for="em">Email</label><input id="em" type="email" required></div>
+   <div class="field"><label for="why">Why do you want to work here?</label><textarea id="why" required></textarea></div>
+   <div class="field"><label for="cv">Resume/CV</label><input id="cv" type="file"></div>
+   <button type="button" id="next">Next</button><button type="submit" id="sub">Submit application</button>
+  </form></body>`, { runScripts: "outside-only", pretendToBeVisual: true });
+  const w = dom.window; w.__caNoLayout = true; w.CSS = { escape: (s) => s.replace(/([^\w-])/g, "\\$1") };
+  // jsdom has no DataTransfer, and its file inputs only take a real FileList
+  w.DataTransfer = class { constructor() { this.list = []; this.items = { add: (f) => this.list.push(f) }; } get files() { return this.list; } };
+  Object.defineProperty(w.HTMLInputElement.prototype, "files", { get() { return this._files || []; }, set(v) { this._files = v; }, configurable: true });
+  const log = { paths: [], bodies: [], files: [], clicks: [] };
+  let listener = null;
+  const VAL = { "First name": "Ali", "Last name": "Abzakh", Email: "me@example.com" };
+  w.chrome = { runtime: { id: "x", onMessage: { addListener: (fn) => (listener = fn) }, sendMessage: (m, cb) => {
+    if (m.type === "api") { log.paths.push(m.path); if (m.body) log.bodies.push(m.body); }
+    if (m.type === "file") { log.files.push(m.kind); return cb({ b64: "JVBERg==" }); }
+    if (m.type === "api" && m.path === "/api/plan") {
+      return cb({ job_id: "known-job", upload_name: "R.pdf", asks: 0, plan: m.body.fields.map((f) => VAL[f.label]
+        ? { key: f.key, label: f.label, action: "fill", value: VAL[f.label], source: "profile" }
+        : { key: f.key, label: f.label, action: "ask", source: "needs you" }) });
+    }
+    cb({});
+  } } };
+  w.eval(fs.readFileSync(ROOT + "/extension/content.js", "utf8"));
+  for (const id of ["next", "sub"]) w.document.getElementById(id).addEventListener("click", () => log.clicks.push(id));
+  const ask = (msg) => new Promise((res) => { if (listener(msg, {}, res) !== true) res(undefined); });
+  return { w, d: w.document, log, ask };
+}
+
+(async () => {
+  let { d, log, ask } = page();
+  const r = await ask({ type: "support_fill", job: { id: "m-1", url: "https://x" }, variant: "2031" });
+  assert.ok(r.ok, JSON.stringify(r));
+  assert.equal(d.getElementById("fn").value, "Ali");
+  assert.equal(d.getElementById("em").value, "me@example.com");
+  assert.equal(d.getElementById("why").value, "", "an open question is left for you");
+  assert.equal(r.filled, 3);
+  const body = log.bodies.find((b) => b.fields);
+  assert.ok(body.support === true && body.variant === "2031", "the plan is asked for as a Support fill");
+  assert.ok(!log.paths.includes("/api/navigate"), "Claude is never called");
+  assert.deepEqual(log.clicks, [], "never presses Next or Submit");
+
+  const up = await ask({ type: "support_upload", job: { id: "m-1" }, variant: "2031", name: "R.pdf" });
+  assert.ok(up.ok, JSON.stringify(up));
+  assert.deepEqual(log.files, ["resume_2031"], "the 2031 résumé goes in the résumé slot");
+
+  // Stop: the fill stops between two fields
+  ({ d, log, ask } = page());
+  const w = d.defaultView;
+  const realSend = w.chrome.runtime.sendMessage;
+  w.chrome.runtime.sendMessage = (m, cb) => realSend(m, (res) => { if (m.path === "/api/plan") setTimeout(() => w.__caHalt(), 0); cb(res); });
+  await ask({ type: "support_fill", job: { id: "m-2" }, variant: "regular" });
+  const filled = ["fn", "ln", "em"].filter((id) => d.getElementById(id).value).length;
+  assert.ok(filled < 3, `stopped part-way (filled ${filled} of 3)`);
+  assert.match(d.getElementById("__ca_status")?.textContent || "Stopped", /Stopped|Filled|Co-op/);
+  console.log("ok: support — fills the easy fields by rules only (no Claude, no Next/Submit), uploads the 2031 résumé, Stop halts mid-fill");
+  process.exit(0);
+})().catch((e) => { console.error(e); process.exit(1); });

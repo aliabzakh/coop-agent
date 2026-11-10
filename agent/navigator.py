@@ -3,8 +3,8 @@ button, with values and errors) and a screenshot, decide the next few steps.
 
 The extension does the fast, rule-based fill first. The navigator handles what rules can't:
 finding the form, multi-page flows, unusual widgets, and fixing what the page flags as wrong.
-It never presses the final submit button; that's your click (or, in Auto mode on Greenhouse,
-Lever and Ashby, the extension's)."""
+It never presses the final submit button; that's your click (or, in Blended mode on Greenhouse,
+Lever and Ashby, the extension's). Each look also writes an issue record for the nightly fixer."""
 import json
 
 import yaml
@@ -73,7 +73,15 @@ Status:
 - "submitted": the page shows the application was received.
 - "needs_you": something only the candidate can do (sign in, CAPTCHA, a fact not given).
 - "not_an_application": the page isn't an application (expired posting, error page, list of jobs).
-"progress" is one short line the candidate sees live, e.g. "Filling education on page 2"."""
+"progress" is one short line the candidate sees live, e.g. "Filling education on page 2".
+
+You are only called when the rule-based filler could not finish this page, and you get very few
+looks per job (often one). So "issue" matters most: a record for the developer who maintains the
+filler, who will read it overnight and change the rules so this never needs a look again. Say
+exactly what the rules left undone or got wrong on this page: which elements (by label), what kind
+of widget each is (native select, custom dropdown, typeahead, radio cards, file drop zone, date
+picker...), what the page expects there, why a label/regex rule probably missed it, and the rule
+change that would fix it. Be concrete; don't describe parts of the page that are fine."""
 
 SCHEMA = {
     "type": "object",
@@ -90,8 +98,15 @@ SCHEMA = {
             },
             "required": ["op", "id", "value"], "additionalProperties": False}},
         "asks": {"type": "array", "items": {"type": "string"}},
+        "issue": {"type": "object", "properties": {
+            "summary": {"type": "string"},      # one line: what the rules couldn't do here
+            "fields": {"type": "array", "items": {"type": "string"}},   # labels of the elements involved
+            "widget": {"type": "string"},       # what kind of control it is
+            "cause": {"type": "string"},        # why the rules probably missed it
+            "rule_fix": {"type": "string"},     # the change to the filler/rules that would handle it
+        }, "required": ["summary", "fields", "widget", "cause", "rule_fix"], "additionalProperties": False},
     },
-    "required": ["status", "progress", "reason", "actions", "asks"],
+    "required": ["status", "progress", "reason", "actions", "asks", "issue"],
     "additionalProperties": False,
 }
 

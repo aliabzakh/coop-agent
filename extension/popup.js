@@ -3,9 +3,14 @@ const msg = (m) => new Promise((r) => chrome.runtime.sendMessage(m, r));
 const esc = (s) => String(s || "").replace(/[&<>]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;" })[c]);
 
 async function refresh() {
-  const c = await chrome.storage.local.get({ token: "", mode: "review", away: 0, server: "http://127.0.0.1:8765" });
+  const c = await chrome.storage.local.get({ token: "", mode: "blended", away: 0, server: "http://127.0.0.1:8765" });
   if (document.activeElement !== $("token")) $("token").value = c.token;
-  $("mode").value = c.mode;
+  const mode = c.mode === "support" ? "support" : "blended";      // the old Review / Auto are Blended now
+  $("mode").value = mode;
+  $("modeHint").textContent = mode === "support"
+    ? "The queue is off. Open any job: the Co-op Support button at the top right fills the easy fields; the dashboard's Support page has everything else."
+    : "Runs the queue: submits Greenhouse, Lever and Ashby itself; fills Workday up to Submit for you. Claude only writes cover letters and records what the rules couldn't do.";
+  $("start").disabled = mode === "support";
   if (document.activeElement !== $("away")) $("away").value = String(c.away || 0);
   const st = await msg({ type: "state" });
   // What it's doing right now, with a countdown while it paces itself between jobs
@@ -45,7 +50,12 @@ $("letter").onclick = async () => {
   $("letter").disabled = false; $("letter").textContent = "Cover letter";
   $("now").textContent = r?.error ? "Couldn't draft: " + r.error : `Cover letter for ${r.company} is ready in the dashboard (Cover letters tab)`;
 };
-$("fill").onclick = async () => { await msg({ type: "fill_active" }); window.close(); };
+$("fill").onclick = async () => {
+  $("fill").disabled = true; $("fill").textContent = "Filling…";
+  const r = await msg({ type: "fill_active" });
+  $("fill").disabled = false; $("fill").textContent = "Fill this page";
+  $("now").textContent = r?.ok ? r.msg : "Couldn't fill: " + (r?.error || "no answer from the page");
+};
 $("win").onclick = async () => { const r = await msg({ type: "show_window" }); if (!r?.ok) $("now").textContent = "No agent window open. Filled forms wait in the Dashboard."; };
 $("dash").onclick = async () => { const c = await chrome.storage.local.get({ server: "http://127.0.0.1:8765" }); chrome.tabs.create({ url: c.server }); };
 refresh();

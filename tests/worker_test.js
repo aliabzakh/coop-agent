@@ -117,9 +117,29 @@ const settle = () => new Promise((r) => setTimeout(r, 30));
   await w.listeners.updated(1, { status: "complete" });
   assert.ok(!w.calls.slice(sent).some((c) => c[0] === "send" && c[2] === "run"), "no fill starts on a page load while stopped");
 
+  // Blended: Claude's looks per job come from the server (1 on Greenhouse, 3 on Workday); only Greenhouse/Lever/Ashby submit
+  w = worker({ looks: { greenhouse: 1, workday: 3 }, auto_submit_ats: ["greenhouse", "lever", "ashby"] });
+  await w.run(`setState({ running: true })`);
+  w.store.mode = "auto";                                 // an old setting reads as Blended
+  await w.run(`openJob(${JSON.stringify(JOB)}, { looks: { greenhouse: 1, workday: 3 }, auto_submit_ats: ["greenhouse"] })`);
+  let ctx = w.store.st.current.ctx;
+  assert.deepEqual([ctx.budget, ctx.totalBudget, ctx.autoSubmit], [3, 3, false]);
+  w = worker();
+  await w.run(`setState({ running: true })`);
+  await w.run(`openJob(${JSON.stringify({ ...JOB, ats: "greenhouse" })}, { looks: { greenhouse: 1, workday: 3 }, auto_submit_ats: ["greenhouse"] })`);
+  ctx = w.store.st.current.ctx;
+  assert.deepEqual([ctx.totalBudget, ctx.autoSubmit], [1, true]);
+
+  // Support mode: the queue doesn't run
+  w = worker();
+  w.store.mode = "support";
+  await w.run(`setState({ running: true })`);
+  await w.run(`tick()`);
+  assert.ok(!w.calls.some((c) => c[0] === "create") && /Support mode/.test(w.store.st.activity));
+
   // links open where applying starts
   assert.equal(w.run(`applyUrl({ url: "https://x.icims.com/jobs/82077/data-developer/job" })`), "https://x.icims.com/jobs/82077/login");
   assert.equal(w.run(`applyUrl(${JSON.stringify(JOB)})`), JOB.url + "/apply/applyManually");
-  console.log("ok: worker — filled tabs are closed and saved, Open refills in your window, passwords only to the agent's own tab, Stop stops the page");
+  console.log("ok: worker — filled tabs are closed and saved, Open refills in your window, passwords only to the agent's own tab, Stop stops the page, Blended look budgets, Support runs no queue");
   process.exit(0);
 })().catch((e) => { console.error(e); process.exit(1); });

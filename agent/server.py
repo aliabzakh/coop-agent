@@ -12,7 +12,7 @@ from fastapi.responses import FileResponse, HTMLResponse
 from pydantic import BaseModel
 
 from . import answers, db, gmail_codes, scrape, selfanswer, tailor
-from .config import DATA, ROOT, targets, token
+from .config import DATA, ROOT, blended_ats, claude_settings, looks_for, resume_variant, targets, token
 from .score import countries, evaluate, page_blockers
 
 app = FastAPI(title="co-op agent")
@@ -43,8 +43,10 @@ def status():
     nav = t.get("navigator") or {}
     return {"today": today, "week": week, "cap": t["caps"]["per_day"], "jobs": by_status,
             "pacing": t.get("pacing_seconds", [60, 150]), "auto_submit_ats": t.get("auto_submit_ats", []),
-            "nav_turns": nav.get("max_turns", 3), "nav_total_turns": nav.get("max_total_turns", 30), "park_limit": nav.get("park_limit", 10),
+            "looks": {a: looks_for(a) for a in blended_ats()}, "blended_ats": blended_ats(), "park_limit": nav.get("park_limit", 10),
             "keep_tabs": bool(nav.get("keep_tabs", False)), "schedule": t.get("schedule") or {},
+            "support": {"claude_project": (t.get("support") or {}).get("claude_project", ""), "variant": resume_variant(),
+                        "upload_name": tailor.upload_name()},
             "waterlooworks": str((t.get("sources") or {}).get("waterlooworks", "manual")).lower()}
 
 
@@ -61,8 +63,12 @@ def next_job():
             "SELECT j.company, COUNT(*) FROM applications a JOIN jobs j ON j.id=a.job_id "
             "WHERE a.status='applied' AND a.finished>=? GROUP BY j.company", (db.now() - 30 * 86400,)).fetchall())
         fresh = db.now() - t.get("fresh_boost_days", 3) * 86400
-        rows = c.execute("SELECT * FROM jobs WHERE status='queued' ORDER BY COALESCE(priority,0) DESC, (posted>=?) DESC, score DESC, posted DESC LIMIT 200",
-                         (fresh,)).fetchall()
+        # Blended only takes jobs on the hiring systems it can finish (Greenhouse, Lever, Ashby, Workday);
+        # the rest are listed on the dashboard's Support page.
+        ats = blended_ats()
+        rows = c.execute(f"SELECT * FROM jobs WHERE status='queued' AND ats IN ({','.join('?' * len(ats))}) "
+                         "ORDER BY COALESCE(priority,0) DESC, (posted>=?) DESC, score DESC, posted DESC LIMIT 200",
+                         (*ats, fresh)).fetchall()
     for r in rows:
         job = db.row(r)
         mine = job.get("source") == "manual"     # you added it: no filters, no per-company cap
@@ -74,7 +80,7 @@ def next_job():
             continue
         db.set_job(job["id"], status="in_progress")
         return {"job": {k: job[k] for k in ("id", "company", "title", "url", "ats", "locations")}}
-    return {"job": None, "reason": "queue empty"}
+    return {"job": None, "reason": "no queued Greenhouse, Lever, Ashby or Workday jobs"}
 
 
 # ---------------------------------------------------------------- planning
@@ -83,10 +89,47 @@ class PlanIn(BaseModel):
     url: str = ""
     page_text: str = ""
     fields: list[dict]
+    support: bool = False     # Support mode's on-page button: profile and saved answers only, no Claude
+    variant: str = ""         # "regular" | "2031" (graduation year on the form and the résumé)
+
+
+def _job_at(url):
+    """A job already known at this address (queued, or one you drafted a cover letter for)."""
+    u = (url or "").split("#")[0].split("?")[0].rstrip("/")
+    if not u:
+        return None
+    for tail in ("/apply/applyManually", "/apply", "/application"):
+        if u.endswith(tail):
+            u = u[: -len(tail)]
+    with db.conn() as c:
+        r = c.execute("SELECT * FROM jobs WHERE url=? OR url=? OR resume_url LIKE ? ORDER BY updated DESC LIMIT 1", (u, u + "/", u + "%")).fetchone()
+    return db.row(r)
+
+
+def _support_plan(body):
+    """Support fill: nothing is queued, filtered, asked or sent to Claude. A job already known at
+    this address uses its saved answers and its cover letter, if you drafted one."""
+    from urllib.parse import urlparse
+    from .score import ats_of
+    job = db.get_job(body.job_id) or _job_at(body.url) or {
+        "id": body.job_id, "company": urlparse(body.url).hostname or "", "title": "", "url": body.url, "ats": ats_of(body.url), "locations": []}
+    steps = answers.build_plan(body.fields, job, body.page_text, variant=body.variant or None, use_llm=False)
+    cover = DATA / "resumes" / job["id"] / "cover" / "resume.pdf"
+    for st in steps:
+        if st["action"] == "upload" and st["value"] == "__COVER__" and not cover.exists():
+            st.update(action="ask", source="cover letter: draft one on the Support page, then upload it")
+    for f in body.fields:
+        try:
+            db.catalog_record(f.get("label") or "", f.get("type"), f.get("options"), f.get("required"), job.get("company"), "support fill", None)
+        except Exception as e:
+            print("catalog:", repr(e))
+    return {"plan": steps, "asks": 0, "upload_name": tailor.upload_name(), "job_id": job["id"]}
 
 
 @app.post("/api/plan", dependencies=[Depends(auth)])
 def plan(body: PlanIn):
+    if body.support:
+        return _support_plan(body)
     job = db.get_job(body.job_id)
     if not job and body.url:   # "Fill this page" on a job that isn't in the queue
         from urllib.parse import urlparse
@@ -108,7 +151,7 @@ def plan(body: PlanIn):
         job["jd"] = body.page_text[:20000]
 
     pdf, note = tailor.tailor(job, job.get("jd") or body.page_text)
-    steps = answers.build_plan(body.fields, job, body.page_text)
+    steps = answers.build_plan(body.fields, job, body.page_text, variant=body.variant or None)
 
     for s in steps:
         if s["action"] == "upload" and s["value"] == "__COVER__":
@@ -135,13 +178,16 @@ def plan(body: PlanIn):
                 c.execute("INSERT INTO questions(job_id,label,field_type,options,status,created) VALUES(?,?,?,?, 'open', ?)",
                           (job["id"], f.get("label"), f.get("type"), json.dumps(f.get("options") or []), db.now()))
     if asks or any("needs you" in str(s.get("source", "")) for s in steps):
-        selfanswer.kick()            # Claude tries these in the background before they bother you
-    return {"plan": steps, "resume_note": note, "asks": len(asks), "upload_name": tailor.upload_name()}
+        selfanswer.kick()            # only when claude.self_answer is on: Claude tries these before they bother you
+    return {"plan": steps, "resume_note": note, "asks": len(asks), "upload_name": tailor.upload_name(), "job_id": job["id"]}
 
 
 @app.get("/api/file/{job_id}/{kind}", dependencies=[Depends(auth)])
 def file(job_id: str, kind: str):
-    path = tailor.resume_for(job_id) if kind == "resume" else DATA / "resumes" / job_id / "cover" / "resume.pdf"
+    if kind.startswith("resume_") and kind[7:] in tailor.VARIANTS:      # a variant you picked for one form
+        path = tailor.master_pdf(kind[7:])
+    else:
+        path = tailor.resume_for(job_id) if kind == "resume" else DATA / "resumes" / job_id / "cover" / "resume.pdf"
     if not path.exists():
         raise HTTPException(404)
     return FileResponse(path, media_type="application/pdf")
@@ -286,23 +332,77 @@ class NavIn(BaseModel):
     page: dict
     history: list = []
     screenshot: str = ""   # data URL, optional
+    record_only: bool = False   # no look left: just put the page on record for the nightly fixer
+
+
+def _rules_issue(page):
+    """What a page still lacks, read from the page itself (no Claude): required fields left empty,
+    picks that didn't take, and the errors it shows."""
+    els = page.get("elements") or []
+    empty = [f"{e.get('kind')}: {e.get('label')}" for e in els
+             if e.get("required") and e.get("kind") not in ("button", "link", "option")
+             and not e.get("value") and not e.get("checked")][:25]
+    errs = [str(x)[:200] for x in page.get("errors") or []][:10]
+    parts = ([f"{len(empty)} required field(s) still empty"] if empty else []) + ([f"{len(errs)} error(s) shown"] if errs else [])
+    return (", ".join(parts) or "the rules stopped here without an obvious empty field or error"), {"empty_required": empty, "errors": errs}
+
+
+def record_issue(job, page, source, summary, detail, screenshot=""):
+    """One row in `issues` (read by `python -m agent failures` and the nightly fixer)."""
+    url, title = str(page.get("url") or "")[:1000], str(page.get("title") or "")[:300]
+    with db.conn() as c:     # the same page recorded the same way within the hour: once is enough
+        if c.execute("SELECT 1 FROM issues WHERE job_id=? AND url=? AND source=? AND summary=? AND created>?",
+                     (job["id"], url, source, summary[:1000], db.now() - 3600)).fetchone():
+            return
+    shot = ""
+    if screenshot.startswith("data:image"):
+        p = DATA / "screenshots" / f"issue-{job['id']}-{db.now()}.jpg"
+        p.write_bytes(base64.b64decode(screenshot.split(",", 1)[1]))
+        shot = p.name
+    elements = [{k: e.get(k) for k in ("kind", "label", "value", "required", "checked", "options", "error") if e.get(k) not in (None, "", [])}
+                for e in (page.get("elements") or [])[:200]]
+    with db.conn() as c:
+        c.execute("INSERT INTO issues(job_id,company,ats,url,page_title,source,summary,detail,screenshot,created) VALUES(?,?,?,?,?,?,?,?,?,?)",
+                  (job["id"], job.get("company"), job.get("ats"), url, title, source, summary[:1000],
+                   json.dumps({**detail, "elements": elements}, ensure_ascii=False)[:100000], shot, db.now()))
 
 
 @app.post("/api/navigate", dependencies=[Depends(auth)])
 def navigate(body: NavIn):
+    """Claude's look at a page the rules couldn't finish. Its first job is to put the problem on
+    record for the nightly fixer; with claude.look_tries_fix it also tries a fix in the same call.
+    Each job gets claude.looks looks in total; after that (or with record_only) the page is
+    recorded as it is, with no Claude call."""
     from . import llm, navigator
     job = db.get_job(body.job_id)
     if not job:
         raise HTTPException(404, "unknown job")
-    if not llm.available():
-        return {"status": "needs_you", "progress": "", "reason": "no Claude API key, so it can't work out this page", "actions": [], "asks": []}
+    allowed, used = looks_for(job.get("ats")), int(job.get("looks") or 0)
+    if body.record_only or used >= allowed or not llm.available():
+        summary, detail = _rules_issue(body.page)
+        record_issue(job, body.page, "rules", summary, detail, body.screenshot)
+        why = ("no Claude API key" if not llm.available() and not body.record_only and used < allowed
+               else f"Claude's {allowed} look{'s' if allowed != 1 else ''} for this job {'are' if allowed != 1 else 'is'} used" if allowed
+               else "Claude doesn't look at this hiring system's pages")
+        return {"status": "needs_you", "progress": "", "reason": f"the rules couldn't finish this page ({summary}); {why}. Recorded for the nightly fixer.",
+                "actions": [], "asks": [], "recorded": True}
+    db.set_job(job["id"], looks=used + 1)
     shot = body.screenshot.split(",", 1)[1] if body.screenshot.startswith("data:image") else ""
     t0 = time.time()
     try:
         out = navigator.next_steps(job, body.page, body.history, shot)
     except Exception as e:
+        summary, detail = _rules_issue(body.page)
+        record_issue(job, body.page, "rules", summary, {**detail, "navigator_error": repr(e)[:300]}, body.screenshot)
         return {"status": "needs_you", "progress": "", "reason": f"navigator error: {e!r}"[:300], "actions": [], "asks": []}
     out["seconds"] = round(time.time() - t0, 1)
+    issue = out.pop("issue", None) or {}
+    record_issue(job, body.page, "claude", (issue.get("summary") or out.get("reason") or "")[:1000],
+                 {"issue": issue, "look": used + 1, "of": allowed, "status": out.get("status"), "reason": out.get("reason"),
+                  "actions": out.get("actions") or [], "asks": out.get("asks") or []}, body.screenshot)
+    if not claude_settings()["look_tries_fix"]:
+        out.update(actions=[], status="needs_you" if out.get("status") == "continue" else out.get("status"),
+                   reason=f"recorded for the nightly fixer: {issue.get('summary') or out.get('reason') or ''}"[:500])
     # Signing in or making an account isn't a question for you: the job goes to Stuck instead.
     out["asks"] = [a for a in out.get("asks") or [] if not ACCOUNT_ASK.search(str(a))]
     with db.conn() as c:   # facts only you know go to "Needs you", same as unanswered form questions
@@ -313,6 +413,14 @@ def navigate(body: NavIn):
     if out.get("asks"):
         selfanswer.kick()
     return out
+
+
+@app.get("/api/issues", dependencies=[Depends(auth)])
+def issues(hours: float = 72):
+    with db.conn() as c:
+        rows = [db.row(r) for r in c.execute("SELECT id,job_id,company,ats,url,page_title,source,summary,screenshot,created,fixed FROM issues "
+                                              "WHERE created>=? ORDER BY created DESC LIMIT 300", (db.now() - int(hours * 3600),))]
+    return {"issues": rows}
 
 
 # ---------------------------------------------------------------- live activity (what the extension is doing right now)
@@ -595,6 +703,59 @@ def claude_prompt(body: AskIn):
              + (f" (options: {'; '.join(map(str, options[:12]))})" if options else "")
              + ". I'll paste my profile and résumé next. Keep it 1-3 sentences and only use facts I give you.")
     return {"short": short[:1500], "context": _context()}
+
+
+# ---------------------------------------------------------------- Support mode (reference sheet; no Claude calls)
+@app.get("/api/support", dependencies=[Depends(auth)])
+def support_sheet(variant: str = ""):
+    from . import letters, support
+    variant = variant if variant in tailor.VARIANTS else resume_variant()
+    lets = [{"job_id": l["job_id"], "company": l.get("company"), "title": l.get("title"), "status": l.get("status"), "updated": l.get("updated"),
+             "has_pdf": (DATA / "resumes" / l["job_id"] / "cover" / "resume.pdf").exists()} for l in letters.all_letters()[:12]]
+    return {"variant": variant, "default_variant": resume_variant(), "basics": support.basics(variant), "entries": support.entries(variant),
+            "variants": [{"key": k, "label": v, "file": tailor.upload_name()} for k, v in tailor.VARIANTS.items()],
+            "claude_project": (targets().get("support") or {}).get("claude_project", ""), "letters": lets}
+
+
+@app.get("/api/support/jobs", dependencies=[Depends(auth)])
+def support_jobs(scope: str = "other"):
+    """Jobs for you to apply to yourself: on hiring systems Blended doesn't do ("other"), or all of them."""
+    ats = blended_ats()
+    where = f"AND ats NOT IN ({','.join('?' * len(ats))})" if scope != "all" else ""
+    with db.conn() as c:
+        rows = [db.row(r) for r in c.execute(
+            "SELECT id,company,title,url,ats,score,locations,posted,status,deadline,source FROM jobs "
+            f"WHERE status IN ('queued','new') {where} ORDER BY COALESCE(priority,0) DESC, score DESC, posted DESC LIMIT 300",
+            tuple(ats) if where else ()).fetchall()]
+        total = c.execute(f"SELECT COUNT(*) FROM jobs WHERE status IN ('queued','new') {where}", tuple(ats) if where else ()).fetchone()[0]
+    return {"jobs": rows, "total": total, "blended_ats": ats}
+
+
+@app.get("/api/support/project", dependencies=[Depends(auth)])
+def support_project():
+    """The text to paste into your Claude project (also saved as data/claude_project.md)."""
+    from . import support
+    return {"text": support.project_context(), "path": str(DATA / "claude_project.md")}
+
+
+@app.get("/api/support/prompt", dependencies=[Depends(auth)])
+def support_prompt(job_id: str, question: str = ""):
+    from . import support
+    job = db.get_job(job_id)
+    if not job:
+        raise HTTPException(404)
+    return {"text": support.prompt_for(job, question)}
+
+
+@app.get("/resume/{variant}.pdf")
+def resume_file(variant: str, t: str = "", dl: int = 0):
+    """Your résumé, as written or with 2031 (Support page: open, download or drag it)."""
+    if t != TOKEN or variant not in tailor.VARIANTS:
+        raise HTTPException(401)
+    path = tailor.master_pdf(variant)
+    name = tailor.upload_name()
+    return FileResponse(path, media_type="application/pdf", filename=name if dl else None,
+                        headers=None if dl else {"Content-Disposition": f'inline; filename="{name}"'})
 
 
 # ---------------------------------------------------------------- history + question bank

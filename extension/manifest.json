@@ -1,8 +1,8 @@
 {
   "manifest_version": 3,
   "name": "Co-op Agent (local)",
-  "version": "0.5.0",
-  "description": "Fills internship applications from your local co-op agent, in a window of its own. Claude finishes the hard ones; you press Submit.",
+  "version": "0.6.0",
+  "description": "Fills internship applications from your local co-op agent. Blended: runs the queue in a window of its own. Support: a button on job pages you open yourself.",
   "permissions": [
     "storage",
     "tabs",

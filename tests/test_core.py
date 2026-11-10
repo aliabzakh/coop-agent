@@ -415,6 +415,83 @@ def test_source_parsing():
     assert sources.dreamwork_company({"company": "Grab", "companyDomain": "grab.com"}) == "Grab"
 
 
+def test_blended_queue_looks_and_issues():
+    """Blended only hands out Greenhouse/Lever/Ashby/Workday jobs; Claude gets claude.looks looks per
+    job in total, each one recorded for the nightly fixer, and a page with no look left is recorded too."""
+    import tempfile
+    from agent import navigator, server
+    tmp = pathlib.Path(tempfile.mkdtemp())
+    (tmp / "screenshots").mkdir()
+    real = (db.DATA, server.DATA)
+    db.DATA = server.DATA = tmp
+    try:
+        with db.conn() as c:
+            for jid, ats, prio in (("ic", "icims", 9), ("gh", "greenhouse", 5), ("wd", "workday", 1)):
+                c.execute("INSERT INTO jobs(id,company,title,url,ats,locations,terms,status,source,priority,posted,score,created,updated) "
+                          "VALUES(?,?,?,?,?,'[]','[]','queued','manual',?,1,1,1,1)", (jid, "Co " + jid, "Intern", f"https://x/{jid}", ats, prio))
+        assert server.next_job()["job"]["id"] == "gh"            # iCIMS ranks first but isn't Blended's
+        assert server.next_job()["job"]["id"] == "wd"
+        assert server.next_job()["job"] is None
+        assert server.status()["looks"] == {"greenhouse": 1, "lever": 1, "ashby": 1, "workday": 3}
+
+        page = {"url": "https://x/gh/apply", "title": "Apply", "errors": ["Pick a school"],
+                "elements": [{"id": "e1", "kind": "dropdown", "label": "School", "value": "", "required": True}]}
+        calls = []
+        real_nav, real_avail = navigator.next_steps, llm.available
+        navigator.next_steps = lambda job, page, hist, shot: calls.append(job["id"]) or {
+            "status": "continue", "progress": "", "reason": "school", "actions": [{"op": "select", "id": "e1", "value": "University of Waterloo"}], "asks": [],
+            "issue": {"summary": "School dropdown is a typeahead the rules don't open", "fields": ["School"], "widget": "typeahead",
+                      "cause": "no listbox until typing", "rule_fix": "type, then pick the option"}}
+        llm.available = lambda: True
+        try:
+            out = server.navigate(server.NavIn(job_id="gh", page=page))
+            assert calls == ["gh"] and out["actions"] and "issue" not in out
+            again = server.navigate(server.NavIn(job_id="gh", page=page))     # its one look is used: no Claude call
+            assert calls == ["gh"] and again["status"] == "needs_you" and again["recorded"]
+            server.navigate(server.NavIn(job_id="ic", page=page))             # other systems: never a look
+            assert calls == ["gh"]
+            server.navigate(server.NavIn(job_id="wd", page=page, record_only=True))
+            assert calls == ["gh"]
+        finally:
+            navigator.next_steps, llm.available = real_nav, real_avail
+        with db.conn() as c:
+            rows = c.execute("SELECT job_id, source, summary FROM issues ORDER BY id").fetchall()
+        assert [(r[0], r[1]) for r in rows] == [("gh", "claude"), ("gh", "rules"), ("ic", "rules"), ("wd", "rules")]
+        assert "typeahead" in rows[0][2] and "1 required field(s) still empty" in rows[1][2]
+        from agent import fixer
+        assert fixer.report(1)["summary"]["issues_recorded"] == 4    # kept for the nightly fixer, whatever happens to the job
+    finally:
+        db.DATA, server.DATA = real
+
+
+def test_support_fill_and_2031():
+    """Support's fill: rules only (no Claude even with written answers on), nothing queued; the
+    2031 variant answers graduation questions with 2031."""
+    import tempfile
+    from agent import server
+    tmp = pathlib.Path(tempfile.mkdtemp())
+    real = db.DATA
+    db.DATA = tmp
+    try:
+        fields = [{"key": "a", "label": "First name", "type": "text", "required": True},
+                  {"key": "b", "label": "Why do you want to work here?", "type": "textarea", "required": True},
+                  {"key": "c", "label": "Expected graduation year", "type": "text", "required": True}]
+        out = server.plan(server.PlanIn(job_id="m-x", url="https://careers.example.com/apply", fields=fields, support=True, variant="2031"))
+        by = {s["key"]: s for s in out["plan"]}
+        assert by["a"]["value"] == "Ali" and by["c"]["value"] == "2031" and by["b"]["action"] == "ask"
+        with db.conn() as c:
+            assert not c.execute("SELECT 1 FROM jobs").fetchone() and not c.execute("SELECT 1 FROM questions").fetchone()
+        assert build_plan([fields[2]], US_JOB)[0]["value"] == str(__import__("agent.config").config.profile()["education"]["graduation_year"])
+    finally:
+        db.DATA = real
+    from agent import support
+    assert "{Expected 2031}" in tailor.variant_tex("2031") and "{Expected 2031}" not in tailor.variant_tex("regular")
+    ents = support.entries("2031")
+    assert any(e["name"] == "University of Waterloo" and e["end"] == "April 2031" for e in ents)
+    assert any(e["section"] == "Projects" for e in ents) and all(e["bullets"] for e in ents)
+    assert not any("\\" in b for e in ents for b in e["bullets"])    # no LaTeX left in what you paste
+
+
 if __name__ == "__main__":
     for name, fn in list(globals().items()):
         if name.startswith("test_"):

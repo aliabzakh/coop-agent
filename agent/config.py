@@ -23,6 +23,34 @@ def targets():
     return _load("targets.yaml")
 
 
+BLENDED_ATS = ["greenhouse", "lever", "ashby", "workday"]
+LOOKS = {"greenhouse": 1, "lever": 1, "ashby": 1, "workday": 3}
+
+
+def claude_settings():
+    """targets.yaml -> claude: when Claude is called (see the comments there)."""
+    c = targets().get("claude") or {}
+    return {"looks": {**LOOKS, **{str(k).lower(): int(v) for k, v in (c.get("looks") or {}).items()}},
+            "look_tries_fix": bool(c.get("look_tries_fix", True)),
+            "written_answers": bool(c.get("written_answers", False)),
+            "self_answer": bool(c.get("self_answer", False))}
+
+
+def blended_ats():
+    return [str(a).lower() for a in (targets().get("blended_ats") or BLENDED_ATS)]
+
+
+def looks_for(ats):
+    """Claude looks allowed on one job, in total. Only Blended's hiring systems get any."""
+    ats = (ats or "").lower()
+    return claude_settings()["looks"].get(ats, 0) if ats in blended_ats() else 0
+
+
+def resume_variant():
+    v = str((targets().get("resume") or {}).get("variant", "regular")).strip().lower()
+    return "2031" if v == "2031" else "regular"
+
+
 BLOCK_NOTE = "# Companies you blocked from the dashboard (exact names, any case). Delete a line to unblock.\n"
 
 

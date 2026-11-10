@@ -16,11 +16,12 @@ button.p{background:var(--acc);border-color:var(--acc);color:#fff}
 <h1>Co-op Agent</h1>
 <label>Pairing token (printed by <code>python -m agent serve</code>)</label><input id="token" type="password">
 <label>Mode</label>
-<select id="mode"><option value="review">Review — fill, I press Submit</option><option value="auto">Auto — submit on Greenhouse / Lever / Ashby</option></select>
+<select id="mode"><option value="blended">Blended — Greenhouse, Lever, Ashby sent; Workday filled for me</option><option value="support">Support — I apply myself; button on job pages</option></select>
+<div id="modeHint" style="color:var(--mute);font-size:11px;margin-top:4px"></div>
 <label>When</label>
 <select id="away"><option value="0">Any time (in a window behind yours)</option><option value="5">Only while I'm away (5 min idle)</option><option value="15">Only while I'm away (15 min idle)</option></select>
 <div class="row"><button id="start" class="p">Start</button><button id="stop">Stop</button></div>
-<div class="row"><button id="add" title="Put the job on this tab at the front of the queue">Add this job</button><button id="fill">Fill this page</button></div>
+<div class="row"><button id="add" title="Put the job on this tab at the front of the queue">Add this job</button><button id="fill" title="Fill the easy fields on this tab from your profile and saved answers (no Claude)">Fill this page</button></div>
 <div class="row"><button id="ww" title="Read the Employer-Student Direct postings for your program and work term from WaterlooWorks (you must be signed in there)">WaterlooWorks postings</button></div>
 <div class="row"><button id="letter" title="Draft a cover letter for the posting on this tab (it isn't queued)">Cover letter</button><button id="win" title="Bring the agent's own window forward">Agent window</button><button id="dash">Dashboard</button></div>
 <div id="now">…</div><div id="st">…</div>

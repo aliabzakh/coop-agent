@@ -46,6 +46,13 @@ CREATE TABLE IF NOT EXISTS accounts (
 CREATE TABLE IF NOT EXISTS learned (
   scope TEXT, key TEXT, label TEXT, value TEXT, jobs TEXT, updated INTEGER, PRIMARY KEY (scope, key)
 );
+-- What the rules couldn't do on a page, for the nightly fixer: written by Claude's look (source
+-- 'claude') or, when no look was left, from the page as it was (source 'rules'). Kept whatever
+-- happens to the job afterwards, including when you finish the form yourself.
+CREATE TABLE IF NOT EXISTS issues (
+  id INTEGER PRIMARY KEY AUTOINCREMENT, job_id TEXT, company TEXT, ats TEXT, url TEXT, page_title TEXT,
+  source TEXT, summary TEXT, detail TEXT, screenshot TEXT, created INTEGER, fixed INTEGER DEFAULT 0
+);
 -- Tabs waiting for you (Ready to submit / Needs you), so they can be put back after Chrome restarts.
 CREATE TABLE IF NOT EXISTS tabs (
   job_id TEXT PRIMARY KEY, kind TEXT, note TEXT, url TEXT, since INTEGER, updated INTEGER, open INTEGER DEFAULT 1
@@ -64,6 +71,7 @@ _COLUMNS = [
     ("jobs", "deadline", "INTEGER"),                # application deadline (WaterlooWorks postings have one)
     ("jobs", "level", "TEXT"),                      # WaterlooWorks: Junior / Intermediate / Senior
     ("jobs", "resume_url", "TEXT"),                 # the page the form was on when its tab was closed ("Open" goes back there)
+    ("jobs", "looks", "INTEGER DEFAULT 0"),         # Claude looks used on this job so far (capped by claude.looks)
 ]
 
 

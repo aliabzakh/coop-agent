@@ -17,7 +17,7 @@ import shutil
 import subprocess
 
 from . import llm
-from .config import DATA, MODEL_FAST, ROOT, profile, targets
+from .config import DATA, MODEL_FAST, ROOT, profile, resume_variant, targets
 
 MASTER = ROOT / "resume" / "master.tex"
 FIXED_SECTIONS = {"Education", "Skills"}
@@ -232,11 +232,23 @@ def upload_name():
     return f"{p['first']}_{p['last']}_Resume.pdf"
 
 
-def master_pdf():
-    out = DATA / "resumes" / "_master"
+VARIANTS = {"regular": "Your résumé as written (graduating 2030)", "2031": "Same résumé, graduating 2031"}
+
+
+def variant_tex(variant="regular"):
+    """master.tex, or the 2031 copy: only the education line's "Expected 20xx" changes."""
+    tex = MASTER.read_text()
+    if variant == "2031":
+        tex = re.sub(r"\{Expected \d{4}\}", "{Expected 2031}", tex)
+    return tex
+
+
+def master_pdf(variant=None):
+    variant = variant or resume_variant()
+    out = DATA / "resumes" / ("_master" if variant == "regular" else f"_master_{variant}")
     pdf = out / "resume.pdf"
     if not pdf.exists() or pdf.stat().st_mtime < MASTER.stat().st_mtime:
-        compile_pdf(MASTER.read_text(), out)
+        compile_pdf(variant_tex(variant), out)
     return pdf
 
 

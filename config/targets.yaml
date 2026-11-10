@@ -80,6 +80,8 @@ boost_keywords:                             # added to score when in the job tit
 resume:
   tailor: false             # false = every job gets resume/master.tex as written ("Tailor résumé" in the
                             # dashboard makes a reordered copy for one job). true = Claude reorders it for every job.
+  variant: regular          # regular = résumé and forms say you graduate in 2030 (profile.yaml); "2031" = both say
+                            # 2031. The Support page and the on-page button can pick either for one form.
 
 cover_letter:
   words: 250                # length budget for the whole letter (opening + library paragraphs + closing)
@@ -100,9 +102,28 @@ caps:
 
 pacing_seconds: [60, 150] # pause between applications (rate-limit friendly)
 
-# ATSs where the agent may click Submit itself in auto mode. Everything else
-# (Workday, iCIMS, ...) gets "assist": filled as far as possible, then handed to you.
+# Blended mode (the extension popup's Mode). The queue only hands out jobs on these hiring
+# systems; every other job is listed on the dashboard's Support page for you to apply to yourself.
+blended_ats: ["greenhouse", "lever", "ashby", "workday"]
+# Of those, where the extension presses the final Submit itself. The rest (Workday) are filled up
+# to Submit and wait for you under "Ready to submit".
 auto_submit_ats: ["greenhouse", "lever", "ashby"]
+
+# When Claude is called. Filling is done by rules; Claude writes cover letters, and looks at a page
+# only to put on record what the rules couldn't do (for the nightly fixer), trying a fix in the
+# same call. Every look is saved in data/agent.db -> issues, even if you then finish the form yourself.
+claude:
+  looks:                  # looks per job, in total (retries and hand-backs included); other systems get 0
+    greenhouse: 1
+    lever: 1
+    ashby: 1
+    workday: 3
+  look_tries_fix: true    # false = a look only records the problem; true = it also tries a fix (same call, same cost)
+  written_answers: false  # true = Claude writes open-ended answers ("Why us?") while filling; false = they wait for you
+  self_answer: false      # true = Claude also works through the question bank in the background every 15 min
+
+support:
+  claude_project: "https://claude.ai/project/01a1c675-47e2-7404-ab09-194aa3962fb3"   # "Ask Claude" opens chats here
 
 # When the agent may start a job. "Only while I'm away" is a switch in the extension's popup;
 # here you can also limit it to certain hours. A job already under way always finishes.
@@ -118,13 +139,9 @@ accounts:
   create: true         # false = never sign in or create accounts; those jobs wait for you
   other_sites: false   # true = also on career sites that aren't a known hiring system (company-built ones)
 
-# Claude looks at each page after the rule-based fill and works out what's left: finding the
-# form, "Next" pages, odd widgets, fixing errors. Jobs it gets to the final Submit (or that need
-# you) wait as tabs in the agent's window, grouped "Ready to submit" / "Needs you", while it
-# moves on to the next job.
+# Jobs filled to the final Submit (or that need you) wait under "Ready to submit" / "Stuck" while the
+# agent moves on to the next job. (How often Claude may look at a page is claude.looks above.)
 navigator:
-  max_turns: 3       # Claude looks per page of the form, at most (each look is one API call)
-  max_total_turns: 30  # safety cap for the whole job, so a page that keeps reloading can't loop forever
   park_limit: 20     # pause the queue when this many jobs are waiting for you
   keep_tabs: false   # false = a filled form's tab is closed and saved; "Open" in the dashboard brings it
                      # back, filled again, in your window. true = keep every waiting tab open in the agent's window.

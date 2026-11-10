@@ -20,7 +20,7 @@ import threading
 import yaml
 
 from . import answers, db, llm
-from .config import MODEL_SMART, profile
+from .config import MODEL_SMART, claude_settings, profile
 
 BATCH = 20
 
@@ -271,7 +271,8 @@ def worker():
     while True:
         _wake.wait(timeout=15 * 60)
         _wake.clear()
-        if not llm.available() or not _lock.acquire(blocking=False):
+        # Off unless targets.yaml -> claude.self_answer is true; "Let Claude answer" in the dashboard still works.
+        if not llm.available() or not claude_settings()["self_answer"] or not _lock.acquire(blocking=False):
             continue
         try:
             run(log=lambda m: print("self-answer:", m.strip()))
