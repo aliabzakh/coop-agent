@@ -17,4 +17,9 @@ w.eval(fs.readFileSync(ROOT+'/extension/content.js','utf8'));
   for(const f of Object.values(R)){ const el=f.els[0];
     let v= f.type==='radio'||f.type==='checkbox'&&f.options? f.els.filter(e=>e.checked).map(e=>e.value).join(','): f.type==='checkbox'? el.checked : f.type==='select'? el.options[el.selectedIndex]?.text : f.type==='buttons'? '(clicked: '+(f.els.find(b=>b.__clicked)?.textContent||'?')+')' : el.value;
     console.log('  ',(f.label||'').slice(0,58).padEnd(60), String(v).slice(0,40).padEnd(42), results[f.key]); }
+  // a react-select (Greenhouse) keeps its pick beside the search box, not in it: it must read back as chosen
+  const shirt=Object.values(R).find(f=>f.label==='Team shirt size');
+  const snap=w.__caTest.snapshot().elements.find(e=>e.label==='Team shirt size');
+  if(!shirt||w.__caTest.valueOf(shirt)!=='Medium'||!w.__caTest.fieldFilled(shirt)||snap?.value!=='Medium'){ console.error('FAIL: react-select pick not read back', shirt&&w.__caTest.valueOf(shirt), snap?.value); process.exit(1); }
+  console.log('\nok: react-select pick read back');
 })();

@@ -114,9 +114,15 @@
   // Workday keep the pick in a separate element and leave the search box itself empty.
   function comboValue(el) {
     if (el.value && el.value.trim()) return el.value.trim();
-    const c = el.closest(".select__control, [class*='control' i], [class*='container' i], [data-automation-id*='multiselect' i]") || containerOf(el);
-    const shown = c?.querySelector(".select__single-value, [class*='singleValue' i], [class*='single-value' i], [class*='multiValue' i], [class*='multi-value' i], [data-automation-id='selectedItem'], [data-automation-id='promptOption']");
-    return text(shown);
+    // The nearest "container" is react-select's own wrapper around the search box (select__input-container),
+    // which never holds the pick: look in the control first, then wider.
+    const SHOWN = ".select__single-value, [class*='singleValue' i], [class*='single-value' i], [class*='multiValue' i], [class*='multi-value' i], [data-automation-id='selectedItem'], [data-automation-id='promptOption']";
+    for (const c of [el.closest(".select__control, [data-automation-id*='multiselect' i]"), el.closest("[class*='control' i]"),
+      el.closest("[class*='container' i]:not([class*='input-container' i])"), containerOf(el)]) {
+      const t = text(c?.querySelector(SHOWN));
+      if (t) return t;
+    }
+    return "";
   }
   async function comboOptions(el) {
     await openCombo(el);
@@ -655,7 +661,7 @@
       } else if (tag === "TEXTAREA" || el.isContentEditable || (tag === "INPUT" && !["radio", "checkbox", "file", "submit", "button", "image", "reset"].includes(type))) {
         const combo = isCombo(el);
         add(el, { kind: combo ? "combobox" : tag === "TEXTAREA" ? "textarea" : "text" + (type && type !== "text" ? ":" + type : ""),
-          label: cleanLabel(labelFor(el)), value: (el.value ?? text(el)).slice(0, 300), required: isRequired(el, labelFor(el)) || undefined,
+          label: cleanLabel(labelFor(el)), value: ((combo ? comboValue(el) : el.value) ?? text(el)).slice(0, 300), required: isRequired(el, labelFor(el)) || undefined,
           placeholder: el.placeholder || undefined, maxlength: el.maxLength > 0 ? el.maxLength : undefined, error: err });
       } else if (type === "radio" || type === "checkbox" || role === "radio" || role === "checkbox") {
         const group = type === "radio" || role === "radio" ? text(el.closest("fieldset")?.querySelector("legend")) || cleanLabel(labelFor(el.closest("fieldset") || el)) : undefined;
