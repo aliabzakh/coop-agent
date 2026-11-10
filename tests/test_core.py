@@ -179,6 +179,39 @@ def test_block_and_delete():
         db.DATA = real_data
 
 
+def test_work_history_fields():
+    from agent import history
+    f = lambda key, label, hint="", type_="text", **kw: {"key": key, "label": label, "hint": hint, "type": type_, "required": True, **kw}
+    fields = [
+        f("a", "Job Title", "workExperience-12--jobTitle"), f("b", "Company", "workExperience-12--companyName"),
+        f("c", "Location", "workExperience-12--location"), f("d", "I currently work here", "workExperience-12--currentlyWorkHere", "checkbox"),
+        f("e", "From Month", "workExperience-12--startDate-dateSectionMonth-input"), f("g", "From Year", "workExperience-12--startDate-dateSectionYear-input"),
+        f("h", "To Month", "workExperience-12--endDate-dateSectionMonth-input"), f("i", "To Year", "workExperience-12--endDate-dateSectionYear-input"),
+        f("j", "Role Description", "workExperience-12--roleDescription", "textarea"),
+        f("k", "Job Title", "workExperience-40--jobTitle"), f("l", "Company", "workExperience-40--companyName"),
+        f("m", "School or University", "education-7--schoolName", "prompt"), f("n", "Degree", "education-7--degree", "listbox", options=["Select One", "Associate's Degree", "Bachelor's Degree", "PhD"]),
+        f("o", "Field of Study", "education-7--fieldOfStudy", "prompt"), f("q", "To (Actual or Expected)", "education-7--lastYearAttended-dateSectionYear-input"),
+        f("r", "City", "address--city"), f("s", "Phone Number", "phoneNumber--phoneNumber"), f("t", "Country Phone Code", "phoneNumber--countryPhoneCode", "prompt"),
+        f("u", "Phone Extension", "phoneNumber--extension"), f("v", "How Did You Hear About Us?", "source--source", "prompt"),
+    ]
+    fields[-2]["required"] = False
+    assert history.assign_entries(fields)["k"] == ("work", 2)        # a repeated label starts the next job
+    plan = {s["key"]: s for s in build_plan(fields, CA_JOB)}
+    v = lambda k: plan[k]["value"]
+    assert v("a").startswith("Intern") and v("b") == "Northwind Credit Union" and v("c") == "Halifax, NS"
+    assert plan["d"] == {**plan["d"], "action": "check", "value": False}
+    assert (v("e"), v("g"), v("h"), v("i")) == ("07", "2025", "08", "2025")
+    assert "pipeline" in v("j") and plan["j"]["source"] == "your work history"
+    assert v("l") == "Lakeview Secondary School"
+    assert v("m") == "University of Waterloo" and v("n") == "Bachelor's Degree" and v("o") == "Software Engineering" and v("q") == "2030"
+    assert v("r") == "Waterloo"                                       # outside a job block: where you live
+    assert v("s") == "825-555-0142" and v("t") == "canada" and "Canada (+1)" in plan["t"]["alts"]
+    assert "u" not in plan and "Job Boards" in plan["v"]["alts"]
+    # a date typed as one box follows its placeholder
+    one = {"key": "z", "label": "Start Date", "section": "Employment History", "type": "text", "placeholder": "MM/DD/YYYY", "required": True}
+    assert build_plan([{"key": "y", "label": "Employer", "section": "Employment History", "type": "text", "required": True}, one], CA_JOB)[1]["value"] == "07/01/2025"
+
+
 def test_regions():
     assert countries(["NYC"]) == {"United States"} and countries(["London, ON"]) == {"Canada"}
     assert countries(["London, UK"]) == {"Europe"} and countries(["Amsterdam, NL"]) == {"Europe"}

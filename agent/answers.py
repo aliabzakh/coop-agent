@@ -9,7 +9,7 @@ import re
 
 import yaml
 
-from . import db, llm
+from . import db, history, llm
 from .config import MODEL_SMART, ROOT, profile
 from .score import countries
 
@@ -169,6 +169,7 @@ def rules(p):
         (L(r"e-?mail"), lambda f, j: c["email"]),
         (L(r"phone (type|device)|device type"), lambda f, j: choose("mobile", f.get("options")) or "Mobile"),
         (L(r"country (phone )?code"), lambda f, j: choose("canada", f.get("options")) or "+1"),
+        (L(r"(phone|tel\w*) ext|\bextension\b"), lambda f, j: None),      # you have no extension: leave it empty
         (L(r"phone|mobile|cell"), lambda f, j: c["phone"]),
         (L(r"linkedin"), lambda f, j: c["linkedin"]),
         (L(r"github"), lambda f, j: c["github"]),
@@ -244,11 +245,13 @@ def _finish(field, value, source):
         return {"key": field["key"], "action": "upload", "value": value, "source": source}
     if value is None or value == "":
         return None
-    if t in ("select", "radio", "combobox", "buttons", "checkbox"):
+    # "listbox" is a button that opens a list (Workday's dropdowns); "prompt" is a search box that
+    # offers matches as you type (Workday's school / source pickers): its options aren't known up front.
+    if t in ("select", "radio", "combobox", "buttons", "checkbox", "listbox", "prompt"):
         if t == "checkbox" and not opts:          # a single tick box
             return {"key": field["key"], "action": "check", "value": _n(value) in ("yes", "true", "1"), "source": source}
         picked = choose(value, opts) if opts else value
-        if picked is None and t != "combobox":
+        if picked is None and t not in ("combobox", "prompt"):
             return None
         return {"key": field["key"], "action": "select", "value": picked or value, "source": source}
     return {"key": field["key"], "action": "fill", "value": str(value), "source": source}
@@ -266,14 +269,25 @@ def build_plan(fields, job, page_text=""):
     fixed = [(re.compile(k, re.I), v) for k, v in (p.get("fixed_answers") or {}).items()]
     plan, todo = [], []
     for f in fields:
-        label = (f.get("label") or f.get("name") or "").strip()
-        f["label"] = label
+        f["label"] = (f.get("label") or f.get("name") or "").strip()
+    entries = history.assign_entries(fields)       # fields inside a "Work Experience 2" / "Education 1" block
+    for f in fields:
+        label = f["label"]
         step = None
         for rx, v in fixed:
             if rx.search(label):
                 step = _finish(f, v, "fixed answer")
                 break
-        if step is None:
+        in_entry = entries.get(f["key"])
+        if step is None and in_entry:
+            v, alts = history.value(f, in_entry, p)
+            if v is not None:
+                step = _finish(f, v, "your work history" if in_entry[0] == "work" else "your education")
+                if step and alts:
+                    step["alts"] = [a for a in alts if a]
+        # A job's own "Location" / "City" must never get where you live now.
+        blocked = bool(in_entry and in_entry[0] == "work" and re.search(r"location|city|country|state|province|title|compan", label, re.I))
+        if step is None and not blocked:
             for rx, fn in table:
                 if rx.search(label):
                     try:
@@ -301,6 +315,20 @@ def build_plan(fields, job, page_text=""):
             plan.append(step)
         else:
             todo.append(f)
+
+    # A form with its own country-code box wants the number without "+1" (Workday rejects it otherwise).
+    by_key = {f["key"]: f for f in fields}
+    if any(re.search(r"country (phone )?code|phone country|dial(ling)? code", f["label"], re.I) for f in fields):
+        for s in plan:
+            if s.get("value") == p["contact"]["phone"] and s["action"] == "fill":
+                s["value"] = re.sub(r"^\+?1[\s.-]*", "", p["contact"]["phone"]).strip()
+    for s in plan:      # search boxes get other spellings to try when the first finds nothing
+        f = by_key[s["key"]]
+        if f["type"] == "prompt" and not s.get("alts"):
+            if re.search(r"how did you (first )?(hear|find|learn)|source", f["label"], re.I):
+                s["alts"] = ["Job Board", "Job Boards", "Other", "Online", "Internet", "Website"]
+            elif re.search(r"country (phone )?code", f["label"], re.I):
+                s["alts"] = ["Canada (+1)", "Canada", "+1"]
 
     # GitHub stands in for "website / portfolio" only when the form has no GitHub field of its own;
     # otherwise an optional website field is left blank instead of repeating the same link.
