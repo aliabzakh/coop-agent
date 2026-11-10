@@ -5,12 +5,13 @@ const ROOT = require("path").resolve(__dirname, "..");
 const dom = new JSDOM(`<!doctype html><body><form>
  <div class="field"><label for="fn">First name</label><input id="fn"></div>
  <div class="field"><label for="cv">Resume</label><input id="cv" type="file"></div>
+ <fieldset class="field"><legend>Are you over 18?</legend><label><input type="radio" name="age" value="1" id="ageY"> Yes</label><label><input type="radio" name="age" value="0"> No</label></fieldset>
  <div class="field"><label id="sl" for="sch">School</label><input id="sch" role="combobox" class="select__input" aria-controls="lb" aria-labelledby="sl">
    <div class="select__single-value"></div><div id="lb" role="listbox"><div role="option">University of Waterloo</div><div role="option">Other</div></div></div>
 </form></body>`, { runScripts: "outside-only", pretendToBeVisual: true });
 const w = dom.window; w.__caNoLayout = true; w.CSS = { escape: (s) => s.replace(/([^\w-])/g, "\\$1") };
 let uploads = 0, typed = 0;
-const VAL = { "First name": "Ali", Resume: "__RESUME__", School: "University of Waterloo", "Are you a returning applicant?": "No" };
+const VAL = { "Are you over 18?": "Yes", "First name": "Ali", Resume: "__RESUME__", School: "University of Waterloo", "Are you a returning applicant?": "No" };
 w.chrome = { runtime: { id: "x", onMessage: { addListener() {} }, sendMessage: (m, cb) => {
   if (m.type === "file") { uploads++; return cb({ b64: "JVBERg==" }); }
   if (m.type === "api" && m.path === "/api/plan") return cb({ plan: m.body.fields.filter((f) => VAL[f.label]).map((f) => ({ key: f.key, label: f.label,
@@ -27,6 +28,7 @@ d.getElementById("cv").addEventListener("change", (e) => { const n = e.target.fi
 (async () => {
   const ctx = {};
   await w.__caTest.fillByRules({ id: "t" }, ctx);
+  assert.equal(d.getElementById("ageY").checked, true, "a radio with a value attribute still gets picked");
   d.getElementById("fn").value = "Ali (edited by you)";
   d.querySelector("form").insertAdjacentHTML("beforeend", `<div class="field"><label for="ra">Are you a returning applicant?</label><select id="ra"><option></option><option>Yes</option><option>No</option></select></div>`);
   const typedBefore = typed;

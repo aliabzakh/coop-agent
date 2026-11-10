@@ -607,7 +607,8 @@
   // ctx comes from the background worker and survives page loads: {turns, budget, history, autoSubmit, asks, plan}
   const hasValue = (e) => e.tagName === "SELECT"
     ? e.selectedIndex > 0 && !/^(select|choose|please select|--)/i.test(text(e.options[e.selectedIndex]))
-    : !!(e.checked || (e.value && e.value.trim()) || e.files?.length || (isCombo(e) && comboValue(e)));
+    : e.type === "radio" || e.type === "checkbox" ? !!e.checked       // their value="" attribute says nothing about being ticked
+    : !!((e.value && e.value.trim()) || e.files?.length || (isCombo(e) && comboValue(e)));
   // A file slot that already shows a file the site kept (most ATSs move it into their own list
   // and empty the input), so it's never uploaded twice.
   const hasFile = (el) => !!el.files?.length || /[\w)-]\.(pdf|docx?)\b/i.test(text(containerOf(el)));
