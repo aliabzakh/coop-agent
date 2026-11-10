@@ -154,6 +154,22 @@ def code(body: CodeIn):
     return {"code": gmail_codes.wait_for_code(body.since, job.get("company", ""), timeout=min(body.timeout, 25))}
 
 
+class LearnIn(BaseModel):
+    job_id: str
+    host: str = ""
+    fields: list[dict]
+
+
+@app.post("/api/learn", dependencies=[Depends(auth)])
+def learn_values(body: LearnIn):
+    """What a page's fields ended up holding: kept for this job, and learned across jobs."""
+    from . import learn
+    job = db.get_job(body.job_id)
+    if not job:
+        return {"kept_for_job": 0, "rules": 0}
+    return learn.record(job, body.host, body.fields)
+
+
 @app.get("/api/prep", dependencies=[Depends(auth)])
 def prep():
     """How many jobs and schools the profile lists (the filler presses "Add" that many times)."""
@@ -635,6 +651,7 @@ def catalog_delete(body: CatalogDeleteIn):
         n = c.execute("DELETE FROM question_catalog WHERE key=?", (body.key,)).rowcount
         if body.forget_answer:
             n += c.execute("DELETE FROM answer_bank WHERE key=?", (body.key,)).rowcount
+            n += c.execute("DELETE FROM learned WHERE key=?", (body.key,)).rowcount
     return {"ok": True, "deleted": n}
 
 
@@ -643,8 +660,9 @@ def bank_forget(body: CatalogDeleteIn):
     """Forget your saved answer but keep the question in the bank."""
     with db.conn() as c:
         c.execute("DELETE FROM answer_bank WHERE key=?", (body.key,))
+        c.execute("DELETE FROM learned WHERE key=?", (body.key,))
         c.execute("UPDATE question_catalog SET handled_by='needs you', sample_answer=NULL, claude_at=NULL WHERE key=? "
-                  "AND handled_by IN ('your saved answer', 'Claude (from your profile)')", (body.key,))
+                  "AND handled_by IN ('your saved answer', 'Claude (from your profile)', 'learned from earlier forms')", (body.key,))
     return {"ok": True}
 
 

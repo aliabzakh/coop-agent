@@ -16,6 +16,8 @@ from agent import db, llm
 llm.available = lambda: False
 db.bank_get = lambda label: None
 db.job_answer_get = lambda job_id, label: None
+from agent import learn
+learn.get = lambda job, label: None
 from agent.answers import build_plan
 print(json.dumps(build_plan(json.load(open(${JSON.stringify(TMP)})), {"id": "t", "title": "AI Intern", "company": "Acme", "locations": ["Chicago, IL"]})))`]).toString());
 }
@@ -180,6 +182,11 @@ const PAGE3 = step(3, "Review") + `<div data-automation-id="applyFlowReviewPage"
   assert.equal(log.parked.kind, "ready");
   assert.equal(log.navigate, 0, "no Claude look was needed");
   assert.equal(log.uploads, 1);
+  // what each page held was reported before leaving it: Claude's or your values are marked as not the rules' own
+  const told = log.messages.filter((m) => m.type === "api" && m.path === "/api/learn").flatMap((m) => m.body.fields);
+  const src = told.find((f) => f.label === "How Did You Hear About Us?");
+  assert.ok(src && src.value === "Other" && src.same === false, "the pick that differs from the rule's first choice is reported");
+  assert.ok(told.find((f) => f.label === "First Name").same === true && !told.some((f) => /password/i.test(f.label)));
   assert.ok(!seen.submitted, "Submit is never pressed");
   console.log("ok: Workday form filled across 3 steps by rules alone (0 Claude looks), left at Submit");
 

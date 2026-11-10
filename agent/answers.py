@@ -9,7 +9,7 @@ import re
 
 import yaml
 
-from . import db, history, llm
+from . import db, history, learn, llm
 from .config import MODEL_SMART, ROOT, profile
 from .score import countries
 
@@ -285,6 +285,10 @@ def build_plan(fields, job, page_text=""):
                 step = _finish(f, v, "your work history" if in_entry[0] == "work" else "your education")
                 if step and alts:
                     step["alts"] = [a for a in alts if a]
+        if step is None and not in_entry:
+            mine = db.job_answer_get(job.get("id"), label)       # what this job's form held last time (yours, or Claude's)
+            if mine is not None:
+                step = _finish(f, mine, "answer for this job")
         # A job's own "Location" / "City" must never get where you live now.
         blocked = bool(in_entry and in_entry[0] == "work" and re.search(r"location|city|country|state|province|title|compan", label, re.I))
         if step is None and not blocked:
@@ -296,13 +300,13 @@ def build_plan(fields, job, page_text=""):
                         step = None
                     break
         if step is None:
-            mine = db.job_answer_get(job.get("id"), label)       # written for this job's form
-            if mine is not None:
-                step = _finish(f, mine, "answer for this job")
-        if step is None:
             saved = db.bank_get(label)
             if saved is not None:
                 step = _finish(f, saved, "Claude's saved answer" if db.bank_source(label) == "claude" else "your saved answer")
+        if step is None and not in_entry:
+            seen = learn.get(job, label)                         # the same pick on two earlier forms of this hiring system
+            if seen is not None:
+                step = _finish(f, seen, "learned from earlier forms")
         if step is None and f["type"] == "file" and re.search(r"resume|cv", label, re.I):
             step = _finish(f, "__RESUME__", "profile")
         # A file input labelled only "Attach" / "Upload" / "Drop files here" is the résumé slot

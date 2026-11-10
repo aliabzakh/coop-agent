@@ -8,13 +8,14 @@ from agent.answers import build_plan, choose
 from agent.config import targets
 from agent.gmail_codes import extract_code
 from agent.score import countries, evaluate, needs_review, page_blockers
-from agent import db, llm, scrape, selfanswer, sources
+from agent import db, learn, llm, scrape, selfanswer, sources
 from agent import tailor
 
 # Tests use the rules alone: no Claude calls and none of your saved answers in data/agent.db.
 llm.available = lambda: False
 db.bank_get = lambda label: None
 db.job_answer_get = lambda job_id, label: None
+_learn_get, learn.get = learn.get, lambda job, label: None
 
 US_JOB = {"id": "t-us", "title": "Software Engineer Intern", "company": "Acme", "locations": ["New York, NY"]}
 CA_JOB = {"id": "t-ca", "title": "Software Engineer Intern", "company": "Acme", "locations": ["Toronto, ON"]}
@@ -252,6 +253,35 @@ def test_vault():
         assert host not in chain and not vault._row(host)
     finally:
         db.DATA, vault.keychain_get, vault.keychain_set, vault.keychain_delete = real
+
+
+def test_learning():
+    import tempfile
+    real = (db.DATA, db.job_answer_get, learn.get)
+    db.DATA = pathlib.Path(tempfile.mkdtemp())
+    try:
+        with db.conn() as c:
+            for j in ("w1", "w2", "g1"):
+                c.execute("INSERT INTO jobs(id,company,title,ats,url) VALUES(?,?,?,?,?)", (j, "Co " + j, "Intern", "workday" if j[0] == "w" else "greenhouse", "https://x/" + j))
+        w1, w2, g1 = db.get_job("w1"), db.get_job("w2"), db.get_job("g1")
+        seen = lambda **kw: {"type": "prompt", "planned": None, "same": False, **kw}
+        hear = seen(label="How Did You Hear About Us?", value="Career Websites")
+        learn.record(w1, "", [hear, seen(label="First Name", type="text", value="Ali", planned="profile", same=True),          # a rule's own value: not kept
+                              seen(label="Gender", type="listbox", value="Male"), seen(label="Password", type="text", value="hunter2"),
+                              seen(label="Why us?", type="textarea", value="Because " * 30),
+                              seen(label="Job Title", hint="workExperience-1--jobTitle", type="text", value="Intern")])
+        with db.conn() as c:
+            kept = {r["label"] for r in c.execute("SELECT label FROM job_answers WHERE job_id='w1'")}
+        assert kept == {"How Did You Hear About Us?", "Gender", "Why us?"}          # no password, no rule value, no work-history field
+        assert _learn_get(w2, "How Did You Hear About Us?") is None                # one sighting is never a rule
+        learn.record(w2, "", [hear, seen(label="Gender", type="listbox", value="Male"), seen(label="Why us?", type="textarea", value="Because " * 30)])
+        assert _learn_get(w1, "How Did You Hear About Us?") == "Career Websites"   # two jobs agreed
+        assert _learn_get(g1, "How Did You Hear About Us?") is None                # ...on Workday only
+        assert _learn_get(w1, "Gender") is None and _learn_get(w1, "Why us?") is None   # your profile's call / long text
+        learn.record(w1, "", [seen(label="How Did You Hear About Us?", value="LinkedIn")])
+        assert _learn_get(w2, "How Did You Hear About Us?") is None                # a different pick starts the count again
+    finally:
+        db.DATA, db.job_answer_get, learn.get = real
 
 
 def test_regions():

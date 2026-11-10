@@ -41,6 +41,11 @@ CREATE TABLE IF NOT EXISTS job_answers (
 CREATE TABLE IF NOT EXISTS accounts (
   host TEXT PRIMARY KEY, email TEXT, state TEXT, note TEXT, created INTEGER, updated INTEGER
 );
+-- A value seen on forms of one hiring system (scope = "workday", or a host for company-built
+-- sites). It becomes a rule once two different jobs agreed on it. See agent/learn.py.
+CREATE TABLE IF NOT EXISTS learned (
+  scope TEXT, key TEXT, label TEXT, value TEXT, jobs TEXT, updated INTEGER, PRIMARY KEY (scope, key)
+);
 -- Tabs waiting for you (Ready to submit / Needs you), so they can be put back after Chrome restarts.
 CREATE TABLE IF NOT EXISTS tabs (
   job_id TEXT PRIMARY KEY, kind TEXT, note TEXT, url TEXT, since INTEGER, updated INTEGER, open INTEGER DEFAULT 1

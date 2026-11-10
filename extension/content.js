@@ -976,6 +976,40 @@
     : f.type === "file" ? hasFile(f.els[0])
     : f.els.some(hasValue);
   const fieldId = (f) => `${f.type}|${norm(f.section || "")}|${norm(f.label)}`;
+  // What a field holds right now, as a person would read it.
+  function valueOf(f) {
+    const el = f.els[0];
+    switch (f.type) {
+      case "listbox": return BLANK_PICK.test(text(el).trim()) ? "" : text(el);
+      case "prompt": return promptPills(el).join("; ");
+      case "select": return hasValue(el) ? text(el.options[el.selectedIndex]) : "";
+      case "radio": { const r = f.els.find((e) => e.checked); return r ? cleanLabel(optionLabel(r)) : ""; }
+      case "checkbox": return f.options ? f.els.filter((e) => e.checked).map((e) => cleanLabel(optionLabel(e))).join("; ") : el.checked ? "Yes" : "";
+      case "combobox": return comboValue(el);
+      case "buttons": case "file": return "";
+      default: return (el.value || "").trim();
+    }
+  }
+  // Tell the local agent what this page ended up holding, before leaving it. It keeps what the
+  // rules didn't produce themselves (Claude's picks, what you typed) so this job can be refilled
+  // later without Claude, and learns picks that repeat across jobs. Passwords are never read.
+  async function remember(job, ctx) {
+    try {
+      await collect({ withOptions: false });
+      const planned = {};
+      for (const st of ctx.plan || []) if (st.label) planned[norm(st.label)] = st;
+      const out = [];
+      for (const f of Object.values(REG)) {
+        const v = valueOf(f);
+        if (!v || !f.label || f.type === "file") continue;
+        const st = planned[norm(f.label)];
+        const byPlan = st && st.action !== "ask" && st.filled !== false;
+        const same = byPlan && (typeof st.value === "boolean" ? st.value === (v === "Yes") : norm(String(st.value)) === norm(v));
+        out.push({ label: f.label, type: f.type, value: v.slice(0, 4000), section: f.section, hint: f.hint, planned: byPlan ? st.source || "" : null, same: !!same });
+      }
+      if (out.length) await send({ type: "api", path: "/api/learn", method: "POST", body: { job_id: job.id, host: location.hostname, fields: out } });
+    } catch (_) { /* never worth stopping a job for */ }
+  }
   const MAX_TRIES = 2;
   // The rules only ever fill what's empty: a value already there (yours, the site's, or an earlier
   // pass's) is left alone, so a form never flips between values. Each field is tried at most
@@ -1130,6 +1164,7 @@
         // A page of a longer form that the rules filled completely: press Next without asking Claude.
         if (!noAdvance && (ctx.auto || 0) < 12 && await canAdvance(lastPlan)) {
           const hadPassword = pwFields().length > 0;
+          await remember(job, ctx);
           const moved = await advance(ctx);
           if (moved && hadPassword && ctx.acct && ctx.acct.inline && !ctx.acct.created) {     // the profile page with your new password went through
             ctx.acct.created = true;
@@ -1145,6 +1180,7 @@
       }
       if (ctx.turns >= ctx.budget) { verdict = { status: "needs_you", reason: `stopped after ${ctx.turns} looks without finishing` }; break; }
 
+      if (ctx.pageTurns) await remember(job, ctx);        // what Claude's last turn left on this page
       status(`Claude is looking at the page (look ${ctx.turns + 1})`);
       let page = snapshot();
       for (let k = 0; k < 2 && !page.elements.length; k++) { await sleep(2500); page = snapshot(); }   // still rendering
@@ -1182,6 +1218,7 @@
       verdict = r;
     }
 
+    await remember(job, ctx);
     if (verdict.status === "submitted") return afterSubmit(job, ctx.plan, since, 15e3);
     if (verdict.status === "not_an_application") return done("skipped", "not an application page: " + (verdict.reason || ""), ctx.plan);
     if (verdict.status === "needs_you") return park("needs_you", verdict.reason || "needs you", ctx.plan, verdict.wall || (signinWall() || accountPage() ? "signin" : ""));
@@ -1219,5 +1256,5 @@
   });
 
   // test hook
-  window.__caTest = { accountPage, accountStep, codeBoxes, pickPrompt, pickListbox, promptPills, canAdvance, advance, ensureEntries, fieldFilled, sectionOf, run, captchaBoxOnForm, submitButton, nextButton, errorsOnPage, readyByRules, pageState, isTrap, visibleChallenge, captchaSolved, signinWall, onInterstitial, fit, deepAll, collect, apply: (s, j, n) => apply(s, j, n), best, REG: () => REG, snapshot, doAction, NAV: () => NAV, fillByRules };
+  window.__caTest = { valueOf, remember, accountPage, accountStep, codeBoxes, pickPrompt, pickListbox, promptPills, canAdvance, advance, ensureEntries, fieldFilled, sectionOf, run, captchaBoxOnForm, submitButton, nextButton, errorsOnPage, readyByRules, pageState, isTrap, visibleChallenge, captchaSolved, signinWall, onInterstitial, fit, deepAll, collect, apply: (s, j, n) => apply(s, j, n), best, REG: () => REG, snapshot, doAction, NAV: () => NAV, fillByRules };
 })();
