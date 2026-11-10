@@ -129,7 +129,7 @@
   function listOptions(el) {
     const lb = el.getAttribute("aria-controls") || el.getAttribute("aria-owns");
     const root = (lb && document.getElementById(lb)) || document;
-    return [...root.querySelectorAll("[role='option'], .select__option, [id*='-option-']")].filter((o) => visible(o) && !inPills(o));
+    return deepAll("[role='option'], .select__option, [id*='-option-']", root).filter((o) => visible(o) && !inPills(o));
   }
   async function openCombo(el) {
     el.focus();
@@ -335,7 +335,7 @@
     return deepAll("input[type=file]").length ? n + 5 : n;   // the frame with a résumé upload wins
   };
   window.__caClickApply = () => {
-    const b = [...document.querySelectorAll("a, button")].find((x) => visible(x) && /^\s*(apply|apply now|apply for this (job|position|role)|i'?m interested)\s*$/i.test(text(x)));
+    const b = deepAll("a, button, [role=button]").find((x) => visible(x) && /^\s*(apply|apply now|apply (for|to) (this )?(job|position|role)( online)?|apply online|start (your )?application|i'?m interested)\s*$/i.test(text(x)));
     if (b) b.click();
     return !!b;
   };
@@ -365,20 +365,21 @@
   async function selectCombo(el, value) {
     await openCombo(el);
     await sleep(250);
-    let opts = listOptions(el);
-    let pick = best(opts, value, text);
-    if (!pick) {
-      setNative(el, value);
-      await sleep(700);
-      opts = listOptions(el);
-      pick = best(opts, value, text) || (opts.length === 1 ? opts[0] : null);
+    let pick = best(listOptions(el), value, text);
+    if (!pick) {      // a typeahead: type like a person would (no blur, which closes the list) and wait for the suggestions
+      el.focus();
+      if (el.tagName === "INPUT") typeQuiet(el, String(value)); else setNative(el, value);
+      el.dispatchEvent(new KeyboardEvent("keyup", { key: String(value).slice(-1) || "a", bubbles: true }));
+      for (let i = 0; i < 8 && !pick; i++) {
+        await sleep(400);
+        const opts = listOptions(el);
+        pick = best(opts, value, text) || (opts.length === 1 ? opts[0] : null);
+      }
     }
     if (!pick) { el.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true })); return false; }
     pick.scrollIntoView?.({ block: "nearest" });
-    pick.dispatchEvent(new MouseEvent("mousedown", { bubbles: true }));
-    pick.dispatchEvent(new MouseEvent("mouseup", { bubbles: true }));
-    pick.click();
-    await sleep(200);
+    realClick(pick);
+    await sleep(300);
     return true;
   }
 
@@ -517,16 +518,16 @@
   const SUBMIT_TEXT = /^(submit( application)?|send application|apply|submit your application|finish|complete application)$/i;
   const NEXT_TEXT = /^(next|continue|save (and|&) continue|next step|proceed|review( application)?)\b/i;
   function submitButton() {
-    const cands = [...document.querySelectorAll("button, input[type=submit], [role=button]")].filter(visible).filter((b) => !b.closest("[data-ca-ignore]"));
+    const cands = deepAll("button, input[type=submit], [role=button]").filter(visible).filter((b) => !b.closest("[data-ca-ignore]"));
     return cands.find((b) => SUBMIT_TEXT.test(text(b) || b.value || "") && !/linkedin|indeed|seek/i.test(text(b)))
       || cands.find((b) => b.type === "submit" && !/search|linkedin|next|continue/i.test(text(b) || b.value || ""));
   }
   function nextButton() {
-    return [...document.querySelectorAll("button, input[type=submit], [role=button], a")].filter(visible)
+    return deepAll("button, input[type=submit], [role=button], a").filter(visible)
       .find((b) => NEXT_TEXT.test((text(b) || b.value || "").trim()) && !b.closest("[data-ca-ignore], nav, footer"));
   }
   function errorsOnPage() {
-    return [...document.querySelectorAll("[aria-invalid='true'], [role='alert'], .error, [class*='error' i], [data-automation-id='inputAlert'], [data-automation-id='errorHeading'], [data-automation-id='errorMessage']")]
+    return deepAll("[aria-invalid='true'], [role='alert'], .error, [class*='error' i], [data-automation-id='inputAlert'], [data-automation-id='errorHeading'], [data-automation-id='errorMessage']")
       .filter((e) => visible(e) && !e.closest("[data-ca-ignore]")).map(text).filter((t) => t && t.length < 200).slice(0, 8);
   }
   function codeInputs() {
@@ -682,7 +683,7 @@
   function isFinalSubmit(el) {
     const t = (text(el) || el.value || "").trim();
     if (NEXT_TEXT.test(t) || !SUBMIT_TEXT.test(t)) return false;
-    const fields = [...document.querySelectorAll("input:not([type=hidden]), textarea, select")].filter((e) => visible(e) || e.type === "file");
+    const fields = deepAll("input:not([type=hidden]), textarea, select").filter((e) => visible(e) || e.type === "file");
     return fields.length >= 3;
   }
   function realClick(el) {
@@ -691,7 +692,7 @@
     el.click();
   }
   async function pickFromOpenList(value) {
-    const opts = [...document.querySelectorAll("[role=option], .select__option, [id*='-option-'], li[class*='option' i]")].filter((o) => visible(o) && !inPills(o));
+    const opts = deepAll("[role=option], .select__option, [id*='-option-'], li[class*='option' i]").filter((o) => visible(o) && !inPills(o));
     const o = best(opts, value, text);
     if (o) { realClick(o); return true; }
     return false;
@@ -744,7 +745,7 @@
   const pwFields = () => deepAll("input[type=password]").filter((e) => visible(e) && !isTrap(e));
   const acctScope = (el) => el.closest("form, [role=dialog], [data-automation-id='signInContent']") || el.closest("main") || document.body;
   const btnText = (b) => (text(b) || b.value || b.getAttribute("aria-label") || "").trim();
-  const clickables = (root) => [...root.querySelectorAll("button, a, [role=button], input[type=submit]")].filter(visible);
+  const clickables = (root) => deepAll("button, a, [role=button], input[type=submit]", root).filter(visible);
   const SOCIAL = /google|apple|linkedin|facebook|microsoft|github|\bsso\b|seek|indeed/i;
   const TO_SIGNIN = /^(sign ?in|log ?in|already (have|registered|a member).*|returning (user|candidate|applicant).*|have an account\??.*)$/i;
   const TO_CREATE = /^(create (an |a |your |my )?(new )?account|sign ?up|register( now)?|new (user|candidate|applicant).*|don.?t have an account\??.*|create (a |your )?(candidate )?profile)$/i;
@@ -801,11 +802,14 @@
     if (kind !== want) {
       const rx = want === "signin" ? TO_SIGNIN : TO_CREATE;
       const link = [...clickables(scope), ...clickables(document)].find((b) => rx.test(btnText(b)) && !SOCIAL.test(btnText(b)));
-      if (!link || a.switches++ > 4) return wall(want === "create" ? "sign-in page with no way to create an account" : "couldn't find the sign-in form");
-      status(want === "signin" ? "Going to the sign-in form" : "Going to Create Account");
-      realClick(link);
-      await save(); await sleep(1800);
-      return "moved";
+      const trySaved = !link && kind === "signin" && info.state === "new";     // made earlier (iCIMS makes it with the profile form): just sign in
+      if (!trySaved) {
+        if (!link || a.switches++ > 4) return wall(want === "create" ? "sign-in page with no way to create an account" : "couldn't find the sign-in form");
+        status(want === "signin" ? "Going to the sign-in form" : "Going to Create Account");
+        realClick(link);
+        await save(); await sleep(1800);
+        return "moved";
+      }
     }
     if (kind === "create" ? a.creates >= 1 : a.signins >= 2) return wall(kind === "create" ? "couldn't create the account: " + (a.last || "the site didn't accept it") : "couldn't sign in with the saved password");
     const creds = await acct("get");
@@ -1125,8 +1129,13 @@
       if (!ctx.pageTurns) {
         // A page of a longer form that the rules filled completely: press Next without asking Claude.
         if (!noAdvance && (ctx.auto || 0) < 12 && await canAdvance(lastPlan)) {
+          const hadPassword = pwFields().length > 0;
           const moved = await advance(ctx);
-          send({ type: "ctx", patch: { auto: ctx.auto } });
+          if (moved && hadPassword && ctx.acct && ctx.acct.inline && !ctx.acct.created) {     // the profile page with your new password went through
+            ctx.acct.created = true;
+            await acct("mark", { state: "active", note: "created with the profile form" });
+          }
+          send({ type: "ctx", patch: { auto: ctx.auto, acct: ctx.acct } });
           if (moved) continue;
           noAdvance = true;
         } else if (await readyByRules(lastPlan, ctx)) {                      // the last page, also complete: no look needed

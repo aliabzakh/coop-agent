@@ -57,6 +57,22 @@ assert.equal(t.fit({ maxLength: -1 }, "short"), "short");
   assert.ok(!hp.snapshot().elements.some((e) => /robots/i.test(e.label)));
 })();
 
+// SmartRecruiters: a suggestion box and the Next button live inside a web component. The box is
+// typed into without a blur (which closes its list), and Next is found (Claude spent 14 looks unable to press it).
+(async () => {
+  const sr = page(`<div id=host></div>`);
+  const root = sr.w.document.getElementById("host").attachShadow({ mode: "open" });
+  root.innerHTML = `<label for=pc>Postal code / zip code</label><input id=pc role=combobox aria-controls=sug><div id=sug></div><button>Next</button>`;
+  const pc = root.getElementById("pc"), sug = root.getElementById("sug");
+  pc.addEventListener("input", () => setTimeout(() => { sug.innerHTML = `<div role=option>N2L 3G3, Waterloo, ON, CAN</div>`; sug.firstChild.addEventListener("click", () => (pc.dataset.picked = sug.firstChild.textContent)); }, 30));
+  pc.addEventListener("blur", () => (sug.innerHTML = ""));
+  const f = (await sr.collect())[0];
+  assert.equal(f.type, "combobox");
+  assert.equal(await sr.apply({ key: f.key, action: "select", value: "N2L 3G3" }, { id: "t" }, "x.pdf"), true);
+  assert.equal(pc.dataset.picked, "N2L 3G3, Waterloo, ON, CAN");
+  assert.equal(sr.nextButton().textContent, "Next");
+})();
+
 // fields inside web components (SmartRecruiters) are found, with their labels
 (async () => {
   const sr = page(`<div id=host></div>`);

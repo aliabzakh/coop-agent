@@ -46,6 +46,8 @@ function applyUrl(job) {
   let u = job.url;
   if (/jobs\.lever\.co\/[^/]+\/[0-9a-f-]{36}\/?(\?|$)/i.test(u)) u = u.replace(/\/?(\?|$)/, "/apply$1");
   if (/jobs\.ashbyhq\.com\/[^/]+\/[0-9a-f-]{36}\/?(\?|$)/i.test(u)) u = u.replace(/\/?(\?|$)/, "/application$1");
+  // iCIMS: the posting page (/jobs/1234/title/job) -> where applying starts (/jobs/1234/login)
+  if (/\.icims\.com\/jobs\/\d+\/[^/?]+\/job\/?(\?|$)/i.test(u)) u = u.replace(/(\/jobs\/\d+)\/[^/?]+\/job\/?/i, "$1/login");
   // Workday: straight to the form ("Apply" -> "Apply Manually"), skipping the résumé-autofill route
   if (/\.myworkdayjobs\.com\/.+\/job\/[^?]+$/i.test(u.split("?")[0]) && !/\/apply(\/|$)/i.test(u.split("?")[0])) u = u.replace(/\/?(\?|$)/, "/apply/applyManually$1");
   return u;

@@ -72,6 +72,9 @@ def conn():
         for table, col, kind in _COLUMNS:
             if col not in {r[1] for r in c.execute(f"PRAGMA table_info({table})")}:
                 c.execute(f"ALTER TABLE {table} ADD COLUMN {col} {kind}")
+        for needle, name in (("oraclecloud", "oracle"), ("eightfold", "eightfold"), ("taleo", "taleo"), ("successfactors", "successfactors"),
+                             ("paylocity", "paylocity"), ("jobvite", "jobvite"), ("rippling", "rippling")):
+            c.execute("UPDATE jobs SET ats=? WHERE ats='other' AND url LIKE ?", (name, f"%{needle}%"))   # hiring systems named after the first release
         _migrated.add(path)
     return c
 

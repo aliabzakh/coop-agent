@@ -304,6 +304,14 @@ def test_defence_and_github():
     assert "w" not in both and both["g"]["value"].startswith("https://github.com")  # has one: don't repeat it
 
 
+def test_hiring_systems_named():
+    from agent.score import ats_of
+    assert ats_of("https://egup.fa.us2.oraclecloud.com/hcmUI/CandidateExperience/en/sites/CX/job/1") == "oracle"
+    assert ats_of("https://qualcomm.eightfold.ai/careers/job/446722005254") == "eightfold"
+    assert ats_of("https://recruiting.paylocity.com/Recruiting/Jobs/Details/4646257") == "paylocity"
+    assert ats_of("https://nvidia.wd5.myworkdayjobs.com/x/job/1") == "workday"
+
+
 def test_source_parsing():
     cell = "[![Apply](https://img.shields.io/badge/-Apply-blue)](https://acme.wd5.myworkdayjobs.com/x/job/1)"
     assert sources._url(cell) == "https://acme.wd5.myworkdayjobs.com/x/job/1"

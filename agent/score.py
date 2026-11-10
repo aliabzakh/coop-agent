@@ -186,7 +186,9 @@ def ats_of(url):
     for key, name in (("greenhouse", "greenhouse"), ("gh_jid=", "greenhouse"), ("lever.co", "lever"),
                       ("ashbyhq", "ashby"), ("myworkdayjobs", "workday"), ("icims", "icims"),
                       ("smartrecruiters", "smartrecruiters"), ("workable", "workable"),
-                      ("recruitee", "recruitee"), ("personio", "personio")):
+                      ("recruitee", "recruitee"), ("personio", "personio"), ("oraclecloud", "oracle"),
+                      ("eightfold", "eightfold"), ("taleo", "taleo"), ("successfactors", "successfactors"),
+                      ("paylocity", "paylocity"), ("jobvite", "jobvite"), ("rippling", "rippling")):
         if key in u:
             return name
     return "other"
