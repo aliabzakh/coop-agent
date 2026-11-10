@@ -392,6 +392,17 @@ def test_waterlooworks_postings():
         db.DATA = real
 
 
+def test_degree_level_and_disability_wording():
+    # Greenhouse (SharkNinja): "currently pursuing" used to answer "Yes"; "major life activities" used to answer the major
+    q = "What degree level are you currently pursuing, or have you most recently completed?"
+    assert plan_for(q, "combobox", ("High School", "Associate's", "Bachelor's", "Master's", "No degree"))["value"] == "Bachelor's"
+    d = ("Do you have a disability or chronic condition (physical, visual, auditory, cognitive, mental, emotional, or other) that substantially "
+         "limits one or more of your major life activities, including mobility, communication (seeing, hearing, speaking), and learning?")
+    assert plan_for(d, "combobox", ("Yes", "No", "I do not want to answer"))["value"] == "I do not want to answer"
+    assert plan_for("Are you currently pursuing a degree?")["value"] == "Yes"
+    assert plan_for("Major", "text", None)["value"] == plan_for("Field of study", "text", None)["value"]
+
+
 def test_source_parsing():
     cell = "[![Apply](https://img.shields.io/badge/-Apply-blue)](https://acme.wd5.myworkdayjobs.com/x/job/1)"
     assert sources._url(cell) == "https://acme.wd5.myworkdayjobs.com/x/job/1"

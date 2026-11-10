@@ -198,9 +198,13 @@ def rules(p):
         (L(r"\b(requir|need)\w*\b.{0,60}(sponsor|visa)|sponsorship (now|in the future)|future.{0,30}sponsor"), sponsor),
         (L(r"authori[sz]ed to work|legally (eligible|permitted|able|allowed) to work|right to work|eligible to work|work eligib|(have|hold) (legal )?work authori[sz]ation|authori[sz]ation to work"), auth),
         (L(r"sponsor|visa|immigration (support|assistance)|work permit|work authori[sz]ation status"), sponsor),
+        # before the education rules: "...limits one or more of your major life activities, including ... learning"
+        (L(r"disabilit"), lambda f, j: p["eeo"]["disability"]),
         (L(r"(year|level) of study|academic (year|standing)|class standing|current (year|level)|year in school"), year_of_study),
         (L(r"high school diploma|\bged\b"), lambda f, j: "Yes"),            # in university, so yes
         (L(r"(?<!under)graduat|completion date|degree (end|completion)|expected (end|finish)"), grad_value),
+        # "What degree level are you currently pursuing?" asks for the degree, not yes/no
+        (L(r"(what|which) (level of )?degree|degree (level|type)|level of degree"), education_level),
         (L(r"currently (enrolled|a student|attending|pursuing)|are you a (current )?student|enrolled in an? (accredited )?(undergraduate|bachelor|degree)"),
          lambda f, j: yn(e["currently_enrolled"])),
         (L(r"(school|university|college|institution)"), lambda f, j: choose(e["school"], f.get("options")) or e["school"]),
@@ -232,7 +236,6 @@ def rules(p):
         (L(r"race|ethnic"), lambda f, j: p["eeo"]["race_ethnicity"]),
         (L(r"served in the (military|armed forces)|military service"), lambda f, j: "No" if "not" in p["eeo"]["veteran"].lower() else None),
         (L(r"veteran|military"), lambda f, j: p["eeo"]["veteran"]),
-        (L(r"disabilit"), lambda f, j: p["eeo"]["disability"]),
         (L(r"transgender|sexual orientation|lgbt"), lambda f, j: p["eeo"]["lgbtq"]),
     ]
 
