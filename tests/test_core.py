@@ -102,6 +102,19 @@ def test_codes():
     assert extract_code("Verify", "Your verification code is 482913") == "482913"
 
 
+def test_verify_links_same_site_only():
+    from agent.gmail_codes import verify_link
+    host = "acme.wd5.myworkdayjobs.com"
+    mail = ('<p>Welcome! <a href="https://acme.wd5.myworkdayjobs.com/en-US/careers/activate/abc123?x=1&amp;y=2">Verify your account</a></p>'
+            '<a href="https://acme.wd5.myworkdayjobs.com/careers/privacy">Privacy</a>'
+            '<a href="https://evil.example.com/verify?token=1">Verify your account</a>'
+            '<a href="http://acme.wd5.myworkdayjobs.com/careers/activate/insecure">Verify</a>')
+    assert verify_link(mail, host) == "https://acme.wd5.myworkdayjobs.com/en-US/careers/activate/abc123?x=1&y=2"
+    assert verify_link('<a href="https://evil.example.com/verify?token=1">Verify your account</a>', host) is None      # another site: ignored
+    assert verify_link('<a href="https://acme.wd5.myworkdayjobs.com/careers/privacy">Privacy policy</a>', host) is None  # not a confirmation
+    assert verify_link("Confirm here: https://careers-acme.icims.com/jobs/verify?hash=9f8e7d6c5b4a3f2e1d0c9b8a7f6e5d4c.", "careers-acme.icims.com").endswith("5d4c")
+
+
 def test_tailor_only_reorders():
     doc = tailor.parse(tailor.MASTER.read_text())
     original = {b["tex"] for s in doc["sections"] for e in s["entries"] for b in e["bullets"]}

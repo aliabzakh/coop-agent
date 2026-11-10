@@ -154,6 +154,18 @@ def code(body: CodeIn):
     return {"code": gmail_codes.wait_for_code(body.since, job.get("company", ""), timeout=min(body.timeout, 25))}
 
 
+class LinkIn(BaseModel):
+    host: str
+    since: int
+    timeout: int = 20
+
+
+@app.post("/api/verify_link", dependencies=[Depends(auth)])
+def verify_link(body: LinkIn):
+    """The "confirm your email" link for an account just made on this host (same site only)."""
+    return {"link": gmail_codes.wait_for_link(body.since, body.host, timeout=min(body.timeout, 25))}
+
+
 class ResultIn(BaseModel):
     job_id: str
     status: str            # applied | ready | needs_you | failed | skipped

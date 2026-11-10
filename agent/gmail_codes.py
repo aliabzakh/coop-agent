@@ -56,14 +56,25 @@ def _text(payload):
     return "\n".join(out)
 
 
-def _messages(svc, query, since):
+def _raw(payload):
+    """Like _text, but with the HTML left in, so links can be read out of it."""
+    out = []
+    if payload.get("body", {}).get("data"):
+        out.append(base64.urlsafe_b64decode(payload["body"]["data"]).decode("utf-8", "ignore"))
+    for part in payload.get("parts", []) or []:
+        out.append(_raw(part))
+    return "\n".join(out)
+
+
+def _messages(svc, query, since, raw=False):
     res = svc.users().messages().list(userId="me", q=query, maxResults=10).execute()
     for m in res.get("messages", []):
         msg = svc.users().messages().get(userId="me", id=m["id"], format="full").execute()
         if int(msg["internalDate"]) // 1000 < since - 30:
             continue
         headers = {h["name"].lower(): h["value"] for h in msg["payload"].get("headers", [])}
-        yield headers.get("from", ""), headers.get("subject", ""), _text(msg["payload"]), int(msg["internalDate"]) // 1000
+        body = _raw(msg["payload"]) if raw else _text(msg["payload"])
+        yield headers.get("from", ""), headers.get("subject", ""), body, int(msg["internalDate"]) // 1000
 
 
 def extract_code(subject, body):
@@ -89,6 +100,51 @@ def wait_for_code(since, company="", timeout=150):
             if code:
                 rank = (company.lower() in (frm + subj + body).lower() if company else 0, ts)
                 found.append((rank, code))
+        if found:
+            return max(found)[1]
+        time.sleep(6)
+    return None
+
+
+# ---------------------------------------------------------------- "verify your email" links
+VERIFY = re.compile(r"verif|activat|confirm|validat|registration|complete.{0,12}(sign|account)", re.I)
+
+
+def verify_link(raw, site_host):
+    """The account-confirmation link in an email, or None. Only links that go back to the same
+    hiring site the account was made on are ever considered: a link to anywhere else is ignored,
+    whatever the email says."""
+    import html as _html
+    from .vault import host_of, same_site
+    best, best_score = None, 0
+    seen = set()
+    cands = [(m.group(1), re.sub(r"<[^>]+>", " ", m.group(2))) for m in re.finditer(r'<a\b[^>]*?href=["\']([^"\']+)["\'][^>]*>(.*?)</a>', raw, re.S | re.I)]
+    cands += [(u, "") for u in re.findall(r"https?://[^\s\"'<>)\]]+", raw)]
+    for url, anchor in cands:
+        url = _html.unescape(url).strip().rstrip(".,")
+        if url in seen or not url.lower().startswith("https://") or not same_site(site_host, host_of(url)):
+            continue
+        seen.add(url)
+        path = url.split("//", 1)[1].split("/", 1)[-1] if "/" in url.split("//", 1)[1] else ""
+        score = (3 if VERIFY.search(path) else 0) + (3 if VERIFY.search(anchor) else 0) + (1 if len(path) > 40 else 0)
+        if score > best_score:
+            best, best_score = url, score
+    return best if best_score >= 3 else None
+
+
+def wait_for_link(since, site_host, timeout=25):
+    """Poll Gmail for the confirmation email of an account just made on site_host."""
+    svc = _service()
+    if not svc:
+        return None
+    q = 'newer_than:1d (verify OR verification OR activate OR confirm OR "your account" OR welcome OR registration)'
+    end = time.time() + timeout
+    while time.time() < end:
+        found = []
+        for frm, subj, raw, ts in _messages(svc, q, since, raw=True):
+            link = verify_link(raw, site_host)
+            if link:
+                found.append((ts, link))
         if found:
             return max(found)[1]
         time.sleep(6)
