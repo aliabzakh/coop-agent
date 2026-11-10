@@ -1033,7 +1033,11 @@
       if (!f) continue;
       if (step.action === "ask") { mark(f, "#e0a040"); continue; }
       const id = fieldId(f);
-      if (step.action === "upload" ? hasFile(f.els[0]) || ctx.tried[id] : fieldFilled(f) || (ctx.tried[id] || 0) >= MAX_TRIES) {
+      // A Country dropdown the site preset to its own country (a US employer's Workday says "United
+      // States of America") isn't your answer: it's set once to yours, so the address under it fits.
+      const now = norm(valueOf(f)), mine = norm(String(step.value ?? ""));
+      const sitePreset = (f.type === "listbox" || f.type === "select") && /^country(\s*\/\s*region)?$/i.test(f.label) && !ctx.tried[id] && mine && now && !now.includes(mine);
+      if (step.action === "upload" ? hasFile(f.els[0]) || ctx.tried[id] : (fieldFilled(f) && !sitePreset) || (ctx.tried[id] || 0) >= MAX_TRIES) {
         step.filled = step.filled ?? null;      // left as it was
         continue;
       }

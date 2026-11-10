@@ -190,6 +190,16 @@ const PAGE3 = step(3, "Review") + `<div data-automation-id="applyFlowReviewPage"
   assert.ok(!seen.submitted, "Submit is never pressed");
   console.log("ok: Workday form filled across 3 steps by rules alone (0 Claude looks), left at Submit");
 
+  // a Country dropdown preset to the employer's country is set to yours (once); your own pick is then left alone
+  const us = page(`<div id="app">${listbox("country--country", "Country", "Canada|United States of America", "United States of America")}${textIn("address--city", "City")}</div>`);
+  wire(us.w);
+  const cctx = {};
+  await us.t.fillByRules({ id: "t" }, cctx);
+  assert.equal(us.d.getElementById("country--country").textContent, "Canada");
+  us.d.getElementById("country--country").textContent = "United States of America";      // you changed it back yourself
+  await us.t.fillByRules({ id: "t" }, cctx);
+  assert.equal(us.d.getElementById("country--country").textContent, "United States of America");
+
   // ---- 2. accounts
   const DIALOG = (create) => `<div data-automation-id="popUpDialog" role="dialog"><div data-automation-id="signInContent"><h3 id="authViewTitle">${create ? "Create Account" : "Sign In"}</h3>
     <form data-automation-id="signInFormo">${field("input-8", "Email Address", `<input data-automation-id="email" id="input-8" type="text" autocomplete="email">`)}
