@@ -20,7 +20,7 @@ function worker(status = {}) {
     runtime: { id: "ext", getURL: (p) => p, onMessage: on("message"), onMessageExternal: on("external"), onInstalled: on("installed"), onStartup: on("startup") },
     alarms: { create() {}, clear() {}, onAlarm: on("alarm") }, notifications: { create: (o) => calls.push(["notify", o.title]) },
     action: { setBadgeText() {}, setBadgeBackgroundColor() {} }, power: { requestKeepAwake() {}, releaseKeepAwake() {} },
-    scripting: { executeScript: async () => [{ frameId: 0, result: 5 }] }, idle: { queryState: async () => "active" },
+    scripting: { executeScript: async (o) => { calls.push(["exec", o.target.tabId, o.func ? String(o.func) : o.files]); return [{ frameId: 0, result: 5 }]; } }, idle: { queryState: async () => "active" },
   };
   const posts = [];
   const fetch = async (url, o = {}) => {
@@ -104,9 +104,22 @@ const settle = () => new Promise((r) => setTimeout(r, 30));
   assert.ok(w.posts.some(([p, b]) => p === "/api/waterlooworks/import" && b.postings.length === 1));
   assert.ok(w.calls.some((c) => c[0] === "remove" && c[1] === wwTab) && w.store.st.ww === null);
 
+  // Stop halts the form being filled (not just the queue), puts its job back, and a page that loads afterwards isn't filled
+  w = worker();
+  await w.run(`setState({ running: true, current: { job: ${JSON.stringify(JOB)}, tabId: 1, started: 1, phase: "running", ctx: { history: [] } } })`);
+  await w.message({ type: "stop" }, {});
+  assert.ok(w.calls.some((c) => c[0] === "exec" && c[1] === 1 && /__caHalt/.test(c[2])), "the page script is told to stop");
+  assert.ok(w.posts.some(([p, b]) => p === "/api/jobs/j1/status" && b.status === "queued"), "the job goes back to the queue");
+  assert.equal(w.store.st.current, null);
+  assert.ok(!w.calls.some((c) => c[0] === "remove"), "its tab is left for you");
+  const sent = w.calls.length;
+  await w.run(`setState({ current: { job: ${JSON.stringify(JOB)}, tabId: 1, started: 1, phase: "running", ctx: { history: [] } } })`);
+  await w.listeners.updated(1, { status: "complete" });
+  assert.ok(!w.calls.slice(sent).some((c) => c[0] === "send" && c[2] === "run"), "no fill starts on a page load while stopped");
+
   // links open where applying starts
   assert.equal(w.run(`applyUrl({ url: "https://x.icims.com/jobs/82077/data-developer/job" })`), "https://x.icims.com/jobs/82077/login");
   assert.equal(w.run(`applyUrl(${JSON.stringify(JOB)})`), JOB.url + "/apply/applyManually");
-  console.log("ok: worker — filled tabs are closed and saved, Open refills in your window, passwords only to the agent's own tab");
+  console.log("ok: worker — filled tabs are closed and saved, Open refills in your window, passwords only to the agent's own tab, Stop stops the page");
   process.exit(0);
 })().catch((e) => { console.error(e); process.exit(1); });

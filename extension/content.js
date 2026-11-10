@@ -19,6 +19,13 @@
   let orphaned = false;
   const alive = () => !orphaned && !!chrome.runtime?.id;
   window.__caAlive = alive;
+  // Stop in the popup: this copy stops where it is (between two fields) and does nothing more.
+  window.__caHalt = () => {
+    if (orphaned) return;
+    orphaned = true;
+    const b = document.getElementById("__ca_status");
+    if (b) { b.style.background = "#1d2433"; b.style.pointerEvents = "none"; b.textContent = "Co-op Agent · Stopped. Nothing more is filled on this page."; }
+  };
   function orphan() {
     if (orphaned) return;
     orphaned = true;
@@ -1036,6 +1043,7 @@
     const steps = res.plan.filter((s) => s.action !== "ask" && REG[s.key]);
     let i = 0;
     for (const step of res.plan) {
+      if (orphaned) break;                     // stopped, or the extension was reloaded
       const f = REG[step.key];
       if (!f) continue;
       if (step.action === "ask") { mark(f, "#e0a040"); continue; }
@@ -1082,13 +1090,13 @@
   const stepNow = () => text(document.querySelector("[data-automation-id='progressBarActiveStep'], [aria-current='step']"));
   async function advance(ctx) {
     const btn = nextButton();
-    if (!btn) return false;
+    if (!btn || orphaned) return false;
     const before = { url: location.href, labels: (await collect({ withOptions: false })).map((f) => f.label).join("|"), step: stepNow() };
     ctx.auto = (ctx.auto || 0) + 1;
     status("Page filled — going to the next step");
     await jitter(500, 1100);
     realClick(btn);
-    for (let i = 0; i < 14; i++) {
+    for (let i = 0; i < 14 && !orphaned; i++) {
       await sleep(800);
       if (errorsOnPage().length) return false;               // the page objected: Claude takes a look
       const labels = (await collect({ withOptions: false })).map((f) => f.label).join("|");
@@ -1113,7 +1121,7 @@
       want = want || await send({ type: "api", path: "/api/prep" });
       if (!want || want.error) return;
       ctx.entries = ctx.entries || {};
-      for (let n = have(); n < (want[kind] || 0) && (ctx.entries[kind] || 0) < 6;) {
+      for (let n = have(); n < (want[kind] || 0) && (ctx.entries[kind] || 0) < 6 && !orphaned;) {
         const b = addIn(sec);
         if (!b) break;
         status(kind === "work" ? "Adding a job to the form" : "Adding a school to the form");
@@ -1174,6 +1182,7 @@
           if (first) return done("failed", String(e.message || e));          // later passes: Claude sees what's left
         }
         first = false;
+        if (orphaned) return;
         lastLabels = await labelsNow();
       }
       if (!captchaBoxOnForm() && await challengeBlocking()) { verdict = { status: "needs_you", reason: "a CAPTCHA is on the form", wall: "captcha" }; break; }
@@ -1253,7 +1262,7 @@
       await park("ready", "Filled. Tick the \"I'm not a robot\" box, then press Submit", ctx.plan);
       return afterSubmit(job, ctx.plan, since, 24 * 3600e3);
     }
-    if (mode === "auto" && ctx.autoSubmit && !ctx.manual) {
+    if (mode === "auto" && ctx.autoSubmit && !ctx.manual && !orphaned) {
       const btn = submitButton();
       if (!btn) return park("ready", "filled; couldn't find the Submit button", ctx.plan);
       preShot = await screenshot();

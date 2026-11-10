@@ -192,6 +192,11 @@ async function openJob(job, s) {
   const tabId = (await chrome.tabs.create({ windowId, url, active: true })).id;   // active in its own window only
   const ctx = { turns: 0, budget: s.nav_turns || 3, totalBudget: s.nav_total_turns || 30, history: [], asks: 0, plan: [],
     autoSubmit: c.mode === "auto" && (s.auto_submit_ats || []).includes(job.ats) };
+  if (!(await getState()).running) {        // Stop was pressed while this job was being picked
+    chrome.tabs.remove(tabId).catch(() => {});
+    api(`/api/jobs/${encodeURIComponent(job.id)}/status`, { method: "POST", body: { status: "queued" }, tries: 1 }).catch(() => {});
+    return;
+  }
   await setState({ windowId, current: { job, tabId, started: Date.now(), phase: "loading", ctx }, last: `${job.company}: ${job.title}` });
   activity(`Opening ${job.company} — ${job.title}`);
 }
@@ -201,6 +206,7 @@ chrome.tabs.onUpdated.addListener(async (tabId, info) => {
   const st = await getState();
   const cur = st.current;
   if (cur && cur.tabId === tabId) {
+    if (!st.running) return;              // you pressed Stop: a page that loads now isn't filled
     if (cur.phase === "loading") { await sleep(2500); await startInPage(cur); }
     else if (cur.phase === "running") { await sleep(2000); await resumeInPage(cur); }     // a "Next" click loaded a new page
     else if (cur.phase === "submitted") { await sleep(1500); await inject(tabId); sendBest(tabId, { type: "after_submit", job: cur.job }); }
@@ -328,6 +334,26 @@ async function finish(status, notes, plan, screenshot, tabGone = false) {
   activity(`${status === "applied" ? "Applied" : status === "skipped" ? "Skipped" : status}: ${cur.job.company}${notes ? " — " + notes : ""}`);
   if (status === "needs_you") notify(`Needs you: ${cur.job.company}`, notes || cur.job.title);
   if (!tabGone) setTimeout(() => chrome.tabs.remove(cur.tabId).catch(() => {}), status === "applied" ? 4000 : 800);
+}
+
+// Stop means stop: the page script filling a form is halted on the spot (not just the queue), the
+// job it was on goes back to the queue, and its tab stays as it is for you. Forms you reopened
+// from the dashboard stop filling too.
+async function halt(tabId) {
+  await chrome.scripting.executeScript({ target: { tabId, allFrames: true }, func: () => window.__caHalt && window.__caHalt() }).catch(() => {});
+}
+async function stopAll() {
+  const st = await setState({ running: false, nextAt: 0 });
+  chrome.power.releaseKeepAwake(); chrome.alarms.clear("tick");
+  const cur = st.current;
+  if (cur) {
+    await setState({ current: null });
+    await halt(cur.tabId);
+    await api(`/api/jobs/${encodeURIComponent(cur.job.id)}/status`, { method: "POST", body: { status: "queued" }, tries: 1 }).catch(() => {});
+  }
+  for (const [id, p] of Object.entries(st.parked)) if (p.reopen) await halt(+id);
+  await activity(cur ? `Stopped. ${cur.job.company} went back to the queue; its tab was left as it is` : "Stopped");
+  return getState();
 }
 
 // Put a tab in the waiting window under its group ("Ready to submit" / "Needs you").
@@ -522,7 +548,7 @@ chrome.runtime.onMessage.addListener((msg, sender, reply) => {
         await setState({ running: true, nextAt: 0 });
         chrome.power.requestKeepAwake("system"); chrome.alarms.create("tick", { periodInMinutes: 0.5 });
         tick(); activity("Starting"); return reply(await getState());
-      case "stop": await setState({ running: false }); chrome.power.releaseKeepAwake(); chrome.alarms.clear("tick"); activity("Stopped"); return reply(await getState());
+      case "stop": return reply(await stopAll());
       case "state": return reply(await getState());
       case "focus_job": return reply({ ok: await focusJob(msg.job_id) });
       case "resume_parked": return reply(sender.tab ? await resumeParked(sender.tab.id, null, { auto: !!msg.auto }) : { ok: false });
