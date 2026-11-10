@@ -86,6 +86,16 @@
     }
     return el.getAttribute("aria-label") || el.placeholder || el.name || "";
   }
+  // Honeypots: fields hidden from people that only bots fill in, and a filled one gets the
+  // application binned (Workday's "This input is for robots only, do not enter if you're human").
+  const TRAP = /for robots only|robots? only|do not (enter|fill|type)|leave (this )?(field )?(blank|empty)|if you('| a)re (a )?human|honey ?pot|beecatcher|\bhp[_-]?(field|check)\b/i;
+  function isTrap(el) {
+    const words = [el.name, el.id, el.className, el.getAttribute("data-automation-id"), el.getAttribute("aria-label"), el.placeholder].join(" ");
+    if (TRAP.test(words) || TRAP.test(labelFor(el))) return true;
+    if (window.__caNoLayout || el.type === "file") return false;
+    const r = el.getBoundingClientRect();    // parked off-screen or shrunk to nothing, but still "visible"
+    return r.right < 0 || r.bottom + scrollY < 0 || r.left > 20000 || (r.width <= 2 && r.height <= 2);
+  }
   function isRequired(el, label) {
     return el.required || el.getAttribute("aria-required") === "true" || /[*✱]/.test(label) ||
       !!containerOf(el)?.querySelector("[class*='required' i], abbr[title*='required' i]");
@@ -137,6 +147,7 @@
       if (SKIP_INPUT.test(el.type || "")) continue;
       if (el.closest("[data-ca-ignore], nav, header, footer")) continue;
       if (el.type !== "file" && !visible(el) && !(el.type === "radio" || el.type === "checkbox")) continue;
+      if (isTrap(el)) continue;
       const label = labelFor(el);
       if (el.type === "radio" || (el.type === "checkbox" && el.name && rootOf(el).querySelectorAll(`input[type=checkbox][name="${CSS.escape(el.name)}"]`).length > 1)) {
         const gk = el.type + ":" + (el.name || label);
@@ -457,6 +468,7 @@
       const tag = el.tagName, type = (el.type || "").toLowerCase(), role = el.getAttribute("role") || "";
       if (type === "hidden" || type === "password") { if (type === "password" && visible(el)) add(el, { kind: "password", label: cleanLabel(labelFor(el)) }); continue; }
       if (type !== "file" && !visible(el) && !((type === "radio" || type === "checkbox") && visible(el.closest("label") || el.parentElement))) continue;
+      if (["INPUT", "TEXTAREA"].includes(tag) && !["radio", "checkbox"].includes(type) && isTrap(el)) continue;   // Claude never sees a honeypot
       const err = el.getAttribute("aria-invalid") === "true" ? (text(containerOf(el)?.querySelector("[class*='error' i], [role=alert]")) || "invalid") : undefined;
       if (tag === "SELECT") {
         add(el, { kind: "select", label: cleanLabel(labelFor(el)), value: text(el.options[el.selectedIndex]) || "", required: isRequired(el, labelFor(el)) || undefined,
@@ -727,5 +739,5 @@
   });
 
   // test hook
-  window.__caTest = { visibleChallenge, captchaSolved, signinWall, onInterstitial, fit, deepAll, collect, apply: (s, j, n) => apply(s, j, n), best, REG: () => REG, snapshot, doAction, NAV: () => NAV, fillByRules };
+  window.__caTest = { isTrap, visibleChallenge, captchaSolved, signinWall, onInterstitial, fit, deepAll, collect, apply: (s, j, n) => apply(s, j, n), best, REG: () => REG, snapshot, doAction, NAV: () => NAV, fillByRules };
 })();

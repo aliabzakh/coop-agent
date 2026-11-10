@@ -43,6 +43,14 @@ const v = t.fit({ maxLength: 40 }, "N/A - I found this role on a job board, not 
 assert.ok(v.length <= 40 && !v.endsWith(" "), v);
 assert.equal(t.fit({ maxLength: -1 }, "short"), "short");
 
+// honeypots: never filled, never shown to Claude (Workday's "for robots only" box)
+(async () => {
+  const hp = page(`<label for=w>Enter website. This input is for robots only, do not enter if you're human.</label><input id=w data-automation-id=beecatcher>
+    <label for=f>First name</label><input id=f><input name=hp_field><label for=e>Email</label><input id=e type=email>`);
+  assert.deepEqual((await hp.collect()).map((f) => f.label), ["First name", "Email"]);
+  assert.ok(!hp.snapshot().elements.some((e) => /robots/i.test(e.label)));
+})();
+
 // fields inside web components (SmartRecruiters) are found, with their labels
 (async () => {
   const sr = page(`<div id=host></div>`);
