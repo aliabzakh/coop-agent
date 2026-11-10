@@ -32,6 +32,12 @@ $("add").onclick = async () => {
   $("add").disabled = false; $("add").textContent = "Add this job";
   $("now").textContent = r?.error ? "Couldn't add: " + r.error : r?.already_applied ? `Already applied to ${r.job.company}` : `Added ${r.job.company}: it's next in the queue`;
 };
+$("letter").onclick = async () => {
+  $("letter").disabled = true; $("letter").textContent = "Drafting…";
+  const r = await msg({ type: "letter_active" });
+  $("letter").disabled = false; $("letter").textContent = "Cover letter";
+  $("now").textContent = r?.error ? "Couldn't draft: " + r.error : `Cover letter for ${r.company} is ready in the dashboard (Cover letters tab)`;
+};
 $("fill").onclick = async () => { await msg({ type: "fill_active" }); window.close(); };
 $("win").onclick = async () => { const r = await msg({ type: "show_window" }); if (!r?.ok) $("now").textContent = "Nothing waiting yet"; };
 $("dash").onclick = async () => { const c = await chrome.storage.local.get({ server: "http://127.0.0.1:8765" }); chrome.tabs.create({ url: c.server }); };

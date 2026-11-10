@@ -614,6 +614,30 @@ def letters_draft(body: DraftIn):
         raise HTTPException(502, f"couldn't draft: {e}")
 
 
+class LetterNewIn(BaseModel):
+    url: str = ""             # a link to the posting, or
+    company: str = ""         # company + title + pasted description (WaterlooWorks, email)
+    title: str = ""
+    text: str = ""
+    locations: list = []
+    words: int = 0
+    research: bool = True
+
+
+@app.post("/api/letters/new", dependencies=[Depends(auth)])
+def letters_new(body: LetterNewIn):
+    """A cover letter for any posting: a link, or one you paste. It isn't added to the queue."""
+    from . import letters, manual
+    try:
+        job = (manual.add_job(body.url, body.title, body.company, body.text, body.locations, front=False, queue=False) if body.url.strip()
+               else manual.add_text_job(body.company, body.title, body.text, body.locations))
+        return letters.draft(job, job.get("jd") or "", budget=body.words or None, research=body.research)
+    except ValueError as e:
+        raise HTTPException(400, str(e))
+    except Exception as e:
+        raise HTTPException(502, f"couldn't draft: {e}")
+
+
 class LetterIn(BaseModel):
     job_id: str
     text: str

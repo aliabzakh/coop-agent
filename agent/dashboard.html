@@ -125,7 +125,7 @@ td.sel,th.sel{width:30px;padding-right:0}td.sel input,th.sel input{width:auto}
   <div class="section">
     <div class="section-head"><h2>Queue <span class="count" id="queueCount"></span></h2></div>
     <form class="bar" id="addForm" onsubmit="addJob(event)">
-      <input id="addUrl" type="url" placeholder="Paste a job link you found to apply to it next" style="max-width:none;flex:1;min-width:240px" required>
+      <input id="addUrl" type="url" placeholder="Paste a job link you found to apply to it next" style="max-width:none;flex:1;min-width:min(240px,100%)" required>
       <input id="addWhere" placeholder="Where (optional), e.g. Toronto, ON" style="max-width:220px">
       <button class="primary" id="addBtn">Add job</button>
     </form>
@@ -162,11 +162,18 @@ td.sel,th.sel{width:30px;padding-right:0}td.sel input,th.sel input{width:auto}
 </section>
 <section id="tab-letters" hidden>
   <div class="section"><div class="section-head"><h2>Cover letters <span class="count" id="lcount"></span></h2></div></div>
-  <div class="note" style="margin:-4px 0 12px">Claude writes only the opening paragraph (researched once per company); the rest is copied from your paragraph library below. Draft one from any row in the Queue, edit it here, then Approve.</div>
+  <div class="note" style="margin:-4px 0 12px">Claude writes only the opening paragraph (researched once per company); the rest is copied from your paragraph library below. Draft one above or from any job in Today or History, edit it here, then Approve.</div>
   <div class="bar">
     <label class="mute">Word budget <input id="lwords" type="number" min="120" max="500" step="10" style="width:80px"></label>
     <label class="mute"><input id="lresearch" type="checkbox" style="width:auto"> research the company on the web</label>
   </div>
+  <form class="card" id="newLetter" style="padding:12px;margin-bottom:12px" onsubmit="newLetter(event)">
+    <b>New cover letter</b> <span class="mute">for any posting, queued or not: paste its link, or (for WaterlooWorks and other postings behind a login) the company, title and description.</span>
+    <div class="row"><input id="nlUrl" type="url" placeholder="Link to the posting" style="flex:1;min-width:0"></div>
+    <div class="row"><input id="nlCo" placeholder="Company" style="flex:1;min-width:140px"><input id="nlTitle" placeholder="Job title" style="flex:1;min-width:140px"><input id="nlWhere" placeholder="Where (optional)" style="flex:1;min-width:140px"></div>
+    <div class="row"><textarea id="nlText" rows="3" placeholder="Paste the job description (optional with a link)"></textarea></div>
+    <div class="row"><button class="claude" id="nlBtn">✦ Draft cover letter</button></div>
+  </form>
   <div id="letters"></div>
   <div class="section"><div class="section-head"><h2>Paragraph library <span class="count" id="libcount"></span></h2></div></div>
   <div class="note" style="margin:-4px 0 10px">Saved in config/letter_blocks.yaml. Every paragraph must be true; letters copy them word for word.</div>
@@ -237,7 +244,7 @@ async function loadToday(){
       <div><div class="co">${jobLink(x)}</div><div class="ti">${esc(x.title)}</div></div>
       <div class="why" title="${esc(x.note)}">${esc(x.note||"Filled and checked.")}</div>
       <div class="mute">waiting ${ago(x.updated)}</div>
-      <div class="row"><button class="primary" onclick="openTab('${esc(x.id)}','${esc(x.url)}')">Open tab</button><button onclick="setS('${x.id}','applied')">I applied</button><span class="spacer"></span><button class="ghost" onclick="setS('${x.id}','queued')" title="Let the agent fill it again">Redo</button><button class="ghost" onclick="setS('${x.id}','skipped')">Skip</button><button class="ghost" onclick="delJobs(['${esc(x.id)}'])" title="Delete this job and everything about it">Delete</button></div></div>`).join("")
+      <div class="row"><button class="primary" onclick="openTab('${esc(x.id)}','${esc(x.url)}')">Open tab</button><button onclick="setS('${x.id}','applied')">I applied</button><span class="spacer"></span><button class="claude" onclick="draftLetter('${esc(x.id)}',this)">Cover letter</button><button class="ghost" onclick="setS('${x.id}','queued')" title="Let the agent fill it again">Redo</button><button class="ghost" onclick="setS('${x.id}','skipped')">Skip</button><button class="ghost" onclick="delJobs(['${esc(x.id)}'])" title="Delete this job and everything about it">Delete</button></div></div>`).join("")
     :`<div class="card empty" style="grid-column:1/-1">Nothing waiting. Hard applications the agent fills land here for you to submit.</div>`;
 
   qcount.textContent=d.questions.length?`${d.questions.length}`:"";
@@ -253,7 +260,7 @@ async function loadToday(){
   needs.innerHTML=d.needs.map(x=>`<div class="jobcard warn">
       <div><div class="co">${jobLink(x)}</div><div class="ti">${esc(x.title)}</div></div>
       <div class="why" title="${esc(x.note)}">${esc(x.note||"")}</div>
-      <div class="row">${isParked(x.id)?`<button class="primary" onclick="openTab('${esc(x.id)}','${esc(x.url)}')">Open tab</button><button onclick="resumeJob('${esc(x.id)}')" title="You've done what it needed: the agent carries on from the page as it is, keeping what you filled">Continue</button>`:`<button onclick="setS('${x.id}','queued')" title="Start over in a new tab">Retry</button>`}<button onclick="setS('${x.id}','applied')">I applied</button><span class="spacer"></span><button class="ghost" onclick="setS('${x.id}','skipped')">Skip</button><button class="ghost" onclick="blockCo('${esc(x.company)}')" title="Never apply to this company">Block</button><button class="ghost" onclick="delJobs(['${esc(x.id)}'])" title="Delete this job and everything about it">Delete</button></div></div>`).join("");
+      <div class="row">${isParked(x.id)?`<button class="primary" onclick="openTab('${esc(x.id)}','${esc(x.url)}')">Open tab</button><button onclick="resumeJob('${esc(x.id)}')" title="You've done what it needed: the agent carries on from the page as it is, keeping what you filled">Continue</button>`:`<button onclick="setS('${x.id}','queued')" title="Start over in a new tab">Retry</button>`}<button onclick="setS('${x.id}','applied')">I applied</button><button class="claude" onclick="draftLetter('${esc(x.id)}',this)">Cover letter</button><span class="spacer"></span><button class="ghost" onclick="setS('${x.id}','skipped')">Skip</button><button class="ghost" onclick="blockCo('${esc(x.company)}')" title="Never apply to this company">Block</button><button class="ghost" onclick="delJobs(['${esc(x.id)}'])" title="Delete this job and everything about it">Delete</button></div></div>`).join("");
   drawQueue();
 }
 function drawQueue(){
@@ -353,7 +360,7 @@ function drawHistory(){
       <td><a href="${esc(r.url)}" target="_blank">${esc(r.company)} · ${esc(r.title)}</a><div class="mute">${esc(r.ats||"")}${r.mode?" · "+esc(r.mode)+" mode":""}${r.attempts>1?" · "+r.attempts+" attempts":""}</div></td>
       <td class="mute">${esc((r.locations||[]).slice(0,2).join("; "))}</td>
       <td><span class="pill ${esc(st)}">${esc(st==="needs_you"?"needs you":st)}</span>${r.confirmed?` <span class="pill applied">email ✓</span>`:""}${r.notes?`<div class="mute">${esc(r.notes)}</div>`:""}
-        <div class="row">${(st==="needs_you"||st==="ready")?`<button onclick="setS('${esc(r.job_id)}','applied')">I applied</button><button class="ghost" onclick="setS('${esc(r.job_id)}','skipped')">Skip</button>`:""}<button class="ghost" onclick="delJobs(['${esc(r.job_id)}'])" title="Delete this job and its record">Delete</button></div></td>
+        <div class="row">${(st==="needs_you"||st==="ready")?`<button onclick="setS('${esc(r.job_id)}','applied')">I applied</button><button class="ghost" onclick="setS('${esc(r.job_id)}','skipped')">Skip</button>`:""}${r.has_cover?"":`<button class="claude" onclick="draftLetter('${esc(r.job_id)}',this)">Cover letter</button>`}<button class="ghost" onclick="delJobs(['${esc(r.job_id)}'])" title="Delete this job and its record">Delete</button></div></td>
       <td class="mute">${files||"–"}</td>
       <td>${sent.length?`<details><summary>${sent.length} answers</summary><ul>${sent.map(a=>`<li><b>${esc(a.q.slice(0,90))}</b>: ${esc(String(a.a).slice(0,160))}</li>`).join("")}</ul></details>`:'<span class="mute">–</span>'}</td></tr>`}).join("")+"</table>"
     :`<div class="empty">Nothing here yet.</div>`;
@@ -432,7 +439,16 @@ function drawLetters(){
       <button onclick="toLibrary(${i})" title="Select a paragraph in the box first">Save selected text to library</button>
       <button class="ghost" onclick="delLetter(${i})">Delete</button>
       ${l.url?`<a href="${esc(l.url)}" target="_blank" class="mute" style="align-self:center">job posting</a>`:""}
-    </div></div>`).join(""):`<div class="card empty">No drafts yet. Use "Cover letter" on a job in the Today tab's queue.</div>`}
+    </div></div>`).join(""):`<div class="card empty">No drafts yet. Start one above, or press "Cover letter" on any job in the Today or History tab.</div>`}
+async function newLetter(ev){ev.preventDefault();
+  const body={url:nlUrl.value.trim(),company:nlCo.value.trim(),title:nlTitle.value.trim(),text:nlText.value.trim(),locations:nlWhere.value.trim()?[nlWhere.value.trim()]:[],
+    words:+(lwords.value||0),research:lresearch.checked};
+  if(!body.url&&!(body.company&&(body.title||body.text)))return toast("Paste a link, or give the company and the job title or description.");
+  nlBtn.disabled=true;nlBtn.textContent="Drafting…";
+  try{const l=await api("/api/letters/new",{method:"POST",body:JSON.stringify(body)});newLetter_.reset();toast(`Draft ready for ${l.company}.`);loadLetters()}
+  catch(e){toast("Couldn't draft: "+e.message,7000)}
+  nlBtn.disabled=false;nlBtn.textContent="✦ Draft cover letter"}
+const newLetter_=document.getElementById("newLetter");
 async function delLetter(i){const l=LS.letters[i];if(!confirm(`Delete the cover letter for ${l.company}?`))return;
   await api("/api/letters/"+encodeURIComponent(l.job_id),{method:"DELETE"});toast("Cover letter deleted.");loadLetters()}
 async function saveLetter(i,status=""){const l=LS.letters[i];const text=document.getElementById("lt"+i).value;

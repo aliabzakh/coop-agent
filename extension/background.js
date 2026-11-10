@@ -402,6 +402,14 @@ chrome.runtime.onMessage.addListener((msg, sender, reply) => {
         if (!r.error) activity(`Added ${r.job.company}: it's next in the queue`);
         return reply(r);
       }
+      case "letter_active": {  // a cover letter for the posting on the tab you're looking at (not queued)
+        const [tab] = await chrome.tabs.query({ active: true, lastFocusedWindow: true });
+        if (!tab?.url || !/^https?:/.test(tab.url)) return reply({ error: "open a job posting first" });
+        const [res] = await chrome.scripting.executeScript({ target: { tabId: tab.id }, func: () => (document.body?.innerText || "").slice(0, 20000) }).catch(() => [{}]);
+        // the page's own text goes along, so the letter works even when the server can't load the link
+        const body = { url: tab.url, title: tab.title || "", text: res?.result || "" };
+        return reply(await api("/api/letters/new", { method: "POST", body }).catch((e) => ({ error: e.message })));
+      }
       case "fill_active": {
         const [tab] = await chrome.tabs.query({ active: true, lastFocusedWindow: true });
         await inject(tab.id);

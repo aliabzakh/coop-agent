@@ -78,8 +78,9 @@ def _fetch(url):
         return ""
 
 
-def add_job(url, title="", company="", text="", locations=None, front=True):
-    """Add (or bring back) one job. Returns the job row."""
+def add_job(url, title="", company="", text="", locations=None, front=True, queue=True):
+    """Add (or bring back) one job. Returns the job row. queue=False only records it (status
+    'letter', for a cover letter) without putting it in the queue."""
     url = (url or "").strip()
     if not re.match(r"https?://", url):
         raise ValueError("that doesn't look like a link (it should start with http)")
@@ -99,13 +100,32 @@ def add_job(url, title="", company="", text="", locations=None, front=True):
     fields = dict(status="queued", priority=1 if front else 0, note="added by you", source="manual")
     if same:
         job = db.get_job(same["id"])
-        if job["status"] == "applied":
-            return job                       # already applied: leave it
-        db.set_job(job["id"], **fields, **({"jd": body[:20000]} if body and not job.get("jd") else {}))
+        extra = {"jd": body[:20000]} if body and not job.get("jd") else {}
+        if job["status"] == "applied" or not queue:
+            if extra:
+                db.set_job(job["id"], **extra)
+            return db.get_job(job["id"])     # already applied, or just a letter: leave its status
+        db.set_job(job["id"], **fields, **extra)
         return db.get_job(job["id"])
     jid = "u-" + hashlib.sha1(url.encode()).hexdigest()[:16]
     with db.conn() as c:
         c.execute("INSERT INTO jobs(id,company,title,url,ats,locations,terms,category,posted,source,score,reasons,jd,status,note,priority,created,updated) "
-                  "VALUES(?,?,?,?,?,?,'[]','',?,'manual',0,'',?,'queued','added by you',?,?,?)",
-                  (jid, company[:120], title, url, ats_of(url), json.dumps(locs), db.now(), body[:20000], 1 if front else 0, db.now(), db.now()))
+                  "VALUES(?,?,?,?,?,?,'[]','',?,'manual',0,'',?,?,?,?,?,?)",
+                  (jid, company[:120], title, url, ats_of(url), json.dumps(locs), db.now(), body[:20000],
+                   "queued" if queue else "letter", "added by you" if queue else "cover letter only",
+                   1 if front and queue else 0, db.now(), db.now()))
+    return db.get_job(jid)
+
+
+def add_text_job(company, title, text, locations=None):
+    """A posting with no public link (WaterlooWorks, an email): kept only for its cover letter."""
+    company, title = (company or "").strip(), (title or "").strip()
+    if not company or not (title or text):
+        raise ValueError("give the company and the job title or description")
+    jid = "l-" + hashlib.sha1(f"{company.lower()}|{title.lower()}".encode()).hexdigest()[:16]
+    with db.conn() as c:
+        c.execute("INSERT INTO jobs(id,company,title,url,ats,locations,terms,category,posted,source,score,reasons,jd,status,note,priority,created,updated) "
+                  "VALUES(?,?,?,'','other',?,'[]','',?,'manual',0,'',?,'letter','cover letter only',0,?,?) "
+                  "ON CONFLICT(id) DO UPDATE SET jd=COALESCE(NULLIF(excluded.jd,''), jobs.jd), updated=excluded.updated",
+                  (jid, company[:120], title[:200] or "Internship", json.dumps([x for x in locations or [] if x]), db.now(), (text or "")[:20000], db.now(), db.now()))
     return db.get_job(jid)
