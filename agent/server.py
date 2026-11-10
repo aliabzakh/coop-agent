@@ -383,6 +383,11 @@ def dashboard_data():
                                               "WHERE status IN ('queued','new') ORDER BY COALESCE(priority,0) DESC, score DESC, posted DESC LIMIT 100")]
         apps = [db.row(r) for r in c.execute(
             "SELECT a.*, j.company, j.title, j.url FROM applications a JOIN jobs j ON j.id=a.job_id ORDER BY a.finished DESC LIMIT 100")]
+    with db.conn() as c:       # every WaterlooWorks posting shows, even below the top 100: there are few, and they have deadlines
+        have = {x["id"] for x in queue}
+        queue += [db.row(r) for r in c.execute(
+            "SELECT id,company,title,url,ats,score,reasons,locations,posted,status,source,priority,deadline,level,note FROM jobs "
+            "WHERE status IN ('queued','new') AND source='waterlooworks' ORDER BY score DESC") if r["id"] not in have]
     for x in queue:
         x["tailored"] = tailor.is_tailored(x["id"])
     today, week, by_status = _counts()

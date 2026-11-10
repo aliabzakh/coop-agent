@@ -142,7 +142,7 @@ The profile is set to the strictly accurate answer, "Yes". Where a form has a te
 - **"couldn't fill: …"** in the dashboard: a form used a widget the filler didn't recognise. Open the job, finish by hand, and click **I applied**. If a site keeps failing, add it to `exclude_companies` or tell me which ATS and I'll adapt the filler.
 - **"couldn't find the application form"**: the page hides the form or needs a sign-in the agent may not do. **Open** it, sign in or click through to the form, and the agent carries on.
 - **A Workday page keeps coming back as Stuck**: Workday changes its pages now and then. The Stuck card says where it stopped; finish that page by hand and press Continue, and tell me (or let the nightly fixer look at it) so the filler is adapted.
-- **Tests:** `python tests/test_core.py`, and for the extension: `npm i jsdom && for t in content checkpoints refill workday worker; do node tests/${t}_test.js; done`
+- **Tests:** `python tests/test_core.py`, and for the extension: `npm i jsdom && for t in content checkpoints refill workday worker waterlooworks; do node tests/${t}_test.js; done`
 
 ## Files
 | Path | What |
@@ -179,8 +179,20 @@ Switch any source on or off under `sources:` in `config/targets.yaml`. When two 
 | Adzuna API (needs free key) | UK, Ireland, DE, NL, FR, CH, Canada, Singapore, India, Brazil, Mexico |
 | `watch_companies` | Company boards directly: Greenhouse, Lever, Ashby, Workday, SmartRecruiters, Workable, Recruitee, Personio. Pre-filled with Gulf (Careem, Tamara, Salla, Foodics, Thndr), Asia (IMC, HRT, Jump, Flow Traders, Agoda, Lalamove, Ninja Van, Airwallex...) and Latin America (Nubank, Stone, Clara, QuintoAndar, Kavak...) employers |
 
+### WaterlooWorks (Employer-Student Direct)
+These are the WaterlooWorks postings where you apply to the employer yourself, which is what the agent does. Press **WaterlooWorks postings** in the popup (or **WaterlooWorks** in the dashboard) while you're signed in to WaterlooWorks in this Chrome. The extension opens the postings page in its own window, turns on **My Program**, goes through the results, and reads every posting for your work term. WaterlooWorks calls May to August "Spring", so `Spring 2027` and `Summer 2027` in `targets.yaml` both mean its `2027 - Spring`. It only reads: nothing on WaterlooWorks is applied to, saved or changed.
+
+- "Apply direct by website" postings are queued at the employer's own link, with a score boost (`waterlooworks_boost`), since they're aimed at UW co-op students.
+- "Apply direct by email" postings are listed with an **Email** button and a **Cover letter** button; sending is yours.
+- The application deadline is kept: postings due within a week rank higher, and ones past their deadline drop out. The queue's **WaterlooWorks** filter shows them all with their due dates.
+- Postings that ask only for Intermediate or Senior students are kept but ranked lower (you're in first year); ones that require an 8-month term are filtered out.
+- A posting already in the queue from another list is tagged with its WaterlooWorks deadline instead of being added twice.
+- `sources.waterlooworks` in `targets.yaml`: `manual` (only when you press the button, the default), `daily` (also once a day while the agent runs), or `off`.
+- If you're signed out, it tells you to sign in and try again; it never types your UW password.
+
+The Full-Cycle Service postings (where you apply inside WaterlooWorks itself) aren't covered.
+
 The agent can't scrape these, so check them yourself:
-- **WaterlooWorks**: most UW co-op jobs are only posted here.
 - **LinkedIn and Indeed job alerts**: their terms forbid scraping. Set alerts for "intern 2027", then add companies you like to `watch_companies`.
 - **Handshake, and company student/early-talent pages** (e.g. Shopify, Citadel, Jane Street): many of these programs open once a year.
 
