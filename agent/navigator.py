@@ -28,6 +28,8 @@ Hard rules:
    left, return status "ready_to_submit".
 3. Never touch CAPTCHAs or "I'm not a robot" boxes. Never create an account, type a password or
    sign in. If the page needs either, return status "needs_you" and say what's needed.
+   A CAPTCHA checkbox on the form itself (PAGE says "CAPTCHA box on this form") is not a reason
+   to stop: fill everything else and return "ready_to_submit"; the candidate ticks it and submits.
    Not every bot check needs the candidate: an invisible reCAPTCHA/hCaptcha ("Protected by
    hCaptcha" badge, no checkbox or puzzle showing) is no obstacle, so carry on and press Next. A
    "Just a moment / Checking your browser" page clears by itself: use wait. A ticked checkbox is done.
@@ -124,7 +126,8 @@ def next_steps(job, page, history, screenshot_b64=""):
             f"EARLIER TURNS:\n{hist}\n\n"
             f"PAGE: {page.get('title', '')} — {page.get('url', '')}\n"
             f"ERRORS SHOWN: {json.dumps(page.get('errors') or [], ensure_ascii=False)}\n"
-            f"ELEMENTS:\n{json.dumps(page.get('elements') or [], ensure_ascii=False)[:30000]}\n\n"
+            + ("CAPTCHA box on this form: yes (leave it for the candidate)\n" if page.get("captcha_box") else "")
+            + f"ELEMENTS:\n{json.dumps(page.get('elements') or [], ensure_ascii=False)[:30000]}\n\n"
             f"VISIBLE TEXT (start):\n{(page.get('text') or '')[:4000]}\n\n"
             f"JOB DESCRIPTION (start):\n{(job.get('jd') or '')[:2500]}")
     content = []

@@ -312,6 +312,14 @@
     if (frames.some((f) => /bframe|frame=challenge/i.test(f.src))) return true;
     return frames.length > 0 && !captchaSolved();
   }
+  // An "I'm not a robot" box sitting on a real form (usually right by Submit), with no picture
+  // puzzle open. That doesn't stop the filling: everything else is filled and the tab waits as
+  // "Ready" for you to tick it and press Submit.
+  function captchaBoxOnForm() {
+    if (!visibleChallenge() || onInterstitial()) return false;
+    if ([...document.querySelectorAll("iframe")].some((f) => CAPTCHA_SRC.test(f.src || "") && /bframe|frame=challenge/i.test(f.src) && shownOnPage(f))) return false;
+    return deepAll("input:not([type=hidden]), textarea, select").filter(visible).length >= 3;
+  }
   // Turnstile and some reCAPTCHA checkboxes tick themselves after a few seconds in a normal browser.
   async function challengeBlocking(waitMs = 12000) {
     const end = Date.now() + waitMs;
@@ -494,7 +502,7 @@
     }
     if (!out.length && ignoreHidden) return snapshot(false);
     return {
-      url: location.href, title: document.title, elements: out, errors: errorsOnPage(),
+      url: location.href, title: document.title, elements: out, errors: errorsOnPage(), captcha_box: captchaBoxOnForm() || undefined,
       text: pageText().replace(/\n{2,}/g, "\n").slice(0, 4000),
     };
   }
@@ -645,7 +653,7 @@
   // holds a value, nothing failed, no errors, and Submit is the only way on (no "Next").
   async function readyByRules(plan) {
     if (!(await collect({ withOptions: false })).length) return false;
-    if (!submitButton() || nextButton() || errorsOnPage().length || signinWall() || visibleChallenge()) return false;
+    if (!submitButton() || nextButton() || errorsOnPage().length || signinWall() || (visibleChallenge() && !captchaBoxOnForm())) return false;
     if ((plan || []).some((st) => st.filled === false)) return false;
     return Object.values(REG).every((f) => !f.required || f.els.some(hasValue) || (f.type === "file" && hasFile(f.els[0])));
   }
@@ -691,7 +699,7 @@
         } catch (_) { /* Claude will see what's left */ }
         lastSig = await sig();
       }
-      if (await challengeBlocking()) { verdict = { status: "needs_you", reason: "a CAPTCHA is on the form", wall: "captcha" }; break; }
+      if (!captchaBoxOnForm() && await challengeBlocking()) { verdict = { status: "needs_you", reason: "a CAPTCHA is on the form", wall: "captcha" }; break; }
       if (dismissCookies()) await sleep(800);
       // The rules filled a one-page form completely: no need to pay for a look.
       if (!ctx.turns && await readyByRules(ctx.plan)) {
@@ -741,6 +749,10 @@
     if (verdict.status === "needs_you") return park("needs_you", verdict.reason || "needs you", ctx.plan, verdict.wall || (signinWall() ? "signin" : ""));
     // ready_to_submit
     if (ctx.asks > 0) return park("needs_you", `${ctx.asks} question(s) waiting in the dashboard; the rest is filled`, ctx.plan);
+    if (visibleChallenge() && !captchaSolved() && !ctx.manual) {     // only the robot check and Submit are left: yours
+      await park("ready", "Filled. Tick the \"I'm not a robot\" box, then press Submit", ctx.plan);
+      return afterSubmit(job, ctx.plan, since, 24 * 3600e3);
+    }
     if (mode === "auto" && ctx.autoSubmit && !ctx.manual) {
       const btn = submitButton();
       if (!btn) return park("ready", "filled; couldn't find the Submit button", ctx.plan);
@@ -769,5 +781,5 @@
   });
 
   // test hook
-  window.__caTest = { submitButton, nextButton, errorsOnPage, readyByRules, pageState, isTrap, visibleChallenge, captchaSolved, signinWall, onInterstitial, fit, deepAll, collect, apply: (s, j, n) => apply(s, j, n), best, REG: () => REG, snapshot, doAction, NAV: () => NAV, fillByRules };
+  window.__caTest = { captchaBoxOnForm, submitButton, nextButton, errorsOnPage, readyByRules, pageState, isTrap, visibleChallenge, captchaSolved, signinWall, onInterstitial, fit, deepAll, collect, apply: (s, j, n) => apply(s, j, n), best, REG: () => REG, snapshot, doAction, NAV: () => NAV, fillByRules };
 })();

@@ -26,6 +26,12 @@ assert.equal(solved.visibleChallenge(), false);
 // a picture puzzle that popped up always needs a person
 assert.equal(page(`<iframe src="${HC}#frame=challenge"></iframe><textarea name="h-captcha-response">${"t".repeat(80)}</textarea>`).visibleChallenge(), true);
 
+// a robot checkbox by Submit on a filled form: keep going (the tab waits as Ready for you to tick it)
+assert.equal(page(`<form><input name=a><input name=b><input name=c></form><iframe src="${RC}/anchor?k=1&size=normal"></iframe>`).captchaBoxOnForm(), true);
+// ...but not a picture puzzle, and not a bot-check page with no form
+assert.equal(page(`<form><input name=a><input name=b><input name=c></form><iframe src="${RC}/bframe?k=1"></iframe>`).captchaBoxOnForm(), false);
+assert.equal(page(`<iframe src="${RC}/anchor?k=1&size=normal"></iframe><p>Please verify</p>`).captchaBoxOnForm(), false);
+
 // cookie banners: the privacy-friendly button, whatever it's called
 const src = fs.readFileSync(ROOT + "/extension/content.js", "utf8");
 const rx = eval(src.match(/const COOKIE_REJECT = (\/.*\/i);/)[1]);

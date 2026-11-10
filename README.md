@@ -23,7 +23,7 @@ Your own internship auto-applier. It runs on your Mac and applies from your own 
 
 **What comes to you:**
 - A factual question your profile doesn't answer (answer once in the dashboard and it's reused forever). Claude tries every new question first (see "Claude answers its own questions" below), so only facts it can't know reach you.
-- CAPTCHAs you actually have to solve, and sign-ins / account creation. Solve or sign in on that tab and the agent notices and carries on by itself; you don't need to press Continue.
+- CAPTCHAs you actually have to solve, and sign-ins / account creation. An "I'm not a robot" box on the form itself doesn't stop the filling: the rest is filled and the tab waits under **Ready to submit** with "tick the box, then Submit". Solve or sign in on that tab and the agent notices and carries on by itself; you don't need to press Continue.
 - Workday and other ATSs, which it fills for you to finish.
 - Forms that showed errors.
 
