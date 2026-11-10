@@ -307,7 +307,7 @@ function drawHistory(){
       <td><a href="${esc(r.url)}" target="_blank">${esc(r.company)} · ${esc(r.title)}</a><div class="mute">${esc(r.ats||"")}${r.mode?" · "+esc(r.mode)+" mode":""}${r.attempts>1?" · "+r.attempts+" attempts":""}</div></td>
       <td class="mute">${esc((r.locations||[]).slice(0,2).join("; "))}</td>
       <td><span class="pill ${esc(st)}">${esc(st==="needs_you"?"needs you":st)}</span>${r.confirmed?` <span class="pill applied">email ✓</span>`:""}${r.notes?`<div class="mute">${esc(r.notes)}</div>`:""}
-        ${(st==="needs_you"||st==="ready")?`<div class="row"><button onclick="setS('${esc(r.job_id)}','applied')">I applied</button></div>`:""}</td>
+        ${(st==="needs_you"||st==="ready")?`<div class="row"><button onclick="setS('${esc(r.job_id)}','applied')">I applied</button><button class="ghost" onclick="setS('${esc(r.job_id)}','skipped')">Skip</button></div>`:""}</td>
       <td class="mute">${files||"–"}</td>
       <td>${sent.length?`<details><summary>${sent.length} answers</summary><ul>${sent.map(a=>`<li><b>${esc(a.q.slice(0,90))}</b>: ${esc(String(a.a).slice(0,160))}</li>`).join("")}</ul></details>`:'<span class="mute">–</span>'}</td></tr>`}).join("")+"</table>"
     :`<div class="empty">Nothing here yet.</div>`;

@@ -323,10 +323,10 @@ def job_status(job_id: str, body: JobStatusIn):
     if body.status not in ("queued", "skipped", "applied", "new"):
         raise HTTPException(400)
     db.set_job(job_id, status=body.status)
-    if body.status == "applied":   # History/Applied counts read the application row, not the job
+    if body.status in ("applied", "skipped"):   # History reads the application row, not the job
         with db.conn() as c:
-            c.execute("UPDATE applications SET status='applied', finished=? WHERE id="
-                      "(SELECT MAX(id) FROM applications WHERE job_id=?)", (db.now(), job_id))
+            c.execute("UPDATE applications SET status=?, finished=? WHERE id="
+                      "(SELECT MAX(id) FROM applications WHERE job_id=?)", (body.status, db.now(), job_id))
     return {"ok": True}
 
 
