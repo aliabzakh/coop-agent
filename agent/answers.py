@@ -164,6 +164,8 @@ def rules(p):
         (L(r"last[ _-]?name|surname|family name"), lambda f, j: p["name"]["last"]),
         (L(r"^(full |legal |your )?name\*?$|^full name"), lambda f, j: f"{p['name']['first']} {p['name']['last']}"),
         (L(r"pronoun"), lambda f, j: p.get("pronouns") or None),
+        (L(r"(school|university|college|student|academic|\.edu|institution(al)?) e-?mail|e-?mail.{0,20}(school|university|student|\.edu)"),
+         lambda f, j: c.get("school_email") or c["email"]),
         (L(r"e-?mail"), lambda f, j: c["email"]),
         (L(r"phone (type|device)|device type"), lambda f, j: choose("mobile", f.get("options")) or "Mobile"),
         (L(r"country (phone )?code"), lambda f, j: choose("canada", f.get("options")) or "+1"),

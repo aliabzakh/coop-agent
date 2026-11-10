@@ -37,6 +37,8 @@ Hard rules:
 5. Values already filled by the rule engine are correct. Leave them unless the page shows an
    error on that field or the screenshot shows they didn't take.
 6. Work-authorization questions: use the WORK AUTHORIZATION FOR THIS JOB block exactly.
+   Email fields take contact.email; only a field that asks for a school / university / student
+   email takes contact.school_email.
 7. Open-ended questions ("Why this company?") may be written in the candidate's voice, 50-120
    words, built only from given facts and the job description. No clichés.
 8. Optional fields that don't matter (e.g. "How did you hear" when no option fits, marketing

@@ -32,6 +32,14 @@ def test_work_auth_by_country():
     assert plan_for("Will you now or in the future require sponsorship?", job=CA_JOB)["value"] == "No"
 
 
+def test_emails():
+    from agent.config import profile
+    c = profile()["contact"]
+    assert plan_for("Email", "email", None)["value"] == c["email"] and c["email"].endswith("@gmail.com")
+    assert plan_for("Confirm email address", "email", None)["value"] == c["email"]
+    assert plan_for("University email address", "email", None)["value"] == c["school_email"]
+
+
 def test_never_guesses_unknown_facts():
     step = plan_for("What is your current cumulative GPA?", "text", None)
     assert step["action"] == "ask"

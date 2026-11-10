@@ -227,7 +227,7 @@ def render(letter):
     tex = (r"\documentclass[11pt,letterpaper]{article}\usepackage[margin=1in]{geometry}\usepackage[T1]{fontenc}"
            r"\usepackage[utf8]{inputenc}\usepackage{lmodern}\usepackage{microtype}\setlength{\parskip}{9pt}"
            r"\setlength{\parindent}{0pt}\pagenumbering{gobble}\begin{document}"
-           + f"\\textbf{{\\large {_esc(name)}}}\\\\ {_esc(c['email'])} \\textbar{{}} {_esc(c['phone'])} \\textbar{{}} {_esc(c['github'])}\n\n"
+           + f"\\textbf{{\\large {_esc(name)}}}\\\\ {_esc(c.get('school_email') or c['email'])} \\textbar{{}} {_esc(c['phone'])} \\textbar{{}} {_esc(c['github'])}\n\n"
            + f"{time.strftime('%B %-d, %Y')}\n\nDear {_esc(letter.get('company') or '')} Hiring Team,\n\n{paras}\n\n"
            + f"Sincerely,\\\\ {_esc(name)}\n\\end{{document}}\n")
     return compile_pdf(tex, DATA / "resumes" / letter["job_id"] / "cover")

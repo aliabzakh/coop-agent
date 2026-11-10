@@ -76,9 +76,10 @@ Also read the `work_authorization.united_states` block (see "US work authorizati
 2. Under **OAuth consent screen**, choose External, fill in the app name and your email, and add yourself under **Test users**.
 3. Under **Credentials → Create credentials → OAuth client ID**, choose **Desktop app** and download the JSON file. Save it as `data/gmail_credentials.json`.
 4. Run `python -m agent gmail-auth` and approve the request in the browser. The scope is read-only.
-5. Your UW address is Outlook, which the agent can't read. Either forward UW mail to Gmail (Outlook → Settings → Mail → Forwarding, keep a copy), or put your Gmail in `profile.yaml → contact.email`.
+5. Forms and new accounts get your Gmail (`profile.yaml → contact.email`), so verification codes land where the agent can read them. Your UW address (`contact.school_email`) stays on your résumé and cover letters, and is typed only where a form asks for a school email.
+6. In **OAuth consent screen**, press **Publish app** ("In production"). Otherwise Google expires the login every 7 days.
 
-Google expires test-mode logins after 7 days. If codes stop arriving, run `gmail-auth` again.
+If codes stop arriving, run `gmail-auth` again.
 
 ### 5. Start the agent
 ```bash
