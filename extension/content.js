@@ -641,6 +641,22 @@
     return { plan: res.plan, asks: res.asks || 0, uploadName: res.upload_name, tried: ctx.tried };
   }
 
+  // A one-page form the rules filled completely needs no look from Claude: every required field
+  // holds a value, nothing failed, no errors, and Submit is the only way on (no "Next").
+  async function readyByRules(plan) {
+    if (!(await collect({ withOptions: false })).length) return false;
+    if (!submitButton() || nextButton() || errorsOnPage().length || signinWall() || visibleChallenge()) return false;
+    if ((plan || []).some((st) => st.filled === false)) return false;
+    return Object.values(REG).every((f) => !f.required || f.els.some(hasValue) || (f.type === "file" && hasFile(f.els[0])));
+  }
+  // What the page holds right now (fields, values, errors), to notice a look that changed nothing.
+  function pageState(page) {
+    const s = page.url + "|" + JSON.stringify(page.errors) + "|" + page.elements.map((e) => `${e.kind}:${e.label}=${e.value ?? ""}${e.checked ? "+" : ""}${e.selected ? "*" : ""}`).join("|");
+    let h = 7;
+    for (let i = 0; i < s.length; i++) h = (h * 31 + s.charCodeAt(i)) | 0;
+    return h.toString(36);
+  }
+
   async function run(job, mode, ctx = {}) {
     ctx = { turns: 0, budget: 14, history: [], asks: 0, plan: [], ...ctx };
     const since = Math.floor(Date.now() / 1000) - 5;
@@ -677,19 +693,33 @@
       }
       if (await challengeBlocking()) { verdict = { status: "needs_you", reason: "a CAPTCHA is on the form", wall: "captcha" }; break; }
       if (dismissCookies()) await sleep(800);
-      // Claude always gets at least one look before a job counts as ready, even when the rules filled
-      // everything: it catches typeaheads that weren't confirmed, fields the rules missed, page errors.
+      // The rules filled a one-page form completely: no need to pay for a look.
+      if (!ctx.turns && await readyByRules(ctx.plan)) {
+        verdict = { status: "ready_to_submit", reason: "filled from your profile and saved answers; only Submit is left" };
+        break;
+      }
       if (ctx.turns >= ctx.budget) { verdict = { status: "needs_you", reason: `stopped after ${ctx.turns} looks without finishing` }; break; }
 
       status(`Claude is looking at the page (look ${ctx.turns + 1})`);
       let page = snapshot();
       for (let k = 0; k < 2 && !page.elements.length; k++) { await sleep(2500); page = snapshot(); }   // still rendering
+      // Claude's last steps changed nothing on the page: looking again would only repeat them.
+      const state = pageState(page);
+      const prev = ctx.history[ctx.history.length - 1];
+      if (prev && prev.state === state && !["handed_back"].includes(prev.status)) {
+        const waited = (prev.actions || []).every((a) => ["wait", "scroll"].includes(a.op));
+        ctx.still = (ctx.still || 0) + 1;
+        if (!waited || ctx.still >= 2) {
+          verdict = { status: "needs_you", reason: `stuck: the page didn't change after Claude's last step (${(prev.progress || "").slice(0, 80)})` };
+          break;
+        }
+      } else ctx.still = 0;
       const shot = await screenshot();
       const t0 = Date.now();
       const r = await send({ type: "api", path: "/api/navigate", method: "POST", body: { job_id: job.id, page, history: ctx.history, screenshot: shot } });
       ctx.turns++;
       if (r.error) { verdict = { status: "needs_you", reason: "agent error: " + r.error }; break; }
-      const entry = { url: location.href, status: r.status, progress: r.progress, reason: r.reason, actions: r.actions || [], asks: r.asks || [],
+      const entry = { url: location.href, state, status: r.status, progress: r.progress, reason: r.reason, actions: r.actions || [], asks: r.asks || [],
         failed: [], seconds: Math.round((Date.now() - t0) / 100) / 10, errors: page.errors };
       if (r.progress) status(r.progress);
       for (const a of r.actions || []) {
@@ -739,5 +769,5 @@
   });
 
   // test hook
-  window.__caTest = { isTrap, visibleChallenge, captchaSolved, signinWall, onInterstitial, fit, deepAll, collect, apply: (s, j, n) => apply(s, j, n), best, REG: () => REG, snapshot, doAction, NAV: () => NAV, fillByRules };
+  window.__caTest = { submitButton, nextButton, errorsOnPage, readyByRules, pageState, isTrap, visibleChallenge, captchaSolved, signinWall, onInterstitial, fit, deepAll, collect, apply: (s, j, n) => apply(s, j, n), best, REG: () => REG, snapshot, doAction, NAV: () => NAV, fillByRules };
 })();

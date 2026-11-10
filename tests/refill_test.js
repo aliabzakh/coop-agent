@@ -36,5 +36,14 @@ d.getElementById("cv").addEventListener("change", (e) => { const n = e.target.fi
   assert.equal(d.getElementById("fn").value, "Ali (edited by you)", "your edit kept");
   assert.equal(d.querySelector(".select__single-value").textContent, "University of Waterloo");
   assert.equal(d.getElementById("ra").value, "No", "the new question still gets filled");
+  // everything required is filled and Submit is the only way on: no look from Claude needed
+  d.querySelector("form").insertAdjacentHTML("beforeend", `<button type="submit">Submit application</button>`);
+  d.querySelectorAll("input,select").forEach((e) => e.setAttribute("required", ""));
+  assert.equal(await w.__caTest.readyByRules([]), false, "no résumé attached yet");
+  d.getElementById("cv").closest(".field").insertAdjacentHTML("beforeend", `<span>Ali_Abzakh_Resume.pdf</span>`);   // jsdom cannot attach files
+  assert.equal(await w.__caTest.readyByRules([]), true);
+  assert.equal(await w.__caTest.readyByRules([{ filled: false }]), false, "a rule fill that failed still gets a look");
+  d.querySelector("form").insertAdjacentHTML("beforeend", `<div class="field"><label for="why">Why us?</label><textarea id="why" required></textarea></div>`);
+  assert.equal(await w.__caTest.readyByRules([]), false, "an empty required field still gets a look");
   console.log("ok: second pass keeps filled fields, uploads once, fills only the new question");
 })();
