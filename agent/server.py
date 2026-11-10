@@ -487,6 +487,24 @@ def activity_out():
 
 
 # ---------------------------------------------------------------- dashboard
+QUEUE_COLS = "id,company,title,url,ats,score,reasons,locations,posted,status,source,priority,deadline,level,note"
+
+
+def _ranked(rows):
+    """The one order every job table uses: jobs you added first, then score, then newest."""
+    return sorted(rows, key=lambda x: (x.get("priority") or 0, x.get("score") or 0, x.get("posted") or 0, x["id"]), reverse=True)
+
+
+def _queue(c, where, args, limit):
+    """Queued jobs (best first) with what the job tables show."""
+    rows = [db.row(r) for r in c.execute(
+        f"SELECT {QUEUE_COLS} FROM jobs WHERE status IN ('queued','new') {where} "
+        "ORDER BY COALESCE(priority,0) DESC, score DESC, COALESCE(posted,0) DESC, id DESC LIMIT ?", (*args, limit))]
+    for x in rows:
+        x["tailored"] = tailor.is_tailored(x["id"])
+    return _ranked(rows)
+
+
 @app.get("/api/dashboard", dependencies=[Depends(auth)])
 def dashboard_data():
     with db.conn() as c:
@@ -495,18 +513,12 @@ def dashboard_data():
         needs = [db.row(r) for r in c.execute("SELECT * FROM jobs WHERE status='needs_you' ORDER BY updated DESC LIMIT 100")]
         ready = [db.row(r) for r in c.execute("SELECT id,company,title,url,ats,locations,note,updated,resume_url FROM jobs WHERE status='ready' ORDER BY updated DESC LIMIT 100")]
         ats = blended_ats()       # what Blended will apply to; the rest are on the Support tab
-        queue = [db.row(r) for r in c.execute("SELECT id,company,title,url,ats,score,reasons,locations,posted,status,source,priority,deadline,level,note FROM jobs "
-                                              f"WHERE status IN ('queued','new') AND ats IN ({','.join('?' * len(ats))}) "
-                                              "ORDER BY COALESCE(priority,0) DESC, score DESC, posted DESC LIMIT 100", tuple(ats))]
+        queue = _queue(c, f"AND ats IN ({','.join('?' * len(ats))})", tuple(ats), 100)
         apps = [db.row(r) for r in c.execute(
             "SELECT a.*, j.company, j.title, j.url FROM applications a JOIN jobs j ON j.id=a.job_id ORDER BY a.finished DESC LIMIT 100")]
-    with db.conn() as c:       # every WaterlooWorks posting shows, even below the top 100: there are few, and they have deadlines
+        # every WaterlooWorks posting shows, even below the top 100: there are few, and they have deadlines
         have = {x["id"] for x in queue}
-        queue += [db.row(r) for r in c.execute(
-            "SELECT id,company,title,url,ats,score,reasons,locations,posted,status,source,priority,deadline,level,note FROM jobs "
-            "WHERE status IN ('queued','new') AND source='waterlooworks' ORDER BY score DESC") if r["id"] not in have]
-    for x in queue:
-        x["tailored"] = tailor.is_tailored(x["id"])
+        queue = _ranked(queue + [x for x in _queue(c, "AND source='waterlooworks'", (), 1000) if x["id"] not in have])
     today, week, by_status = _counts()
     return {"today": today, "week": week, "cap": targets()["caps"]["per_day"], "jobs": by_status, "questions": q, "needs": needs, "ready": ready, "queue": queue,
             "apps": apps, "activity": activity_out(), "blended_ats": blended_ats()}
@@ -735,10 +747,7 @@ def support_jobs(scope: str = "other"):
     ats = blended_ats()
     where = f"AND ats NOT IN ({','.join('?' * len(ats))})" if scope != "all" else ""
     with db.conn() as c:
-        rows = [db.row(r) for r in c.execute(
-            "SELECT id,company,title,url,ats,score,locations,posted,status,deadline,source FROM jobs "
-            f"WHERE status IN ('queued','new') {where} ORDER BY COALESCE(priority,0) DESC, score DESC, posted DESC LIMIT 300",
-            tuple(ats) if where else ()).fetchall()]
+        rows = _queue(c, where, tuple(ats) if where else (), 300)
         total = c.execute(f"SELECT COUNT(*) FROM jobs WHERE status IN ('queued','new') {where}", tuple(ats) if where else ()).fetchone()[0]
     return {"jobs": rows, "total": total, "blended_ats": ats}
 

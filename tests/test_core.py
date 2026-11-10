@@ -464,6 +464,30 @@ def test_blended_queue_looks_and_issues():
         db.DATA, server.DATA = real
 
 
+def test_job_tables_share_one_order():
+    """Today's queue and Support's list rank jobs the same way, with the score reasons on both:
+    a WaterlooWorks posting that scores highest is first on both, not tacked on after the rest."""
+    import tempfile
+    from agent import server
+    tmp = pathlib.Path(tempfile.mkdtemp())
+    real = (db.DATA, server.DATA)
+    db.DATA = server.DATA = tmp
+    try:
+        with db.conn() as c:
+            for jid, ats, src, score in (("t-gh", "greenhouse", "simplify", 20), ("t-ww", "waterlooworks", "waterlooworks", 30),
+                                         ("t-ic", "icims", "simplify", 25), ("t-wd", "workday", "simplify", 10)):
+                c.execute("INSERT INTO jobs(id,company,title,url,ats,locations,terms,status,source,posted,score,reasons,created,updated) "
+                          "VALUES(?,?,?,?,?,'[]','[]','queued',?,1,?,'+5 why',1,1)", (jid, "Co " + jid, "Intern", f"https://x/{jid}", ats, src, score))
+        today = [x["id"] for x in server.dashboard_data()["queue"]]
+        everything = server.support_jobs("all")["jobs"]
+        assert today == ["t-ww", "t-gh", "t-wd"]
+        assert [x["id"] for x in everything] == ["t-ww", "t-ic", "t-gh", "t-wd"]
+        assert [x["id"] for x in server.support_jobs("other")["jobs"]] == ["t-ww", "t-ic"]
+        assert all(x["reasons"] == "+5 why" and "tailored" in x for x in everything)
+    finally:
+        db.DATA, server.DATA = real
+
+
 def test_support_fill_and_2031():
     """Support's fill: rules only (no Claude even with written answers on), nothing queued; the
     2031 variant answers graduation questions with 2031."""
