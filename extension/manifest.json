@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "Co-op Agent (local)",
-  "version": "0.3.0",
+  "version": "0.4.0",
   "description": "Fills internship applications from your local co-op agent, in a window of its own. Claude finishes the hard ones; you press Submit.",
   "permissions": [
     "storage",
@@ -11,6 +11,7 @@
     "alarms",
     "notifications",
     "power",
+    "idle",
     "tabGroups"
   ],
   "host_permissions": [

@@ -80,6 +80,17 @@ const settle = () => new Promise((r) => setTimeout(r, 30));
   const other = await w.message({ type: "account", action: "get" }, { tab: { id: 77 }, url: "https://acme.wd5.myworkdayjobs.com/login" });
   assert.ok(other.error && !other.password, "a tab the agent doesn't own gets nothing");
 
+  // "only while I'm away": nothing starts while you're at the keyboard, or outside your hours
+  w = worker();
+  w.store.away = 5;
+  assert.match(await w.run(`holdOff({})`), /away for 5 min/);
+  w.store.away = 0;
+  assert.equal(await w.run(`holdOff({})`), "");
+  const h = new Date().getHours();
+  assert.match(await w.run(`holdOff({ schedule: { hours: [${(h + 2) % 24}, ${(h + 3) % 24}] } })`), /Waiting for your hours/);
+  assert.equal(await w.run(`holdOff({ schedule: { hours: [${h}, ${(h + 1) % 24}] } })`), "");
+  assert.equal(await w.run(`holdOff({ schedule: { hours: [${(h + 23) % 24}, ${(h + 1) % 24}] } })`), "");     // a range that wraps past midnight still works
+
   // links open where applying starts
   assert.equal(w.run(`applyUrl({ url: "https://x.icims.com/jobs/82077/data-developer/job" })`), "https://x.icims.com/jobs/82077/login");
   assert.equal(w.run(`applyUrl(${JSON.stringify(JOB)})`), JOB.url + "/apply/applyManually");

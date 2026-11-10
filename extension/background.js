@@ -6,7 +6,7 @@
 //   - the waiting window: forms ready for you. Only comes forward when you ask.
 // State lives in storage so a worker restart picks up where it left off.
 
-const DEFAULTS = { server: "http://127.0.0.1:8765", token: "", mode: "review" };
+const DEFAULTS = { server: "http://127.0.0.1:8765", token: "", mode: "review", away: 0 };   // away: minutes you must be idle before a job starts (0 = any time)
 const cfg = () => chrome.storage.local.get(DEFAULTS);
 const EMPTY = { running: false, current: null, nextAt: 0, windowId: null, reviewWindowId: null, last: "", activity: "", parked: {} };
 // Kept in local storage (not session) so reloading or updating the extension doesn't forget which
@@ -94,6 +94,8 @@ async function tick() {
   if (!s) { await setState({ nextAt: Date.now() + 60e3 }); return activity("Local server not reachable — is `python -m agent serve` running?"); }
   const handedBack = Object.entries(st.parked).filter(([, p]) => p.resumeRequested).sort((a, b) => a[1].resumeRequested - b[1].resumeRequested)[0];
   if (handedBack) return resumeParked(+handedBack[0], s);
+  const hold = await holdOff(s);        // not while you're at the keyboard, or outside your hours, if you asked for that
+  if (hold) return activity(hold);
   const open = Object.keys(st.parked).length;
   const waiting = s.keep_tabs ? open : Math.max(open, (s.jobs?.ready || 0) + (s.jobs?.needs_you || 0));
   if (waiting >= (s.park_limit || 10)) return activity(`Paused: ${waiting} jobs are waiting for you (see the dashboard)`);
@@ -102,6 +104,22 @@ async function tick() {
   try { res = await api("/api/next"); } catch (e) { await setState({ nextAt: Date.now() + 60e3 }); return activity("Server error: " + e.message); }
   if (!res.job) { await setState({ last: res.reason, nextAt: Date.now() + 10 * 60e3 }); return activity(`Queue: ${res.reason}. Checking again in 10 min`); }
   await openJob(res.job, s);
+}
+
+// When may a new job start? Your choice in the popup ("only while I'm away") and the hours in
+// targets.yaml -> schedule.hours. A job already under way always finishes.
+async function holdOff(s) {
+  const hrs = (s.schedule || {}).hours || [];
+  if (hrs.length === 2) {
+    const h = new Date().getHours(), [a, b] = hrs;
+    if (!(a <= b ? h >= a && h < b : h >= a || h < b)) return `Waiting for your hours (${a}:00 to ${b}:00, set in targets.yaml)`;
+  }
+  const mins = +(await cfg()).away || 0;
+  if (mins > 0 && chrome.idle) {
+    const state = await chrome.idle.queryState(Math.max(15, mins * 60)).catch(() => "idle");
+    if (state === "active") return `Waiting until you've been away for ${mins} min (change "When" in the popup)`;
+  }
+  return "";
 }
 
 async function liveWindow(id) {

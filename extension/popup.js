@@ -3,9 +3,10 @@ const msg = (m) => new Promise((r) => chrome.runtime.sendMessage(m, r));
 const esc = (s) => String(s || "").replace(/[&<>]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;" })[c]);
 
 async function refresh() {
-  const c = await chrome.storage.local.get({ token: "", mode: "review", server: "http://127.0.0.1:8765" });
+  const c = await chrome.storage.local.get({ token: "", mode: "review", away: 0, server: "http://127.0.0.1:8765" });
   if (document.activeElement !== $("token")) $("token").value = c.token;
   $("mode").value = c.mode;
+  if (document.activeElement !== $("away")) $("away").value = String(c.away || 0);
   const st = await msg({ type: "state" });
   // What it's doing right now, with a countdown while it paces itself between jobs
   let now = !st.running ? "Stopped" : st.activity || "Running";
@@ -13,10 +14,11 @@ async function refresh() {
   $("now").textContent = now;
   const parked = Object.values(st.parked || {});
   const ready = parked.filter((p) => p.kind === "ready").length, needs = parked.length - ready;
-  let line = parked.length ? `Waiting for you in the agent window: <b>${ready}</b> ready to submit, <b>${needs}</b> need you` : "Nothing waiting for you";
+  let line = parked.length ? `Open tabs: <b>${ready}</b> ready to submit, <b>${needs}</b> need you` : "";
   try {
     const r = await fetch(c.server + "/api/status", { headers: { "X-Agent-Token": c.token } });
-    if (r.ok) { const s = await r.json(); line += `<br>Today ${s.today}/${s.cap} · this week ${s.week} · queued ${s.jobs.queued || 0}`; }
+    if (r.ok) { const s = await r.json(); const w = (s.jobs.ready || 0) + (s.jobs.needs_you || 0);
+      line += `${line ? "<br>" : ""}${w ? `<b>${s.jobs.ready || 0}</b> ready for you, <b>${s.jobs.needs_you || 0}</b> need you (Dashboard)` : "Nothing waiting for you"}<br>Today ${s.today}/${s.cap} · this week ${s.week} · queued ${s.jobs.queued || 0}`; }
     else line += "<br>Server says: wrong token";
   } catch { line += "<br>Local server not running"; }
   if (st.last) line += `<br><span style="opacity:.8">Last: ${esc(st.last)}</span>`;
@@ -24,6 +26,7 @@ async function refresh() {
 }
 $("token").onchange = () => chrome.storage.local.set({ token: $("token").value.trim() }).then(refresh);
 $("mode").onchange = () => chrome.storage.local.set({ mode: $("mode").value });
+$("away").onchange = () => chrome.storage.local.set({ away: +$("away").value });
 $("start").onclick = async () => { await msg({ type: "start" }); refresh(); };
 $("stop").onclick = async () => { await msg({ type: "stop" }); refresh(); };
 $("add").onclick = async () => {
@@ -39,7 +42,7 @@ $("letter").onclick = async () => {
   $("now").textContent = r?.error ? "Couldn't draft: " + r.error : `Cover letter for ${r.company} is ready in the dashboard (Cover letters tab)`;
 };
 $("fill").onclick = async () => { await msg({ type: "fill_active" }); window.close(); };
-$("win").onclick = async () => { const r = await msg({ type: "show_window" }); if (!r?.ok) $("now").textContent = "Nothing waiting yet"; };
+$("win").onclick = async () => { const r = await msg({ type: "show_window" }); if (!r?.ok) $("now").textContent = "No agent window open. Filled forms wait in the Dashboard."; };
 $("dash").onclick = async () => { const c = await chrome.storage.local.get({ server: "http://127.0.0.1:8765" }); chrome.tabs.create({ url: c.server }); };
 refresh();
 setInterval(refresh, 1000);
