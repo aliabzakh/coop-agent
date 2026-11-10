@@ -92,14 +92,15 @@ SCHEMA = {
 def _system():
     p = profile()
     fixed = p.get("fixed_answers") or {}
-    with db.conn() as c:
-        saved = [(r["label"], r["answer"]) for r in c.execute("SELECT label, answer FROM answer_bank ORDER BY updated DESC LIMIT 150")]
+    with db.conn() as c:     # sorted by question, not by date, so the text only changes where an answer did
+        saved = [(r["label"], r["answer"]) for r in c.execute("SELECT label, answer FROM answer_bank ORDER BY key LIMIT 150")]
     rest = {k: v for k, v in p.items() if k != "fixed_answers"}
-    return (RULES
-            + f"\n\nPROFILE (YAML):\n{yaml.safe_dump(rest, sort_keys=False, allow_unicode=True)}"
-            + "\nPRESET ANSWERS (question pattern -> answer):\n" + "\n".join(f"- {k} -> {v}" for k, v in fixed.items())
-            + "\n\nSAVED ANSWERS (question -> the candidate's own answer):\n" + "\n".join(f"- {l} -> {a}" for l, a in saved)
-            + f"\n\nRÉSUMÉ:\n{answers.resume_text()[:6000]}")
+    stable = (RULES
+              + f"\n\nPROFILE (YAML):\n{yaml.safe_dump(rest, sort_keys=False, allow_unicode=True)}"
+              + "\nPRESET ANSWERS (question pattern -> answer):\n" + "\n".join(f"- {k} -> {v}" for k, v in fixed.items())
+              + f"\n\nRÉSUMÉ:\n{answers.resume_text()[:6000]}")
+    # Saved answers grow all the time, so they go in their own block after the cached part.
+    return [stable, "SAVED ANSWERS (question -> the candidate's own answer):\n" + "\n".join(f"- {l} -> {a}" for l, a in saved)]
 
 
 def _work_auth(job):

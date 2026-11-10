@@ -87,6 +87,16 @@ def test_recency():
     assert abs((s[0] - s[2]) - 5) < 0.2                              # half the boost is gone after a week
 
 
+def test_prompt_cache_blocks():
+    b = llm.system_blocks(["rules + profile + résumé", "saved answers"], cache=True)
+    assert [x["text"] for x in b] == ["rules + profile + résumé", "saved answers"]
+    assert all(x["cache_control"]["type"] == "ephemeral" for x in b)
+    assert "cache_control" not in llm.system_blocks("one", cache=False)[0]
+    from agent import navigator
+    stable, saved = navigator._system()
+    assert "SAVED ANSWERS (question" not in stable and saved.startswith("SAVED ANSWERS (question")
+
+
 def test_codes():
     assert extract_code("Your security code", "paste this code into the application: Xk3fP9qR.") == "Xk3fP9qR"
     assert extract_code("Verify", "Your verification code is 482913") == "482913"

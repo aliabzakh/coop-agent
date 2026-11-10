@@ -75,10 +75,11 @@ def _system():
     p = {k: v for k, v in profile().items() if k != "fixed_answers"}
     with db.conn() as c:
         saved = [(r["label"], r["answer"]) for r in c.execute(
-            "SELECT label, answer FROM answer_bank WHERE COALESCE(source,'you')='you' ORDER BY updated DESC LIMIT 120")]
-    return (RULES + f"\n\nPROFILE (YAML):\n{yaml.safe_dump(p, sort_keys=False, allow_unicode=True)}"
-            + "\nSAVED ANSWERS (the candidate's own):\n" + "\n".join(f"- {l} -> {a}" for l, a in saved)
-            + f"\n\nRÉSUMÉ:\n{answers.resume_text()[:6000]}")
+            "SELECT label, answer FROM answer_bank WHERE COALESCE(source,'you')='you' ORDER BY key LIMIT 120")]
+    # Stable part first (cached across calls); your saved answers, which change, in a block after it.
+    return [RULES + f"\n\nPROFILE (YAML):\n{yaml.safe_dump(p, sort_keys=False, allow_unicode=True)}"
+            + f"\n\nRÉSUMÉ:\n{answers.resume_text()[:6000]}",
+            "SAVED ANSWERS (the candidate's own):\n" + "\n".join(f"- {l} -> {a}" for l, a in saved)]
 
 
 def _ask(items, job=None):

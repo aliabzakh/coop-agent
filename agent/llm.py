@@ -21,13 +21,23 @@ LAST = {"searched": False, "usage": None}   # details of the most recent call
 WEB_SEARCH = {"type": "web_search_20260209", "name": "web_search", "max_uses": 3}
 
 
+def system_blocks(system, cache=False):
+    """The system prompt as content blocks. A list of strings becomes one block each, so the part
+    that never changes (rules, profile, résumé) goes first and stays cached when a later part
+    (your saved answers, which grow all the time) changes. Each block is its own cache breakpoint."""
+    parts = [system] if isinstance(system, str) else [x for x in system if x]
+    mark = {"cache_control": {"type": "ephemeral", "ttl": "1h"}} if cache else {}
+    return [{"type": "text", "text": t, **mark} for t in parts[:4]]
+
+
 def complete(system, user, model=MODEL_SMART, max_tokens=2000, tools=None, cache=False, effort=None, schema=None):
     """One Claude call. `cache=True` marks the system prompt (profile + résumé) for prompt
-    caching, so repeat calls within the hour pay ~10% for that part. `user` is text or a
-    list of content blocks (e.g. a screenshot plus text). `schema` forces a JSON reply."""
+    caching, so repeat calls within the hour pay ~10% for that part. `system` is text or a list
+    of texts, stable parts first (see system_blocks). `user` is text or a list of content
+    blocks (e.g. a screenshot plus text). `schema` forces a JSON reply."""
     import anthropic
     client = anthropic.Anthropic()
-    sys_block = [{"type": "text", "text": system, **({"cache_control": {"type": "ephemeral", "ttl": "1h"}} if cache else {})}]
+    sys_block = system_blocks(system, cache)
     messages = [{"role": "user", "content": user}]
     output_config = {"effort": effort or EFFORT}
     if schema:
@@ -58,7 +68,9 @@ def complete(system, user, model=MODEL_SMART, max_tokens=2000, tools=None, cache
 
 
 def complete_json(system, user, model=MODEL_SMART, max_tokens=2000, **kw):
-    text = complete(system + "\nReply with a single JSON object and nothing else.", user, model, max_tokens, **kw)
+    note = "Reply with a single JSON object and nothing else."
+    system = system + "\n" + note if isinstance(system, str) else [system[0] + "\n" + note, *system[1:]]
+    text = complete(system, user, model, max_tokens, **kw)
     m = re.search(r"\{.*\}", text[text.find("{"):] if "{" in text else text, re.S)
     if not m:
         raise ValueError(f"no JSON in model reply: {text[:200]}")

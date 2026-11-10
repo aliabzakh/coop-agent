@@ -357,14 +357,16 @@ def model_answers(fields, job, page_text, p):
         "in the candidate's voice, 50-140 words, plain and specific, built only from given facts and the job "
         "description. No clichés, no exaggeration.\n"
         "4. For questions with options, value must be copied exactly from the options.\n"
-        "5. Optional questions that don't matter: return {\"skip\": true}.")
-    user = (
+        "5. Optional questions that don't matter: return {\"skip\": true}.\n\n"
+        # profile + résumé sit in the system prompt so they're cached from one form to the next
         f"PROFILE (YAML):\n{yaml.safe_dump({k: v for k, v in p.items() if k != 'fixed_answers'}, sort_keys=False)}\n"
-        f"RÉSUMÉ:\n{resume_text()[:6000]}\n\nJOB: {job.get('title')} at {job.get('company')} "
+        f"RÉSUMÉ:\n{resume_text()[:6000]}")
+    user = (
+        f"JOB: {job.get('title')} at {job.get('company')} "
         f"({', '.join(job.get('locations') or [])})\nJOB PAGE TEXT:\n{(page_text or job.get('jd') or '')[:6000]}\n\n"
         f"QUESTIONS:\n{json.dumps(spec, ensure_ascii=False)}\n\n"
         'Return {"answers": {"<key>": {"value": "...", "source": "profile|resume|written"} | {"ask": true} | {"skip": true}}}')
-    res = llm.complete_json(system, user, model=MODEL_SMART, max_tokens=3000).get("answers", {})
+    res = llm.complete_json(system, user, model=MODEL_SMART, max_tokens=3000, cache=True).get("answers", {})
     out = []
     for f in fields:
         a = res.get(f["key"]) or {"ask": True}
