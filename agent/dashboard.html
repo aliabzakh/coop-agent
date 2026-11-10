@@ -96,6 +96,7 @@ td.sel,th.sel{width:30px;padding-right:0}td.sel input,th.sel input{width:auto}
     <button data-tab="history">History</button>
     <button data-tab="bank">Question bank<span class="n" id="tn-bank" hidden></span></button>
     <button data-tab="letters">Cover letters</button>
+    <button data-tab="accounts">Accounts</button>
   </nav>
 </header>
 
@@ -179,6 +180,12 @@ td.sel,th.sel{width:30px;padding-right:0}td.sel input,th.sel input{width:auto}
   <div class="note" style="margin:-4px 0 10px">Saved in config/letter_blocks.yaml. Every paragraph must be true; letters copy them word for word.</div>
   <div class="card wrap" id="library"></div>
 </section>
+<section id="tab-accounts" hidden>
+  <div class="section"><div class="section-head"><h2>Accounts on hiring sites <span class="count" id="acount"></span></h2>
+    <div class="sub">Sites where the agent made an account to apply, with your application email. Each has its own generated password, kept in your Mac's Keychain
+      (open <b>Keychain Access</b> and search for <b>coop-agent</b> to see or copy one). Passwords are never shown here, never stored in the agent's database, and never sent to Claude.</div></div></div>
+  <div class="card wrap" id="acctTable"></div>
+</section>
 </main>
 <div id="toast"></div>
 <script>
@@ -194,8 +201,8 @@ const store={get:k=>{try{return localStorage.getItem(k)}catch(e){return null}},s
 // ---------------------------------------------------------------- tabs
 let tab=store.get("tab")||"today";
 function show(t){tab=t;store.set("tab",t);document.querySelectorAll(".tabs button").forEach(b=>b.classList.toggle("on",b.dataset.tab===t));
-  for(const s of ["today","history","bank","letters"])document.getElementById("tab-"+s).hidden=s!==t;
-  ({today:loadToday,history:loadHistory,bank:loadBank,letters:loadLetters})[t]()}
+  for(const s of ["today","history","bank","letters","accounts"])document.getElementById("tab-"+s).hidden=s!==t;
+  ({today:loadToday,history:loadHistory,bank:loadBank,letters:loadLetters,accounts:loadAccounts})[t]()}
 document.querySelectorAll(".tabs button").forEach(b=>b.onclick=()=>show(b.dataset.tab));
 
 // ---------------------------------------------------------------- Claude buttons (shared)
@@ -413,6 +420,17 @@ async function delBank(i){const r=bankTable._rows[i];
   await api("/api/catalog/delete",{method:"POST",body:JSON.stringify({key:r.key,forget_answer:true})});toast("Deleted from the question bank.");loadBank()}
 async function forgetBank(i){const r=bankTable._rows[i];await api("/api/bank/forget",{method:"POST",body:JSON.stringify({key:r.key})});toast("Saved answer forgotten.");loadBank()}
 bsearch.oninput=drawBank;
+
+// ---------------------------------------------------------------- Accounts
+const ASTATE={new:["being set up","needs_you"],active:["working","applied"],exists:["yours: the agent doesn't know its password","needs_you"],failed:["sign-in failed","failed"]};
+async function loadAccounts(){const A=(await api("/api/accounts")).accounts;acount.textContent=A.length?`${A.length}`:"";
+  acctTable.innerHTML=A.length?`<table><tr><th>Site</th><th>Email</th><th>Status</th><th>Made</th><th></th></tr>`+A.map(a=>{const[t,c]=ASTATE[a.state]||[a.state,""];
+    return `<tr><td><a href="https://${esc(a.host)}" target="_blank">${esc(a.host)}</a></td><td class="mute">${esc(a.email)}</td>
+      <td><span class="pill ${c}">${esc(t)}</span>${a.note?`<div class="mute">${esc(a.note)}</div>`:""}</td><td class="mute">${day(a.created)}</td>
+      <td style="text-align:right"><button class="ghost" onclick="forgetAccount('${esc(a.host)}')" title="Delete the saved password and this row. The account on the site itself stays.">Forget</button></td></tr>`}).join("")+"</table>"
+    :`<div class="empty">No accounts yet. The first Workday (or iCIMS, Oracle...) job that asks for one gets it made automatically.</div>`}
+async function forgetAccount(host){if(!confirm(`Forget the account on ${host}? Its saved password is deleted from your Keychain. The account on the site stays; the agent would need you to sign in or reset the password there next time.`))return;
+  await api("/api/accounts/"+encodeURIComponent(host),{method:"DELETE"});toast("Forgotten.");loadAccounts()}
 
 // ---------------------------------------------------------------- Cover letters
 let LS={letters:[],blocks:[],settings:{}};
