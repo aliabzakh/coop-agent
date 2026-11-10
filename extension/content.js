@@ -100,6 +100,14 @@
   function isCombo(el) {
     return el.getAttribute("role") === "combobox" || /select__input|react-select/i.test(el.className + " " + el.id);
   }
+  // What a dropdown-style box currently shows as chosen. Sites like react-select (Greenhouse) and
+  // Workday keep the pick in a separate element and leave the search box itself empty.
+  function comboValue(el) {
+    if (el.value && el.value.trim()) return el.value.trim();
+    const c = el.closest(".select__control, [class*='control' i], [class*='container' i], [data-automation-id*='multiselect' i]") || containerOf(el);
+    const shown = c?.querySelector(".select__single-value, [class*='singleValue' i], [class*='single-value' i], [class*='multiValue' i], [class*='multi-value' i], [data-automation-id='selectedItem'], [data-automation-id='promptOption']");
+    return text(shown);
+  }
   async function comboOptions(el) {
     await openCombo(el);
     await sleep(350);
@@ -145,7 +153,7 @@
       const f = { key: "ca" + i++, label: cleanLabel(label), required: isRequired(el, label), els: [el] };
       if (el.tagName === "SELECT") { f.type = "select"; f.options = [...el.options].map((o) => text(o)).filter(Boolean); }
       else if (el.tagName === "TEXTAREA") f.type = "textarea";
-      else if (isCombo(el)) { f.type = "combobox"; f.options = withOptions ? await comboOptions(el) : []; }
+      else if (isCombo(el)) { f.type = "combobox"; f.options = withOptions && !comboValue(el) ? await comboOptions(el) : []; }
       else if (el.type === "checkbox") f.type = "checkbox";
       else f.type = ["email", "tel", "url", "number", "date", "file"].includes(el.type) ? el.type : "text";
       if (f.type === "file" && !f.label) f.label = text(containerOf(el)).slice(0, 80);
@@ -506,6 +514,7 @@
         if (isFinalSubmit(el)) return false;   // the final submit is never Claude's click
         realClick(el); await sleep(600); return true;
       case "type":
+        if (String(el.isContentEditable ? text(el) : el.value ?? "").trim() === String(a.value ?? "").trim()) return true;   // already says that
         el.scrollIntoView?.({ block: "center" });
         if (el.isContentEditable) { el.focus(); el.textContent = a.value; el.dispatchEvent(new Event("input", { bubbles: true })); return true; }
         setNative(el, fit(el, a.value));
@@ -524,8 +533,8 @@
         if (on !== (a.op === "check")) realClick(el);
         return true;
       }
-      case "upload_resume": return upload(el, job, "resume", uploadName);
-      case "upload_cover": return upload(el, job, "cover", uploadName);
+      case "upload_resume": return hasFile(el) || upload(el, job, "resume", uploadName);
+      case "upload_cover": return hasFile(el) || upload(el, job, "cover", uploadName);
       case "scroll": window.scrollBy(0, (a.value === "up" ? -0.8 : 0.8) * innerHeight); await sleep(400); return true;
       case "wait": await sleep(Math.min(5, Math.max(0.5, parseFloat(a.value) || 1)) * 1000); return true;
     }
@@ -578,9 +587,17 @@
   // ctx comes from the background worker and survives page loads: {turns, budget, history, autoSubmit, asks, plan}
   const hasValue = (e) => e.tagName === "SELECT"
     ? e.selectedIndex > 0 && !/^(select|choose|please select|--)/i.test(text(e.options[e.selectedIndex]))
-    : !!(e.checked || (e.value && e.value.trim()) || e.files?.length);
-  // onlyEmpty: leave fields that already hold something (yours, after you handed a form back).
-  async function fillByRules(job, ctx, onlyEmpty = false) {
+    : !!(e.checked || (e.value && e.value.trim()) || e.files?.length || (isCombo(e) && comboValue(e)));
+  // A file slot that already shows a file the site kept (most ATSs move it into their own list
+  // and empty the input), so it's never uploaded twice.
+  const hasFile = (el) => !!el.files?.length || /[\w)-]\.(pdf|docx?)\b/i.test(text(containerOf(el)));
+  const fieldId = (f) => `${f.type}|${norm(f.label)}`;
+  const MAX_TRIES = 2;
+  // The rules only ever fill what's empty: a value already there (yours, the site's, or an earlier
+  // pass's) is left alone, so a form never flips between values. Each field is tried at most
+  // twice per job (once, plus once more if the page wiped it), and each file slot gets one upload.
+  async function fillByRules(job, ctx) {
+    ctx.tried = ctx.tried || {};
     status("Reading the form");
     const fields = await collect();
     if (!fields.length) return { plan: [], asks: 0 };
@@ -597,14 +614,19 @@
       const f = REG[step.key];
       if (!f) continue;
       if (step.action === "ask") { mark(f, "#e0a040"); continue; }
-      if (onlyEmpty && f.els.some(hasValue)) continue;
+      const id = fieldId(f);
+      if (step.action === "upload" ? hasFile(f.els[0]) || ctx.tried[id] : f.els.some(hasValue) || (ctx.tried[id] || 0) >= MAX_TRIES) {
+        step.filled = step.filled ?? null;      // left as it was
+        continue;
+      }
+      ctx.tried[id] = (ctx.tried[id] || 0) + 1;
       status(`Filling ${++i}/${steps.length}: ${(f.label || "").slice(0, 50)}`);
       const ok = await apply(step, job, res.upload_name).catch(() => false);
       mark(f, ok ? "#4fc27f" : "#ef6b5b");
       step.filled = ok;
       await jitter(120, 350);
     }
-    return { plan: res.plan, asks: res.asks || 0, uploadName: res.upload_name };
+    return { plan: res.plan, asks: res.asks || 0, uploadName: res.upload_name, tried: ctx.tried };
   }
 
   async function run(job, mode, ctx = {}) {
@@ -614,12 +636,12 @@
     if (!(await passInterstitial())) return park("needs_you", "the site's security check didn't clear on its own", ctx.plan, "captcha");
     if (dismissCookies()) await sleep(800);
     try {
-      const r = await fillByRules(job, ctx, !!ctx.resumed);
+      const r = await fillByRules(job, ctx);
       if (r.skip) return done("skipped", r.skip);
       ctx.plan = [...ctx.plan, ...r.plan];
       ctx.asks += r.asks;
       if (r.uploadName) uploadName = r.uploadName;
-      send({ type: "ctx", patch: { plan: ctx.plan, asks: ctx.asks, uploadName } });
+      send({ type: "ctx", patch: { plan: ctx.plan, asks: ctx.asks, uploadName, tried: ctx.tried || {} } });
     } catch (e) {
       return done("failed", String(e.message || e));
     }
@@ -634,10 +656,10 @@
       const now = await sig();
       if (now && now !== lastSig) {            // a new step appeared without a page load: rules first, again
         try {
-          const r = await fillByRules(job, ctx, !!ctx.resumed);
+          const r = await fillByRules(job, ctx);
           ctx.plan = [...ctx.plan, ...(r.plan || [])];
           ctx.asks += r.asks || 0;
-          send({ type: "ctx", patch: { plan: ctx.plan, asks: ctx.asks } });
+          send({ type: "ctx", patch: { plan: ctx.plan, asks: ctx.asks, tried: ctx.tried || {} } });
         } catch (_) { /* Claude will see what's left */ }
         lastSig = await sig();
       }
