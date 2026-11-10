@@ -1,0 +1,88 @@
+// The extension's background worker with a fake browser: filled forms no longer pile up as tabs,
+// "Open" brings one back in your window, and passwords only go to the agent's own tab.
+// Run: node tests/worker_test.js
+const fs = require("fs"), vm = require("vm"), assert = require("assert");
+const ROOT = require("path").resolve(__dirname, "..");
+
+function worker(status = {}) {
+  const store = {}, calls = [], tabs = { 1: { id: 1, windowId: 9, url: "https://acme.wd5.myworkdayjobs.com/c/job/x/apply/applyManually", status: "complete" } };
+  const listeners = {};
+  const on = (name) => ({ addListener: (fn) => (listeners[name] = fn) });
+  let nextId = 50;
+  const chrome = {
+    storage: { local: { get: async (d) => ({ ...d, ...Object.fromEntries(Object.keys(d).filter((k) => k in store).map((k) => [k, store[k]])) }), set: async (o) => Object.assign(store, JSON.parse(JSON.stringify(o))) } },
+    tabs: { get: async (id) => { if (!tabs[id]) throw new Error("no tab"); return tabs[id]; }, remove: async (id) => { calls.push(["remove", id]); delete tabs[id]; },
+      create: async (o) => { const t = { id: nextId++, windowId: o.windowId || 7, status: "loading", ...o }; tabs[t.id] = t; calls.push(["create", o]); return t; },
+      update: async () => ({}), move: async () => ({}), query: async () => [], group: async () => 1, ungroup: async () => {}, sendMessage: async (id, m) => { calls.push(["send", id, m.type]); },
+      onUpdated: on("updated"), onRemoved: on("removed") },
+    windows: { get: async (id) => ({ id }), create: async () => ({ id: 9, tabs: [{ id: 99 }] }), update: async (id, o) => { calls.push(["focus", id, o]); } },
+    tabGroups: { query: async () => [], update: async () => {} },
+    runtime: { id: "ext", getURL: (p) => p, onMessage: on("message"), onMessageExternal: on("external"), onInstalled: on("installed"), onStartup: on("startup") },
+    alarms: { create() {}, clear() {}, onAlarm: on("alarm") }, notifications: { create: (o) => calls.push(["notify", o.title]) },
+    action: { setBadgeText() {}, setBadgeBackgroundColor() {} }, power: { requestKeepAwake() {}, releaseKeepAwake() {} },
+    scripting: { executeScript: async () => [{ frameId: 0, result: 5 }] }, idle: { queryState: async () => "active" },
+  };
+  const posts = [];
+  const fetch = async (url, o = {}) => {
+    const path = url.replace("http://127.0.0.1:8765", "");
+    if (o.method === "POST") posts.push([path, JSON.parse(o.body || "{}")]);
+    const body = path === "/api/status" ? { pacing: [0, 0], park_limit: 20, jobs: {}, ...status } : path === "/api/account" ? { email: "me@gmail.com", password: "pw-for-" + JSON.parse(o.body).host } : { ok: true };
+    return { ok: true, status: 200, json: async () => body };
+  };
+  const ctx = vm.createContext({ chrome, fetch, console, URL, setTimeout: (fn) => setTimeout(fn, 0), clearTimeout });
+  vm.runInContext(fs.readFileSync(ROOT + "/extension/background.js", "utf8"), ctx);
+  const run = (code) => vm.runInContext(code, ctx);
+  const message = (msg, sender) => new Promise((res) => listeners.message(msg, sender, res));
+  return { run, calls, posts, tabs, store, message, listeners };
+}
+const JOB = { id: "j1", company: "Acme", title: "AI Intern", url: "https://acme.wd5.myworkdayjobs.com/c/job/x", ats: "workday" };
+const settle = () => new Promise((r) => setTimeout(r, 30));
+
+(async () => {
+  // a filled form: saved, and its tab closed
+  let w = worker();
+  await w.run(`setState({ running: true, current: { job: ${JSON.stringify(JOB)}, tabId: 1, started: 1, phase: "running", ctx: { history: [] } } })`);
+  await w.run(`park("ready", "filled and checked", [], "")`);
+  await settle();
+  const result = w.posts.find(([p]) => p === "/api/result")[1];
+  assert.deepEqual([result.status, result.url], ["ready", "https://acme.wd5.myworkdayjobs.com/c/job/x/apply/applyManually"]);
+  assert.ok(w.calls.some((c) => c[0] === "remove" && c[1] === 1), "the tab is closed");
+  assert.deepEqual(Object.keys(w.store.st.parked), []);
+  assert.equal(w.store.st.current, null);
+
+  // navigator.keep_tabs: true keeps the old waiting window
+  w = worker({ keep_tabs: true });
+  await w.run(`setState({ running: true, current: { job: ${JSON.stringify(JOB)}, tabId: 1, started: 1, phase: "running", ctx: { history: [] } } })`);
+  await w.run(`park("ready", "filled and checked", [], "")`);
+  await settle();
+  assert.ok(!w.calls.some((c) => c[0] === "remove") && w.store.st.parked[1].kind === "ready");
+
+  // "Open" in the dashboard: a tab in your window, in front, that the agent fills again
+  w = worker();
+  assert.equal(await w.run(`reopenJob(${JSON.stringify(JOB)}, "https://acme.wd5.myworkdayjobs.com/c/job/x/apply/applyManually")`), true);
+  const made = w.calls.find((c) => c[0] === "create")[1];
+  assert.ok(made.active && /applyManually$/.test(made.url) && !made.windowId);
+  const id = +Object.keys(w.store.st.parked)[0];
+  assert.ok(w.store.st.parked[id].reopen);
+  await w.run(`runReopened(${id})`);
+  assert.ok(w.calls.some((c) => c[0] === "send" && c[1] === id && c[2] === "run"));
+  // a job the agent resumes in a tab you opened is never closed under you
+  await w.run(`setState({ current: { job: ${JSON.stringify(JOB)}, tabId: ${id}, started: 1, phase: "running", ctx: { history: [] }, inPlace: true, reopen: true }, parked: {} })`);
+  await w.run(`park("ready", "filled", [], "")`);
+  await settle();
+  assert.ok(!w.calls.some((c) => c[0] === "remove") && w.store.st.parked[id]);
+
+  // passwords: only for the agent's own tab, and only for the host the browser reports
+  w = worker();
+  await w.run(`setState({ current: { job: ${JSON.stringify(JOB)}, tabId: 1, started: 1, phase: "running", ctx: {} } })`);
+  const mine = await w.message({ type: "account", action: "get", host: "evil.example.com" }, { tab: { id: 1 }, url: "https://acme.wd5.myworkdayjobs.com/login" });
+  assert.equal(mine.password, "pw-for-acme.wd5.myworkdayjobs.com", "the page can't name another host");
+  const other = await w.message({ type: "account", action: "get" }, { tab: { id: 77 }, url: "https://acme.wd5.myworkdayjobs.com/login" });
+  assert.ok(other.error && !other.password, "a tab the agent doesn't own gets nothing");
+
+  // links open where applying starts
+  assert.equal(w.run(`applyUrl({ url: "https://x.icims.com/jobs/82077/data-developer/job" })`), "https://x.icims.com/jobs/82077/login");
+  assert.equal(w.run(`applyUrl(${JSON.stringify(JOB)})`), JOB.url + "/apply/applyManually");
+  console.log("ok: worker — filled tabs are closed and saved, Open refills in your window, passwords only to the agent's own tab");
+  process.exit(0);
+})().catch((e) => { console.error(e); process.exit(1); });

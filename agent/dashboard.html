@@ -104,7 +104,7 @@ td.sel,th.sel{width:30px;padding-right:0}td.sel input,th.sel input{width:auto}
 
   <div class="section" id="readySec">
     <div class="section-head"><h2>Ready to submit <span class="count" id="rcount"></span></h2>
-      <div class="sub">Filled and checked by the agent. Open one, look it over, press Submit; the confirmation is logged.</div></div>
+      <div class="sub">Filled and checked by the agent, then closed so they don't pile up as tabs. Open one and it's filled again in your window: look it over, press Submit, and the confirmation is logged.</div></div>
     <div class="cards" id="ready"></div>
   </div>
 
@@ -244,7 +244,7 @@ async function loadToday(){
       <div><div class="co">${jobLink(x)}</div><div class="ti">${esc(x.title)}</div></div>
       <div class="why" title="${esc(x.note)}">${esc(x.note||"Filled and checked.")}</div>
       <div class="mute">waiting ${ago(x.updated)}</div>
-      <div class="row"><button class="primary" onclick="openTab('${esc(x.id)}','${esc(x.url)}')">Open tab</button><button onclick="setS('${x.id}','applied')">I applied</button><span class="spacer"></span><button class="claude" onclick="draftLetter('${esc(x.id)}',this)">Cover letter</button><button class="ghost" onclick="setS('${x.id}','queued')" title="Let the agent fill it again">Redo</button><button class="ghost" onclick="setS('${x.id}','skipped')">Skip</button><button class="ghost" onclick="delJobs(['${esc(x.id)}'])" title="Delete this job and everything about it">Delete</button></div></div>`).join("")
+      <div class="row"><button class="primary" onclick="openTab('${esc(x.id)}')" title="Opens the form in your window, filled again from what was saved">Open</button><button onclick="setS('${x.id}','applied')">I applied</button><span class="spacer"></span><button class="claude" onclick="draftLetter('${esc(x.id)}',this)">Cover letter</button><button class="ghost" onclick="setS('${x.id}','queued')" title="Let the agent fill it again">Redo</button><button class="ghost" onclick="setS('${x.id}','skipped')">Skip</button><button class="ghost" onclick="delJobs(['${esc(x.id)}'])" title="Delete this job and everything about it">Delete</button></div></div>`).join("")
     :`<div class="card empty" style="grid-column:1/-1">Nothing waiting. Hard applications the agent fills land here for you to submit.</div>`;
 
   qcount.textContent=d.questions.length?`${d.questions.length}`:"";
@@ -260,7 +260,7 @@ async function loadToday(){
   needs.innerHTML=d.needs.map(x=>`<div class="jobcard warn">
       <div><div class="co">${jobLink(x)}</div><div class="ti">${esc(x.title)}</div></div>
       <div class="why" title="${esc(x.note)}">${esc(x.note||"")}</div>
-      <div class="row">${isParked(x.id)?`<button class="primary" onclick="openTab('${esc(x.id)}','${esc(x.url)}')">Open tab</button><button onclick="resumeJob('${esc(x.id)}')" title="You've done what it needed: the agent carries on from the page as it is, keeping what you filled">Continue</button>`:`<button onclick="setS('${x.id}','queued')" title="Start over in a new tab">Retry</button>`}<button onclick="setS('${x.id}','applied')">I applied</button><button class="claude" onclick="draftLetter('${esc(x.id)}',this)">Cover letter</button><span class="spacer"></span><button class="ghost" onclick="setS('${x.id}','skipped')">Skip</button><button class="ghost" onclick="blockCo('${esc(x.company)}')" title="Never apply to this company">Block</button><button class="ghost" onclick="delJobs(['${esc(x.id)}'])" title="Delete this job and everything about it">Delete</button></div></div>`).join("");
+      <div class="row"><button class="primary" onclick="openTab('${esc(x.id)}')" title="Opens the form in your window and fills it up to where it stopped">Open</button>${isParked(x.id)?`<button onclick="resumeJob('${esc(x.id)}')" title="You've done what it needed: the agent carries on from the page as it is, keeping what you filled">Continue</button>`:`<button onclick="setS('${x.id}','queued')" title="Let the agent try again in the background">Retry</button>`}<button onclick="setS('${x.id}','applied')">I applied</button><button class="claude" onclick="draftLetter('${esc(x.id)}',this)">Cover letter</button><span class="spacer"></span><button class="ghost" onclick="setS('${x.id}','skipped')">Skip</button><button class="ghost" onclick="blockCo('${esc(x.company)}')" title="Never apply to this company">Block</button><button class="ghost" onclick="delJobs(['${esc(x.id)}'])" title="Delete this job and everything about it">Delete</button></div></div>`).join("");
   drawQueue();
 }
 function drawQueue(){
@@ -325,10 +325,14 @@ function drawNow(){
   else{t=a.text||"Running";cls="on";if(!(a.job&&a.job.id)&&a.next_at>Date.now())t+=` · next job in ${Math.ceil((a.next_at-Date.now())/1000)}s`}
   nowDot.className="dot "+cls;nowTxt.textContent=t;nowTxt.title=t;
   const n=(a.parked||[]).length;
-  waitBtn.hidden=!n;waitBtn.textContent=`${n} waiting tab${n>1?"s":""} →`;
+  waitBtn.hidden=!n;waitBtn.textContent=`${n} open tab${n>1?"s":""} →`;
 }
 function ext(msg){return new Promise(r=>{try{if(!ACT.ext_id||!window.chrome||!chrome.runtime)return r({});chrome.runtime.sendMessage(ACT.ext_id,msg,res=>r(res||{}))}catch(e){r({})}})}
-async function openTab(id,url){const r=await ext({type:"focus_job",job_id:id});if(!r.ok){window.open(url,"_blank");toast("That tab is gone (browser restarted?), so the posting opened in a new tab.",5000)}}
+async function openTab(id){const x=[...D.ready,...D.needs].find(j=>j.id===id);if(!x)return;
+  const job={id:x.id,company:x.company,title:x.title,url:x.url,ats:x.ats,locations:x.locations||[]};
+  const r=await ext({type:"open_job",job,url:x.resume_url||""});
+  if(r.ok)toast("Opening it in your window. The agent fills it again; check it and press Submit.",6000);
+  else{window.open(x.resume_url||x.url,"_blank");toast("The extension didn't answer, so the page opened without filling. Reload the extension, or use Fill this page in its popup.",8000)}}
 async function resumeJob(id){const r=await ext({type:"resume_job",job_id:id});
   toast(!r.ok?"That tab is gone (browser restarted?). Use Retry to start over.":r.queued?"Handed back. It continues after the job it's on now.":"Handed back. The agent is continuing in its window.",5000);loadToday()}
 async function showWin(){const r=await ext({type:"show_window"});if(!r.ok)toast("Reload the extension once so the dashboard can talk to it.",5000)}

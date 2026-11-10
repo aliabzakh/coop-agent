@@ -118,7 +118,9 @@ accounts:
 # moves on to the next job.
 navigator:
   max_turns: 14      # Claude looks per job, at most (each look is one API call)
-  park_limit: 10     # pause the queue when this many jobs are waiting for you
+  park_limit: 20     # pause the queue when this many jobs are waiting for you
+  keep_tabs: false   # false = a filled form's tab is closed and saved; "Open" in the dashboard brings it
+                     # back, filled again, in your window. true = keep every waiting tab open in the agent's window.
 
 # Where postings come from. true/false switches each one. When two sources list the
 # same job, the one higher up wins (Simplify has the best tags, so it goes first).

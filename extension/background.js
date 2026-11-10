@@ -94,8 +94,9 @@ async function tick() {
   if (!s) { await setState({ nextAt: Date.now() + 60e3 }); return activity("Local server not reachable — is `python -m agent serve` running?"); }
   const handedBack = Object.entries(st.parked).filter(([, p]) => p.resumeRequested).sort((a, b) => a[1].resumeRequested - b[1].resumeRequested)[0];
   if (handedBack) return resumeParked(+handedBack[0], s);
-  const waiting = Object.keys(st.parked).length;
-  if (waiting >= (s.park_limit || 10)) return activity(`Paused: ${waiting} jobs are waiting for you in the agent window`);
+  const open = Object.keys(st.parked).length;
+  const waiting = s.keep_tabs ? open : Math.max(open, (s.jobs?.ready || 0) + (s.jobs?.needs_you || 0));
+  if (waiting >= (s.park_limit || 10)) return activity(`Paused: ${waiting} jobs are waiting for you (see the dashboard)`);
   if (Date.now() < st.nextAt) return activity(/^(Queue|Paused|Local server|Server error)/.test(st.activity) ? "" : "Pausing between jobs (keeps the pace human)");
   let res;
   try { res = await api("/api/next"); } catch (e) { await setState({ nextAt: Date.now() + 60e3 }); return activity("Server error: " + e.message); }
@@ -157,6 +158,7 @@ chrome.tabs.onUpdated.addListener(async (tabId, info) => {
   if (p) {   // you pressed Submit (or signed in) on a waiting tab: watch for the confirmation
     const tab = await chrome.tabs.get(tabId).catch(() => null);
     if (tab?.url && tab.url !== p.url) { p.url = tab.url; await setState({ parked: st.parked }); activity(); }   // saved for after a restart
+    if (p.reopen && !p.resumeRequested) { await sleep(2500); return runReopened(tabId); }     // opened from the dashboard: fill it again
     await sleep(1500); await inject(tabId);
     sendBest(tabId, { type: "after_submit", job: p.job, waitMs: 10 * 60e3 });
     if (p.kind === "needs_you" && !p.resumeRequested) sendBest(tabId, { type: "parked_banner", note: p.note, wall: p.wall });
@@ -207,6 +209,34 @@ async function startInPage(cur) {
   chrome.tabs.sendMessage(cur.tabId, { type: "run", job: cur.job, mode: c.mode, ctx: cur.ctx }, { frameId: f.id }).catch(() => {});
 }
 
+// A job you opened from the dashboard: fill its form again in that tab, from the profile and the
+// values saved for this job. Claude only gets a few looks, for anything that didn't come back.
+async function runReopened(tabId) {
+  const p = (await getState()).parked[tabId];
+  if (!p) return;
+  await inject(tabId);
+  let f = await bestFrame(tabId);
+  for (let i = 0; f.n < 2 && i < 2 && !(p.ctx && p.ctx.auto); i++) {
+    await chrome.scripting.executeScript({ target: { tabId, allFrames: true }, func: () => window.__caClickApply && window.__caClickApply() }).catch(() => {});
+    await sleep(3500);
+    await inject(tabId);
+    f = await bestFrame(tabId);
+  }
+  chrome.tabs.sendMessage(tabId, { type: "run", job: p.job, mode: "review", ctx: { ...(p.ctx || {}), manual: true, reopen: true, budget: 4 } }, { frameId: f.id }).catch(() => {});
+}
+
+async function reopenJob(job, url) {
+  if (await focusJob(job.id)) return true;          // its tab is still there
+  const j = { ...job, applyUrl: applyUrl(job) };
+  const tab = await chrome.tabs.create({ url: url || j.applyUrl, active: true });       // in your window and in front: you asked for it
+  await chrome.windows.update(tab.windowId, { focused: true }).catch(() => {});
+  const st = await getState();
+  st.parked[tab.id] = { job: j, kind: "ready", note: "opened from the dashboard", wall: "", url: url || j.applyUrl, since: Date.now(), started: Date.now(), ctx: {}, reopen: true };
+  await setState({ parked: st.parked });
+  activity();
+  return true;
+}
+
 async function resumeInPage(cur) {
   await inject(cur.tabId);
   const f = await bestFrame(cur.tabId);
@@ -214,11 +244,11 @@ async function resumeInPage(cur) {
   chrome.tabs.sendMessage(cur.tabId, { type: "run", job: cur.job, mode: c.mode, ctx: cur.ctx }, { frameId: f.id }).catch(() => {});
 }
 
-async function postResult(job, status, notes, plan, screenshot, ctx, started) {
+async function postResult(job, status, notes, plan, screenshot, ctx, started, url = "") {
   const c = await cfg();
   try {
     await api("/api/result", { method: "POST", body: { job_id: job.id, status, notes, plan, screenshot, mode: c.mode,
-      trace: ctx?.history || [], started: Math.floor(started / 1000) } });
+      trace: ctx?.history || [], started: Math.floor(started / 1000), url } });
   } catch (e) { console.warn(e); }
 }
 
@@ -267,13 +297,26 @@ async function park(kind, note, plan, screenshot, wall = "") {
   const st = await getState();
   const cur = st.current;
   if (!cur) return;
-  await postResult(cur.job, kind, note, plan, screenshot, cur.ctx, cur.started);
-  try { await fileTab(cur.tabId, kind); } catch (e) { console.warn("park", e); }
   const tab = await chrome.tabs.get(cur.tabId).catch(() => null);
+  const s = await api("/api/status").catch(() => ({}));
+  await postResult(cur.job, kind, note, plan, screenshot, cur.ctx, cur.started, tab?.url || "");
+  const [lo, hi] = s.pacing || [60, 150];
+  const nextAt = Date.now() + (lo + Math.random() * (hi - lo)) * 1000;
   wall = kind === "ready" ? "" : wall || wallOf(note);
+  // No pile of waiting tabs: the form's page and what it held are saved, and the tab is closed.
+  // "Open" in the dashboard brings it back, filled again, when you want it. (A tab you are
+  // looking at is never closed, and navigator.keep_tabs: true keeps the old waiting window.)
+  if (!s.keep_tabs && !cur.inPlace) {
+    await setState({ current: null, nextAt });
+    activity(`${kind === "ready" ? "Ready to submit" : "Needs you"}: ${cur.job.company} — ${note}`);
+    if (kind !== "ready") notify(`Needs you: ${cur.job.company}`, note || cur.job.title);
+    setTimeout(() => chrome.tabs.remove(cur.tabId).catch(() => {}), 800);
+    return;
+  }
+  if (!cur.reopen) try { await fileTab(cur.tabId, kind); } catch (e) { console.warn("park", e); }
   const fresh = await getState();
-  fresh.parked[cur.tabId] = { job: cur.job, kind, note, wall, url: tab?.url || "", since: Date.now(), started: cur.started, ctx: cur.ctx };
-  await setState({ parked: fresh.parked, current: null, nextAt: await nextAtAfterPacing() });
+  fresh.parked[cur.tabId] = { job: cur.job, kind, note, wall, url: tab?.url || "", since: Date.now(), started: cur.started, ctx: cur.ctx, reopen: !!cur.reopen };
+  await setState({ parked: fresh.parked, current: null, nextAt });
   activity(`${kind === "ready" ? "Ready to submit" : "Needs you"}: ${cur.job.company} — ${note}`);
   if (kind !== "ready") {
     notify(`Needs you: ${cur.job.company}`, note || cur.job.title);
@@ -296,7 +339,7 @@ async function resumeParked(tabId, status = null, { auto = false } = {}) {
   }
   const s = status || (await api("/api/status").catch(() => ({})));
   delete st.parked[tabId];
-  if (!p.inPlace) {
+  if (!p.inPlace && !p.reopen) {
     const windowId = await workWindow();
     await chrome.tabs.ungroup(tabId).catch(() => {});
     await chrome.tabs.move(tabId, { windowId, index: -1 }).catch(() => {});
@@ -309,7 +352,7 @@ async function resumeParked(tabId, status = null, { auto = false } = {}) {
     : { status: "handed_back", progress: "You handed the form back",
         reason: `The agent had stopped because: ${p.note}. You've done what was needed; carry on from the page as it is now and keep what's filled.`, actions: [] };
   const ctx = { ...old, resumed: true, turns: 0, budget: s.nav_turns || 14, asks: 0, history: [...(old.history || []).slice(-6), back] };
-  const cur = { job: p.job, tabId, started: Date.now(), phase: "running", ctx };
+  const cur = { job: p.job, tabId, started: Date.now(), phase: "running", ctx, inPlace: !!(p.inPlace || p.reopen), reopen: !!p.reopen };
   await setState({ parked: st.parked, current: cur });
   activity(`${p.job.company}: ${p.restored ? "filling it again after the restart" : "continuing after you"}`);
   const tab = await chrome.tabs.get(tabId).catch(() => null);
@@ -337,6 +380,7 @@ chrome.runtime.onMessage.addListener((msg, sender, reply) => {
   (async () => {
     const st = await getState();
     const fromCurrent = st.current && sender.tab?.id === st.current.tabId;
+    const here = st.parked[sender.tab?.id];          // a waiting tab (or one you reopened) that sent this
     switch (msg.type) {
       case "api": return reply(await api(msg.path, { method: msg.method, body: msg.body }).catch((e) => ({ error: e.message })));
       case "file": {
@@ -369,11 +413,16 @@ chrome.runtime.onMessage.addListener((msg, sender, reply) => {
         return reply({});
       case "ctx":
         if (fromCurrent) await setState({ current: { ...st.current, ctx: { ...st.current.ctx, ...msg.patch } } });
+        else if (here && here.reopen) { here.ctx = { ...(here.ctx || {}), ...msg.patch }; await setState({ parked: st.parked }); }
         return reply({});
       case "turn":
         if (fromCurrent) {
           const ctx = st.current.ctx;
           await setState({ current: { ...st.current, ctx: { ...ctx, turns: ctx.turns + 1, history: [...ctx.history, msg.entry], asks: ctx.asks + (msg.asks || 0) } } });
+        } else if (here && here.reopen) {
+          const ctx = here.ctx || {};
+          here.ctx = { ...ctx, turns: (ctx.turns || 0) + 1, history: [...(ctx.history || []), msg.entry].slice(-8) };
+          await setState({ parked: st.parked });
         }
         return reply({});
       case "phase":
@@ -383,6 +432,12 @@ chrome.runtime.onMessage.addListener((msg, sender, reply) => {
         return reply({});
       case "park":
         if (fromCurrent) await park(msg.kind, msg.note, msg.plan, msg.screenshot, msg.wall);
+        else if (here) {       // a tab you opened yourself stays where it is; it just says what it's waiting for
+          here.kind = msg.kind; here.note = msg.note; here.wall = msg.kind === "ready" ? "" : msg.wall || wallOf(msg.note);
+          await setState({ parked: st.parked });
+          if (msg.kind !== "ready") sendBest(sender.tab.id, { type: "parked_banner", note: msg.note, wall: here.wall });
+          activity();
+        }
         return reply({});
       case "done": {
         if (fromCurrent) { await finish(msg.status, msg.notes, msg.plan, msg.screenshot); return reply({}); }
@@ -448,6 +503,7 @@ chrome.runtime.onMessageExternal.addListener((msg, _sender, reply) => {
       const entry = Object.entries(st.parked).find(([, p]) => p.job.id === msg.job_id);
       return reply(entry ? await resumeParked(+entry[0]) : { ok: false });
     }
+    if (msg.type === "open_job") return reply({ ok: await reopenJob(msg.job, msg.url || "") });
     if (msg.type === "close_job") {     // you deleted the job in the dashboard: close its waiting tab too
       const st = await getState();
       const entry = Object.entries(st.parked).find(([, p]) => p.job.id === msg.job_id);

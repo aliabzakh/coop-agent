@@ -40,7 +40,8 @@ def status():
     nav = t.get("navigator") or {}
     return {"today": today, "week": week, "cap": t["caps"]["per_day"], "jobs": by_status,
             "pacing": t.get("pacing_seconds", [60, 150]), "auto_submit_ats": t.get("auto_submit_ats", []),
-            "nav_turns": nav.get("max_turns", 14), "park_limit": nav.get("park_limit", 10)}
+            "nav_turns": nav.get("max_turns", 14), "park_limit": nav.get("park_limit", 10),
+            "keep_tabs": bool(nav.get("keep_tabs", False)), "schedule": t.get("schedule") or {}}
 
 
 @app.get("/api/next", dependencies=[Depends(auth)])
@@ -198,6 +199,7 @@ class ResultIn(BaseModel):
     plan: list = []
     trace: list = []       # navigator turns
     started: int = 0
+    url: str = ""          # the page the form was on (to reopen it there)
 
 
 @app.post("/api/result", dependencies=[Depends(auth)])
@@ -211,7 +213,8 @@ def result(body: ResultIn):
         c.execute("INSERT INTO applications(job_id,started,finished,mode,status,plan,resume,screenshot,notes,trace) VALUES(?,?,?,?,?,?,?,?,?,?)",
                   (body.job_id, body.started or db.now(), db.now(), body.mode, body.status, json.dumps(body.plan),
                    str(tailor.resume_for(body.job_id)), shot, body.notes[:2000], json.dumps(body.trace)[:200000]))
-    db.set_job(body.job_id, status=body.status, note=body.notes[:500], priority=0)
+    db.set_job(body.job_id, status=body.status, note=body.notes[:500], priority=0,
+               **({"resume_url": body.url[:1000]} if body.url.startswith("http") else {}))
     return {"ok": True}
 
 
@@ -357,7 +360,7 @@ def dashboard_data():
         q = [db.row(r) for r in c.execute(
             "SELECT q.*, j.company, j.title, j.url FROM questions q JOIN jobs j ON j.id=q.job_id WHERE q.status='open' ORDER BY q.created DESC")]
         needs = [db.row(r) for r in c.execute("SELECT * FROM jobs WHERE status='needs_you' ORDER BY updated DESC LIMIT 100")]
-        ready = [db.row(r) for r in c.execute("SELECT id,company,title,url,ats,note,updated FROM jobs WHERE status='ready' ORDER BY updated DESC LIMIT 100")]
+        ready = [db.row(r) for r in c.execute("SELECT id,company,title,url,ats,locations,note,updated,resume_url FROM jobs WHERE status='ready' ORDER BY updated DESC LIMIT 100")]
         queue = [db.row(r) for r in c.execute("SELECT id,company,title,url,ats,score,reasons,locations,posted,status,source,priority FROM jobs "
                                               "WHERE status IN ('queued','new') ORDER BY COALESCE(priority,0) DESC, score DESC, posted DESC LIMIT 100")]
         apps = [db.row(r) for r in c.execute(

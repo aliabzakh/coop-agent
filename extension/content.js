@@ -1238,7 +1238,7 @@
       btn.click();
       return afterSubmit(job, ctx.plan, since);
     }
-    if (ctx.manual) { status("Ready — check it and press Submit"); return afterSubmit(job, ctx.plan, since, 30 * 60e3); }
+    if (ctx.manual) { status("Ready — check it and press Submit"); return afterSubmit(job, ctx.plan, since, ctx.reopen ? 24 * 3600e3 : 30 * 60e3); }
     await park("ready", verdict.reason || "filled and checked", ctx.plan);
     return afterSubmit(job, ctx.plan, since, 24 * 3600e3);   // you press Submit whenever you get to it; the confirmation is logged
   }
