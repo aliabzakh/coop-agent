@@ -3,6 +3,7 @@ import base64
 import json
 import pathlib
 import random
+import re
 import threading
 import time
 
@@ -15,6 +16,8 @@ from .config import DATA, ROOT, targets, token
 from .score import countries, evaluate, page_blockers
 
 app = FastAPI(title="co-op agent")
+# A navigator "ask" that is really "sign in / make an account here": not filed as a question.
+ACCOUNT_ASK = re.compile(r"\b(sign ?(in|up)|log ?in|password|(create|make|register|open|set up)\b.{0,30}\baccount|account\b.{0,20}\b(needed|required))", re.I)
 TOKEN = token()
 
 
@@ -300,6 +303,8 @@ def navigate(body: NavIn):
     except Exception as e:
         return {"status": "needs_you", "progress": "", "reason": f"navigator error: {e!r}"[:300], "actions": [], "asks": []}
     out["seconds"] = round(time.time() - t0, 1)
+    # Signing in or making an account isn't a question for you: the job goes to Stuck instead.
+    out["asks"] = [a for a in out.get("asks") or [] if not ACCOUNT_ASK.search(str(a))]
     with db.conn() as c:   # facts only you know go to "Needs you", same as unanswered form questions
         for label in out.get("asks") or []:
             if label and not c.execute("SELECT 1 FROM questions WHERE job_id=? AND label=? AND status='open'", (job["id"], label)).fetchone():

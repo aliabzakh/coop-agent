@@ -40,7 +40,7 @@ async function api(path, { method = "GET", body, tries = 4 } = {}) {
 
 // What a "needs you" note is waiting on, so the tab can watch for you clearing it.
 const wallOf = (note) => /captcha|robot|human|bot[- ]?(check|protection)|security check/i.test(note || "") ? "captcha"
-  : /sign[ -]?in|log[ -]?in|create (an |a |your )?account|password|one-time code|verify with a code/i.test(note || "") ? "signin" : "";
+  : /sign[ -]?in|log[ -]?in|create (an |a |your )?account|account needed|password|one-time code|verify with a code/i.test(note || "") ? "signin" : "";
 
 function applyUrl(job) {
   let u = job.url;

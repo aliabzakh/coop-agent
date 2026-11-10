@@ -748,6 +748,7 @@
   // password comes from the local server straight into the page's password box; it is never put
   // in the plan, the trace, a status line or anything Claude sees. Sign-in providers (Google,
   // Apple, LinkedIn...) are never used, and the server refuses hosts that aren't hiring systems.
+  const ACCOUNT_NOTE = "Account needed";     // the Stuck card's whole note when a site wants an account
   const pwFields = () => deepAll("input[type=password]").filter((e) => visible(e) && !isTrap(e));
   const acctScope = (el) => el.closest("form, [role=dialog], [data-automation-id='signInContent']") || el.closest("main") || document.body;
   const btnText = (b) => (text(b) || b.value || b.getAttribute("aria-label") || "").trim();
@@ -780,7 +781,7 @@
     if (!kind) return null;
     const a = ctx.acct = ctx.acct || { creates: 0, signins: 0, switches: 0 };
     const save = () => send({ type: "ctx", patch: { acct: ctx.acct } });
-    const wall = (why) => ({ needs_you: why, wall: "signin" });
+    const wall = (why) => ({ needs_you: why, wall: "signin", account: true });
     const info = await acct("peek");
     if (info.error || !info.allowed) return wall(`this site wants you to sign in or create an account (${info.reason || info.error})`);
     if (kind === "chooser") {
@@ -1145,8 +1146,8 @@
       if (orphaned) return;
       if (confirmed()) return done("applied", "confirmation shown", ctx.plan);
       // Signing in, making an account and emailed codes are done by rule, never by Claude.
-      const step = await accountStep(job, ctx).catch((e) => ({ needs_you: "the account step failed: " + String(e.message || e).slice(0, 120), wall: "signin" }));
-      if (step && step.needs_you) { verdict = { status: "needs_you", reason: step.needs_you, wall: step.wall }; break; }
+      const step = await accountStep(job, ctx).catch((e) => ({ needs_you: "the account step failed: " + String(e.message || e).slice(0, 120), wall: "signin", account: true }));
+      if (step && step.needs_you) { verdict = { status: "needs_you", reason: step.needs_you, wall: step.wall, account: step.account }; break; }
       if (step === "moved") { await sleep(1500); lastLabels = null; continue; }
       if (await backToApplication(job, ctx)) return;
       if (await codeStep(job, ctx, since)) { await sleep(1000); continue; }
@@ -1240,7 +1241,12 @@
     await remember(job, ctx);
     if (verdict.status === "submitted") return afterSubmit(job, ctx.plan, since, 15e3);
     if (verdict.status === "not_an_application") return done("skipped", "not an application page: " + (verdict.reason || ""), ctx.plan);
-    if (verdict.status === "needs_you") return park("needs_you", verdict.reason || "needs you", ctx.plan, verdict.wall || (signinWall() || accountPage() ? "signin" : ""));
+    if (verdict.status === "needs_you") {
+      // A site that wants you to sign in or make an account goes to Stuck as just that: no long note.
+      const account = verdict.account || (!verdict.wall && !(verdict.asks || []).length && (signinWall() || accountPage()));
+      if (account) return park("needs_you", ACCOUNT_NOTE, ctx.plan, "signin");
+      return park("needs_you", verdict.reason || "needs you", ctx.plan, verdict.wall || (signinWall() || accountPage() ? "signin" : ""));
+    }
     // ready_to_submit
     if (ctx.asks > 0) return park("needs_you", `${ctx.asks} question(s) waiting in the dashboard; the rest is filled`, ctx.plan);
     if (visibleChallenge() && !captchaSolved() && !ctx.manual) {     // only the robot check and Submit are left: yours
