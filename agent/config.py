@@ -23,6 +23,27 @@ def targets():
     return _load("targets.yaml")
 
 
+BLOCK_NOTE = "# Companies you blocked from the dashboard (exact names, any case). Delete a line to unblock.\n"
+
+
+def block_company(name, on=True):
+    """Add (or remove) a company in targets.yaml -> blocked_companies, keeping your comments."""
+    import json
+    p = ROOT / "config" / "targets.yaml"
+    text = p.read_text()
+    line = f"  - {json.dumps(name.strip(), ensure_ascii=False)}\n"
+    if on:
+        if "\nblocked_companies:" not in text:
+            text = text.rstrip("\n") + "\n\n" + BLOCK_NOTE + "blocked_companies:\n"
+        elif name.strip().lower() in {str(x).strip().lower() for x in targets().get("blocked_companies") or []}:
+            return
+        text = text.replace("\nblocked_companies:\n", "\nblocked_companies:\n" + line, 1)
+    else:
+        lines = text.splitlines(keepends=True)
+        text = "".join(l for l in lines if not (l.startswith("  - ") and l[4:].strip().strip('"').lower() == name.strip().lower()))
+    p.write_text(text)
+
+
 def _load_env():
     env = DATA / ".env"
     if env.exists():

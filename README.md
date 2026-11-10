@@ -102,7 +102,8 @@ python -m agent serve       # prints the dashboard URL and the pairing token; le
 - **Auto mode.** It submits on Greenhouse, Lever and Ashby. Everything else stays in assist mode: it fills the page and you finish.
 - **Dashboard** at http://127.0.0.1:8765:
   - Answer "Needs you" questions there; the job retries automatically.
-  - Skip jobs you don't want.
+  - Skip jobs you don't want, or **Delete** them for good (their history, answers, screenshots and files go too, and the scraper never brings them back). Tick several rows in the Queue or History to skip, delete or block them at once.
+  - **Block** a company: its jobs leave the queue and it's never applied to again (`blocked_companies` in `targets.yaml`; delete a line to unblock).
   - See every application with a screenshot of the form as it was sent.
 - **Jobs you find yourself**: paste the link in the dashboard's Queue (**Add job**), or open the posting and press **Add this job** in the popup. It goes to the front of the queue, skips the score filters and per-company cap, and gets its company, title, location and description from the page.
 - **Fill this page** in the popup fills the application on the tab you're on right now.

@@ -352,6 +352,47 @@ def job_add(body: AddJobIn):
             "already_applied": job["status"] == "applied"}
 
 
+class IdsIn(BaseModel):
+    ids: list[str]
+    status: str = ""
+
+
+@app.post("/api/jobs/delete", dependencies=[Depends(auth)])
+def jobs_delete(body: IdsIn):
+    """Delete jobs for good: gone from the queue, History and Needs you, and never scraped back."""
+    return {"deleted": db.remove_jobs(body.ids)}
+
+
+@app.post("/api/jobs/bulk_status", dependencies=[Depends(auth)])
+def jobs_bulk_status(body: IdsIn):
+    for jid in body.ids:
+        job_status(jid, JobStatusIn(status=body.status))
+    return {"ok": True, "n": len(body.ids)}
+
+
+class BlockIn(BaseModel):
+    company: str
+    unblock: bool = False
+
+
+@app.post("/api/companies/block", dependencies=[Depends(auth)])
+def company_block(body: BlockIn):
+    """Never show or apply to this company again (saved in targets.yaml -> blocked_companies)."""
+    from .config import block_company
+    name = body.company.strip()
+    if not name:
+        raise HTTPException(400)
+    block_company(name, on=not body.unblock)
+    with db.conn() as c:
+        if body.unblock:
+            n = c.execute("UPDATE jobs SET status='queued', reasons='', updated=? WHERE lower(company)=lower(?) AND status='filtered' "
+                          "AND reasons='company blocked by you'", (db.now(), name)).rowcount
+        else:
+            n = c.execute("UPDATE jobs SET status='filtered', reasons='company blocked by you', priority=0, updated=? "
+                          "WHERE lower(company)=lower(?) AND status IN ('queued','new')", (db.now(), name)).rowcount
+    return {"ok": True, "jobs": n}
+
+
 class TailorIn(BaseModel):
     tailored: bool = True        # false = back to the master résumé
 
@@ -459,7 +500,7 @@ def history():
             "a.id app_id, a.finished, a.mode, a.status, a.notes, a.screenshot, a.confirmed, a.plan, "
             "(SELECT COUNT(*) FROM applications x WHERE x.job_id=j.id) attempts "
             "FROM jobs j LEFT JOIN applications a ON a.id=(SELECT MAX(id) FROM applications y WHERE y.job_id=j.id) "
-            "WHERE a.id IS NOT NULL OR j.status='applied' ORDER BY COALESCE(a.finished, j.updated) DESC")]
+            "WHERE (a.id IS NOT NULL OR j.status='applied') AND j.status<>'removed' ORDER BY COALESCE(a.finished, j.updated) DESC")]
     for r in rows:
         r["has_resume"] = True        # the master résumé at least
         r["has_cover"] = (DATA / "resumes" / r["job_id"] / "cover" / "resume.pdf").exists()
@@ -604,6 +645,15 @@ def blocks_save(body: BlockIn):
     if not body.text.strip():
         raise HTTPException(400)
     return {"key": letters.upsert_block(body.key, body.title, body.text, body.kind, body.tags)}
+
+
+@app.delete("/api/letters/{job_id}", dependencies=[Depends(auth)])
+def letters_delete(job_id: str):
+    from . import letters
+    if "/" in job_id or ".." in job_id:
+        raise HTTPException(400)
+    letters.delete(job_id)
+    return {"ok": True}
 
 
 @app.delete("/api/blocks/{key}", dependencies=[Depends(auth)])

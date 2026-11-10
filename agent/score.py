@@ -206,6 +206,8 @@ def evaluate(job, t):
     for pat in t.get("title_exclude", []):
         if re.search(pat, title, re.I):
             return False, 0, [f"title matches /{pat}/"]
+    if (job.get("company") or "").strip().lower() in {str(x).strip().lower() for x in t.get("blocked_companies") or []}:
+        return False, 0, ["company blocked by you"]
     for pat in t.get("exclude_companies", []):
         if re.search(pat, job.get("company", ""), re.I):
             return False, 0, ["company excluded"]

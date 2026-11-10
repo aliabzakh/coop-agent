@@ -425,6 +425,12 @@ chrome.runtime.onMessageExternal.addListener((msg, _sender, reply) => {
       const entry = Object.entries(st.parked).find(([, p]) => p.job.id === msg.job_id);
       return reply(entry ? await resumeParked(+entry[0]) : { ok: false });
     }
+    if (msg.type === "close_job") {     // you deleted the job in the dashboard: close its waiting tab too
+      const st = await getState();
+      const entry = Object.entries(st.parked).find(([, p]) => p.job.id === msg.job_id);
+      if (entry) await chrome.tabs.remove(+entry[0]).catch(() => {});
+      return reply({ ok: !!entry });
+    }
     if (msg.type === "show_window") { const w = await agentWindow(); if (w) await chrome.windows.update(w, { focused: true }); return reply({ ok: !!w }); }
     reply({});
   })();

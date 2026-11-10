@@ -9,7 +9,7 @@ CREATE TABLE IF NOT EXISTS jobs (
   id TEXT PRIMARY KEY, company TEXT, title TEXT, url TEXT, ats TEXT,
   locations TEXT, terms TEXT, category TEXT, posted INTEGER, source TEXT,
   score REAL DEFAULT 0, reasons TEXT, jd TEXT,
-  status TEXT DEFAULT 'new',   -- new|queued|filtered|in_progress|ready|needs_you|applied|failed|skipped
+  status TEXT DEFAULT 'new',   -- new|queued|filtered|in_progress|ready|needs_you|applied|failed|skipped|removed
   note TEXT, created INTEGER, updated INTEGER
 );
 CREATE INDEX IF NOT EXISTS jobs_status ON jobs(status);
@@ -54,20 +54,20 @@ _COLUMNS = [
 ]
 
 
-_migrated = False
+_migrated = set()      # database files already brought up to date in this process
 
 
 def conn():
-    global _migrated
-    c = sqlite3.connect(DATA / "agent.db", timeout=30)
+    path = DATA / "agent.db"
+    c = sqlite3.connect(path, timeout=30)
     c.row_factory = sqlite3.Row
     c.execute("PRAGMA journal_mode=WAL")   # readers and the background loop no longer block writes
     c.executescript(SCHEMA)
-    if not _migrated:
+    if path not in _migrated:
         for table, col, kind in _COLUMNS:
             if col not in {r[1] for r in c.execute(f"PRAGMA table_info({table})")}:
                 c.execute(f"ALTER TABLE {table} ADD COLUMN {col} {kind}")
-        _migrated = True
+        _migrated.add(path)
     return c
 
 
@@ -95,6 +95,26 @@ def set_job(job_id, **fields):
     keys = ", ".join(f"{k}=?" for k in fields)
     with conn() as c:
         c.execute(f"UPDATE jobs SET {keys} WHERE id=?", (*fields.values(), job_id))
+
+
+def remove_jobs(ids):
+    """Delete jobs and everything kept about them (attempts, questions, answers for that job,
+    waiting tabs, screenshots, tailored résumé, cover letter). The job row stays as a 'removed'
+    marker so the scraper never brings it back; it's hidden everywhere."""
+    import shutil
+    ids = [i for i in ids if i and "/" not in i and ".." not in i]
+    with conn() as c:
+        for jid in ids:
+            for r in c.execute("SELECT screenshot FROM applications WHERE job_id=?", (jid,)).fetchall():
+                if r["screenshot"]:
+                    (DATA / "screenshots" / r["screenshot"]).unlink(missing_ok=True)
+            for table in ("applications", "questions", "job_answers", "tabs"):
+                c.execute(f"DELETE FROM {table} WHERE job_id=?", (jid,))
+            c.execute("UPDATE jobs SET status='removed', priority=0, jd=NULL, note='deleted by you', updated=? WHERE id=?", (now(), jid))
+    for jid in ids:
+        shutil.rmtree(DATA / "resumes" / jid, ignore_errors=True)
+        (DATA / "letters" / f"{jid}.json").unlink(missing_ok=True)
+    return len(ids)
 
 
 def norm_key(label):

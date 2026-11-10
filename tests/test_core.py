@@ -144,6 +144,41 @@ def test_add_job_by_link():
     assert manual._PLACE.findall("Location: Waterloo, ON. Hybrid.") == ["Waterloo, ON"]
 
 
+def test_block_and_delete():
+    import shutil, tempfile
+    from agent import config
+    tmp = pathlib.Path(tempfile.mkdtemp())
+    (tmp / "config").mkdir()
+    shutil.copy(config.ROOT / "config" / "targets.yaml", tmp / "config" / "targets.yaml")
+    real_root, config.ROOT = config.ROOT, tmp
+    try:
+        config.block_company("Acme Corp")
+        config.block_company("acme corp")                    # no duplicate
+        t = config.targets()
+        assert t["blocked_companies"] == ["Acme Corp"] and "# Category weight" in (tmp / "config" / "targets.yaml").read_text()
+        job = {"title": "ML Intern", "terms": ["Summer 2027"], "locations": ["Toronto, ON"], "category": "AI/ML/Data"}
+        assert evaluate({**job, "company": "ACME CORP"}, t)[2] == ["company blocked by you"]
+        config.block_company("Acme Corp", on=False)
+        assert not config.targets().get("blocked_companies") and evaluate({**job, "company": "Acme Corp"}, config.targets())[0]
+    finally:
+        config.ROOT = real_root
+    real_data, db.DATA = db.DATA, tmp                         # a throwaway database
+    try:
+        with db.conn() as c:
+            c.execute("INSERT INTO jobs(id,company,title,status) VALUES('j1','Acme','Intern','needs_you')")
+            c.execute("INSERT INTO applications(job_id,status,screenshot) VALUES('j1','needs_you','j1.jpg')")
+            c.execute("INSERT INTO questions(job_id,label,status) VALUES('j1','GPA?','open')")
+        (tmp / "screenshots").mkdir()
+        (tmp / "screenshots" / "j1.jpg").write_bytes(b"x")
+        assert db.remove_jobs(["j1", "../evil"]) == 1
+        with db.conn() as c:
+            assert c.execute("SELECT status FROM jobs WHERE id='j1'").fetchone()[0] == "removed"   # kept as a marker: never scraped back
+            assert not c.execute("SELECT 1 FROM applications").fetchone() and not c.execute("SELECT 1 FROM questions").fetchone()
+        assert not (tmp / "screenshots" / "j1.jpg").exists()
+    finally:
+        db.DATA = real_data
+
+
 def test_regions():
     assert countries(["NYC"]) == {"United States"} and countries(["London, ON"]) == {"Canada"}
     assert countries(["London, UK"]) == {"Europe"} and countries(["Amsterdam, NL"]) == {"Europe"}

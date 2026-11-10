@@ -79,6 +79,13 @@ def put(letter):
     return letter
 
 
+def delete(job_id):
+    """Forget the cover letter for one job (its draft and PDF)."""
+    import shutil
+    (LETTERS / f"{job_id}.json").unlink(missing_ok=True)
+    shutil.rmtree(DATA / "resumes" / job_id / "cover", ignore_errors=True)
+
+
 def all_letters():
     if not LETTERS.exists():
         return []

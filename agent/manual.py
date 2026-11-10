@@ -84,8 +84,10 @@ def add_job(url, title="", company="", text="", locations=None, front=True):
     if not re.match(r"https?://", url):
         raise ValueError("that doesn't look like a link (it should start with http)")
     url = clean_url(url)
+    base = re.sub(r"/(apply|application)$", "", url)       # the posting and its form page are one job
+    variants = [base, base + "/", base + "/apply", base + "/application"]
     with db.conn() as c:
-        same = c.execute("SELECT id FROM jobs WHERE url=? OR url=?", (url, url + "/")).fetchone()
+        same = c.execute(f"SELECT id FROM jobs WHERE url IN ({','.join('?' * len(variants))}) ORDER BY status='removed'", variants).fetchone()
     page = "" if (title and company and text) else _fetch(url)
     ld = _jsonld(page) if page else {}
     org = ld.get("hiringOrganization") or {}
@@ -104,6 +106,6 @@ def add_job(url, title="", company="", text="", locations=None, front=True):
     jid = "u-" + hashlib.sha1(url.encode()).hexdigest()[:16]
     with db.conn() as c:
         c.execute("INSERT INTO jobs(id,company,title,url,ats,locations,terms,category,posted,source,score,reasons,jd,status,note,priority,created,updated) "
-                  "VALUES(?,?,?,?,?,?,'[]','',?,'manual',0,'added by you',?,'queued','added by you',?,?,?)",
+                  "VALUES(?,?,?,?,?,?,'[]','',?,'manual',0,'',?,'queued','added by you',?,?,?)",
                   (jid, company[:120], title, url, ats_of(url), json.dumps(locs), db.now(), body[:20000], 1 if front else 0, db.now(), db.now()))
     return db.get_job(jid)
