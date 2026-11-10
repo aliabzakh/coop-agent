@@ -70,7 +70,7 @@
     return String(s || "").replace(/\s*[*✱]\s*/g, " ").replace(/\(required\)|\(optional\)/gi, "").replace(/\s+/g, " ").trim().slice(0, 300);
   }
   function containerOf(el) {
-    return el.closest(".application-question, [class*='question' i], [data-qa*='question'], fieldset, .field, .form-group, .form-field")
+    return el.closest(".application-question, [class*='question' i], [data-qa*='question'], [data-automation-id^='formField'], fieldset, .field, .form-group, .form-field")
       || el.closest("[class*='field' i], li") || el.parentElement;
   }
   function labelFor(el) {
@@ -92,7 +92,7 @@
   function isTrap(el) {
     const words = [el.name, el.id, el.className, el.getAttribute("data-automation-id"), el.getAttribute("aria-label"), el.placeholder].join(" ");
     if (TRAP.test(words) || TRAP.test(labelFor(el))) return true;
-    if (window.__caNoLayout || el.type === "file") return false;
+    if (window.__caNoLayout || ["file", "radio", "checkbox"].includes(el.type)) return false;   // styled tick boxes are often 0x0 by design
     const r = el.getBoundingClientRect();    // parked off-screen or shrunk to nothing, but still "visible"
     return r.right < 0 || r.bottom + scrollY < 0 || r.left > 20000 || (r.width <= 2 && r.height <= 2);
   }
@@ -129,7 +129,7 @@
   function listOptions(el) {
     const lb = el.getAttribute("aria-controls") || el.getAttribute("aria-owns");
     const root = (lb && document.getElementById(lb)) || document;
-    return [...root.querySelectorAll("[role='option'], .select__option, [id*='-option-']")].filter(visible);
+    return [...root.querySelectorAll("[role='option'], .select__option, [id*='-option-']")].filter((o) => visible(o) && !inPills(o));
   }
   async function openCombo(el) {
     el.focus();
@@ -138,36 +138,183 @@
     el.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowDown", code: "ArrowDown", keyCode: 40, bubbles: true }));
   }
 
+  // ------------------------------------------------------------------ Workday-style widgets
+  //  (a) a button that opens a list:   <button aria-haspopup="listbox">Select One</button>
+  //  (b) a search box that offers matches and keeps what you picked as pills (a "prompt")
+  // Checked against a live Workday form: a list row only reacts to a click on its inner
+  // promptOption element (a click on the row itself does nothing), long lists only render the
+  // rows in view, and a search only runs on a real Enter keypress.
+  const LISTBOX_BTN = "button[aria-haspopup='listbox']";
+  const PROMPT_SEL = "input[data-uxi-widget-type='selectinput'], [data-automation-id='multiSelectContainer'] input:not([type=hidden])";
+  const BLANK_PICK = /^(select( one)?|choose( one)?|please select|-+|none selected)?$/i;
+  const isPrompt = (el) => !!el.matches?.(PROMPT_SEL);
+  const inPills = (el) => !!el.closest?.("[data-automation-id='selectedItemList']");
+  function listboxPopup(btn) {
+    const id = btn.getAttribute("aria-controls") || btn.getAttribute("aria-owns");
+    return (id && document.getElementById(id))
+      || [...document.querySelectorAll("[role=listbox]")].filter((l) => visible(l) && !inPills(l) && !/selectedItemList|activeListContainer/.test(l.getAttribute("data-automation-id") || "")).pop() || null;
+  }
+  async function openListbox(btn) {
+    if (btn.getAttribute("aria-expanded") !== "true") { btn.click(); await sleep(450); }
+    return listboxPopup(btn);
+  }
+  async function closeListbox(btn) {
+    if (btn.getAttribute("aria-expanded") !== "true") return;
+    const pop = listboxPopup(btn);
+    (pop || btn).dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", code: "Escape", keyCode: 27, bubbles: true }));
+    await sleep(250);
+    if (btn.getAttribute("aria-expanded") === "true") { btn.click(); await sleep(200); }
+  }
+  async function listboxOptions(btn) {
+    const pop = await openListbox(btn);
+    const opts = pop ? [...pop.querySelectorAll("[role=option]")].map(text).filter((t) => t && !BLANK_PICK.test(t)).slice(0, 150) : [];
+    await closeListbox(btn);
+    return opts;
+  }
+  async function pickListbox(btn, value) {
+    const pop = await openListbox(btn);
+    const o = pop && best([...pop.querySelectorAll("[role=option]")].filter((x) => !BLANK_PICK.test(text(x))), value, text);
+    if (!o) { await closeListbox(btn); return false; }
+    o.scrollIntoView?.({ block: "nearest" });
+    o.click();
+    await sleep(400);
+    return !BLANK_PICK.test(text(btn));
+  }
+
+  const promptBox = (el) => el.closest("[data-automation-id='multiSelectContainer']") || containerOf(el) || el.parentElement;
+  const promptPills = (el) => [...new Set([...promptBox(el).querySelectorAll("[data-automation-id='selectedItem'], [data-automation-id='selectedItemList'] [role=option]")].map(text).filter(Boolean))];
+  const promptList = () => [...document.querySelectorAll("[data-automation-id='activeListContainer']")].filter(visible).pop() || null;
+  const promptRows = () => { const l = promptList(); return l ? [...l.querySelectorAll("[role=option]")] : []; };
+  const isLeaf = (o) => !!o.querySelector("input[type=radio], input[type=checkbox]") || !o.querySelector("svg");   // categories carry a chevron
+  function pressEnter(el) {
+    for (const t of ["keydown", "keypress", "keyup"]) el.dispatchEvent(new KeyboardEvent(t, { key: "Enter", code: "Enter", keyCode: 13, which: 13, bubbles: true, cancelable: true }));
+  }
+  function typeQuiet(el, v) {       // set the text without the blur setNative sends (a blur closes the list)
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value").set.call(el, v);
+    el.dispatchEvent(new InputEvent("input", { bubbles: true, inputType: v ? "insertText" : "deleteContentBackward", data: v || null }));
+  }
+  async function openPrompt(el) { el.focus(); el.click(); await sleep(700); return promptList(); }
+  async function closePrompt(el) {
+    if (el.value) typeQuiet(el, "");
+    el.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", code: "Escape", keyCode: 27, bubbles: true }));
+    el.blur();
+    document.body.click();
+    await sleep(350);
+  }
+  // Walk a list that only renders the rows in view. `visit` sees each batch and returns a row to stop at.
+  async function walkRows(visit) {
+    const l = promptList();
+    if (!l) return null;
+    if (l.scrollTop) { l.scrollTop = 0; l.dispatchEvent(new Event("scroll", { bubbles: true })); await sleep(250); }
+    const stepPx = Math.max(100, (l.clientHeight || 260) - 40);
+    for (let y = 0, n = 0; n < 60; y += stepPx, n++) {
+      if (y) { l.scrollTop = y; l.dispatchEvent(new Event("scroll", { bubbles: true })); await sleep(300); }
+      const hit = visit(promptRows());
+      if (hit) return hit;
+      if (y + (l.clientHeight || 0) >= (l.scrollHeight || 0)) break;
+    }
+    return null;
+  }
+  async function clickRow(o) { (o.querySelector("[data-automation-id='promptOption']") || o).click(); await sleep(1000); }
+  // Pick one of `wants` (best first) in a search box: by searching, then by browsing its categories.
+  async function pickPrompt(el, wants) {
+    wants = wants.map((w) => String(w ?? "").trim()).filter((w, i, all) => w && all.findIndex((x) => norm(x) === norm(w)) === i);
+    const before = promptPills(el).length;
+    const got = () => promptPills(el).length > before;
+    const match = (rows, want) => rows.find((o) => norm(text(o)) === norm(want)) || best(rows, want, text);
+    for (const want of wants.slice(0, 3)) {      // 1. search: the site looks it up across every category
+      await openPrompt(el);
+      const shown = promptRows().map(text).join("|");
+      typeQuiet(el, want);
+      await sleep(300);
+      pressEnter(el);
+      await sleep(1800);
+      if (got()) return true;                    // a single match is taken straight away
+      const rows = promptRows();
+      if (rows.length && rows.map(text).join("|") !== shown) {
+        const hit = match(rows.filter(isLeaf), want);
+        if (hit) { await clickRow(hit); if (got()) return true; }
+      }
+      await closePrompt(el);
+    }
+    await openPrompt(el);                         // 2. browse: the top level, then the categories that fit best
+    const top = [];
+    await walkRows((rows) => { for (const o of rows) { const t = text(o); if (t && !top.some((x) => x.t === t)) top.push({ t, leaf: isLeaf(o) }); } return null; });
+    const clickByText = async (t) => { const o = await walkRows((rows) => rows.find((r) => text(r) === t)); if (o) await clickRow(o); return !!o; };
+    for (const want of wants) {
+      const m = best(top.filter((x) => x.leaf), want, (x) => x.t);
+      if (m && (await clickByText(m.t)) && got()) return true;
+    }
+    const cats = [];
+    for (const want of wants) { const m = best(top.filter((x) => !x.leaf && !cats.includes(x.t)), want, (x) => x.t); if (m) cats.push(m.t); }
+    for (const cat of cats.slice(0, 3)) {
+      await closePrompt(el);
+      await openPrompt(el);                       // reopening goes back to the top level
+      if (!(await clickByText(cat))) continue;
+      for (const want of wants) {
+        const hit = await walkRows((rows) => match(rows.filter(isLeaf), want));
+        if (hit) { await clickRow(hit); if (got()) return true; }
+      }
+    }
+    await closePrompt(el);
+    return false;
+  }
+
+  // The heading a field sits under ("Work Experience 2", "Education"), so the rules know which
+  // job or school a "Location" or "From" box belongs to.
+  function sectionOf(el) {
+    for (let a = el.parentElement, n = 0; a && n < 10; a = a.parentElement, n++) {
+      const heads = [...a.querySelectorAll(":scope > h2, :scope > h3, :scope > h4, :scope > h5, :scope > [role=heading], :scope > div > h3, :scope > div > h4, :scope > header h3, :scope > header h4")]
+        .filter((h) => !h.contains(el) && (h.compareDocumentPosition(el) & 4) && text(h));     // 4 = the field comes after the heading
+      if (heads.length) return text(heads[heads.length - 1]).slice(0, 80);
+      const aid = a.getAttribute?.("data-automation-id") || "";
+      if (/Section$|^workExperience|^education/i.test(aid)) return aid;
+    }
+    return "";
+  }
+  // The field's own stable name (Workday: "workExperience-4--jobTitle"); random ids are left out.
+  const hintOf = (el) => [el.id, el.name, el.getAttribute("data-automation-id")]
+    .filter((x) => x && !/^[a-z0-9]{4,6}$|^input-\d+$|^[0-9a-f-]{20,}$/i.test(x)).join(" ").slice(0, 160);
+
   async function collect({ withOptions = true } = {}) {
     REG = {};
     const fields = [];
     let i = 0;
     const groups = {};
-    for (const el of deepAll("input, textarea, select")) {
-      if (SKIP_INPUT.test(el.type || "")) continue;
+    for (const el of deepAll("input, textarea, select, " + LISTBOX_BTN)) {
+      const isBtn = el.tagName === "BUTTON";
+      if (!isBtn && SKIP_INPUT.test(el.type || "")) continue;
       if (el.closest("[data-ca-ignore], nav, header, footer")) continue;
       if (el.type !== "file" && !visible(el) && !(el.type === "radio" || el.type === "checkbox")) continue;
       if (isTrap(el)) continue;
-      const label = labelFor(el);
+      let label = labelFor(el);
+      if (isBtn && (!cleanLabel(label) || /utilityMenu|languageSelector/i.test((el.getAttribute("data-automation-id") || "") + el.id))) continue;
+      // "From" + month / year / day boxes: say which part this one is
+      const part = (/dateSection(Month|Day|Year)/i.exec((el.getAttribute("data-automation-id") || "") + " " + el.id) || /^(month|day|year)$/i.exec((el.getAttribute("aria-label") || "").trim()) || [])[1];
+      if (part && !new RegExp(part, "i").test(label)) label = `${label} ${part[0].toUpperCase()}${part.slice(1).toLowerCase()}`.trim();
+      const where = { hint: hintOf(el) || undefined, section: sectionOf(el) || undefined };
       if (el.type === "radio" || (el.type === "checkbox" && el.name && rootOf(el).querySelectorAll(`input[type=checkbox][name="${CSS.escape(el.name)}"]`).length > 1)) {
         const gk = el.type + ":" + (el.name || label);
         if (!groups[gk]) {
           const c = containerOf(el.closest("fieldset") || el);
           const q = el.closest("fieldset")?.querySelector("legend") || [...(c?.querySelectorAll("legend, label, [class*='label' i], [class*='title' i]") || [])].find((x) => !x.querySelector("input"));
-          groups[gk] = { key: "ca" + i++, type: el.type, label: cleanLabel(text(q) || label), required: isRequired(el, text(q) || label), options: [], els: [] };
+          groups[gk] = { key: "ca" + i++, type: el.type, label: cleanLabel(text(q) || label), required: isRequired(el, text(q) || label), options: [], els: [], ...where };
           fields.push(groups[gk]);
         }
         groups[gk].options.push(cleanLabel(optionLabel(el)));
         groups[gk].els.push(el);
         continue;
       }
-      const f = { key: "ca" + i++, label: cleanLabel(label), required: isRequired(el, label), els: [el] };
-      if (el.tagName === "SELECT") { f.type = "select"; f.options = [...el.options].map((o) => text(o)).filter(Boolean); }
+      const f = { key: "ca" + i++, label: cleanLabel(label), required: isRequired(el, label), els: [el], ...where, placeholder: el.placeholder || undefined };
+      if (isBtn) { f.type = "listbox"; f.required = f.required || /required/i.test(el.getAttribute("aria-label") || ""); f.options = withOptions && BLANK_PICK.test(text(el)) ? await listboxOptions(el) : []; }
+      else if (el.tagName === "SELECT") { f.type = "select"; f.options = [...el.options].map((o) => text(o)).filter(Boolean); }
       else if (el.tagName === "TEXTAREA") f.type = "textarea";
+      else if (isPrompt(el)) f.type = "prompt";
       else if (isCombo(el)) { f.type = "combobox"; f.options = withOptions && !comboValue(el) ? await comboOptions(el) : []; }
       else if (el.type === "checkbox") f.type = "checkbox";
       else f.type = ["email", "tel", "url", "number", "date", "file"].includes(el.type) ? el.type : "text";
       if (f.type === "file" && !f.label) f.label = text(containerOf(el)).slice(0, 80);
+      if (f.type === "file" && !/resume|cv|cover/i.test(f.label) && /resume|\bcv\b|cover letter/i.test(f.section || "")) f.label = `${f.section}: ${f.label}`.slice(0, 120);
       fields.push(f);
     }
     // yes/no button pairs (Ashby)
@@ -256,10 +403,14 @@
     f.els[0]?.scrollIntoView?.({ block: "center" });
     switch (step.action) {
       case "fill":
+        if (f.type === "prompt") return pickPrompt(el, [step.value, ...(step.alts || [])]);
+        if (f.type === "listbox") return pickListbox(el, step.value);
         if (f.type === "combobox") return selectCombo(el, step.value);
         setNative(el, fit(el, step.value));
         return true;
       case "select":
+        if (f.type === "listbox") return pickListbox(el, step.value);
+        if (f.type === "prompt") return pickPrompt(el, [step.value, ...(step.alts || [])]);
         if (f.type === "select") {
           const o = best([...el.options], step.value, text);
           if (!o) return false;
@@ -375,7 +526,7 @@
       .find((b) => NEXT_TEXT.test((text(b) || b.value || "").trim()) && !b.closest("[data-ca-ignore], nav, footer"));
   }
   function errorsOnPage() {
-    return [...document.querySelectorAll("[aria-invalid='true'], [role='alert'], .error, [class*='error' i]")]
+    return [...document.querySelectorAll("[aria-invalid='true'], [role='alert'], .error, [class*='error' i], [data-automation-id='inputAlert'], [data-automation-id='errorHeading'], [data-automation-id='errorMessage']")]
       .filter((e) => visible(e) && !e.closest("[data-ca-ignore]")).map(text).filter((t) => t && t.length < 200).slice(0, 8);
   }
   function codeInputs() {
@@ -383,6 +534,15 @@
     if (boxes.length >= 6) return boxes;
     const one = [...document.querySelectorAll("input")].filter(visible).find((i) => /code|verif|security/i.test(labelFor(i) + " " + i.name + " " + i.id) && !i.value);
     return one ? [one] : [];
+  }
+  // A box for a code the site just emailed, in the middle of applying (not "Postal code").
+  function codeBoxes() {
+    const split = [...document.querySelectorAll("input[id^='security-input'], input[maxlength='1']")].filter(visible);
+    if (split.length >= 4) return split;
+    const one = deepAll("input").filter((i) => visible(i) && !i.value && !["hidden", "password", "checkbox", "radio", "file"].includes(i.type))
+      .find((i) => /(verification|security|one[- ]?time|confirmation|access|auth\w*|email(ed)?) ?(pass)?code|passcode|\botp\b|enter (the|your) code|code (we|from|sent)/i.test(labelFor(i) + " " + i.name + " " + i.id + " " + (i.placeholder || ""))
+        && !/postal|zip|country|area|promo|referr|phone|dial|coupon/i.test(labelFor(i) + " " + i.name));
+    return one && deepAll("input:not([type=hidden]), textarea, select").filter(visible).length <= 4 ? [one] : [];
   }
   const confirmed = () => CONFIRM.test(pageText()) || /confirmation|thank/i.test(location.pathname);
 
@@ -474,6 +634,16 @@
       if (seen.has(el) || el.closest("[data-ca-ignore]") || (ignoreHidden && el.closest("[aria-hidden=true]"))) continue;
       seen.add(el);
       const tag = el.tagName, type = (el.type || "").toLowerCase(), role = el.getAttribute("role") || "";
+      if (inPills(el)) continue;                 // what a search box already holds is its value, not an option
+      if (tag === "BUTTON" && el.matches(LISTBOX_BTN) && cleanLabel(labelFor(el)) && visible(el)) {
+        add(el, { kind: "dropdown", label: cleanLabel(labelFor(el)), value: BLANK_PICK.test(text(el)) ? "" : text(el),
+          required: /required/i.test(el.getAttribute("aria-label") || "") || isRequired(el, labelFor(el)) || undefined });
+        continue;
+      }
+      if (tag === "INPUT" && isPrompt(el) && visible(el)) {
+        add(el, { kind: "search-select", label: cleanLabel(labelFor(el)), value: promptPills(el).join("; "), required: isRequired(el, labelFor(el)) || undefined });
+        continue;
+      }
       if (type === "hidden" || type === "password") { if (type === "password" && visible(el)) add(el, { kind: "password", label: cleanLabel(labelFor(el)) }); continue; }
       if (type !== "file" && !visible(el) && !((type === "radio" || type === "checkbox") && visible(el.closest("label") || el.parentElement))) continue;
       if (["INPUT", "TEXTAREA"].includes(tag) && !["radio", "checkbox"].includes(type) && isTrap(el)) continue;   // Claude never sees a honeypot
@@ -496,7 +666,7 @@
         const t = (text(el) || el.value || el.getAttribute("aria-label") || el.title || "").slice(0, 80);
         if (!t) continue;
         if (tag === "A" && (el.closest("nav, header, footer") || out.filter((x) => x.kind === "link").length > 50)) continue;
-        add(el, { kind: role === "option" ? "option" : tag === "A" ? "link" : "button", label: t,
+        add(el, { kind: role === "option" ? "option" : tag === "A" ? "link" : "button", label: role === "option" && !isLeaf(el) ? t + " ›" : t,
           selected: el.getAttribute("aria-selected") === "true" || undefined, disabled: el.disabled || el.getAttribute("aria-disabled") === "true" || undefined });
       }
     }
@@ -521,7 +691,7 @@
     el.click();
   }
   async function pickFromOpenList(value) {
-    const opts = [...document.querySelectorAll("[role=option], .select__option, [id*='-option-'], li[class*='option' i]")].filter(visible);
+    const opts = [...document.querySelectorAll("[role=option], .select__option, [id*='-option-'], li[class*='option' i]")].filter((o) => visible(o) && !inPills(o));
     const o = best(opts, value, text);
     if (o) { realClick(o); return true; }
     return false;
@@ -532,8 +702,10 @@
     switch (a.op) {
       case "click":
         if (isFinalSubmit(el)) return false;   // the final submit is never Claude's click
+        if (el.getAttribute("role") === "option" && el.querySelector("[data-automation-id='promptOption']")) { await clickRow(el); return true; }
         realClick(el); await sleep(600); return true;
       case "type":
+        if (el.tagName === "INPUT" && isPrompt(el)) { await openPrompt(el); typeQuiet(el, a.value); await sleep(300); pressEnter(el); await sleep(1500); return true; }
         if (String(el.isContentEditable ? text(el) : el.value ?? "").trim() === String(a.value ?? "").trim()) return true;   // already says that
         el.scrollIntoView?.({ block: "center" });
         if (el.isContentEditable) { el.focus(); el.textContent = a.value; el.dispatchEvent(new Event("input", { bubbles: true })); return true; }
@@ -542,6 +714,8 @@
         await sleep(500);
         return true;
       case "select": {
+        if (el.matches?.(LISTBOX_BTN)) return pickListbox(el, a.value);
+        if (el.tagName === "INPUT" && isPrompt(el)) return pickPrompt(el, [a.value]);
         if (el.tagName === "SELECT") { const o = best([...el.options], a.value, text); if (!o) return false; setNative(el, o.value); return true; }
         if (isCombo(el)) return selectCombo(el, a.value);
         if (el.type === "radio" || el.getAttribute("role") === "radio") { realClick(el); return true; }
@@ -559,6 +733,187 @@
       case "wait": await sleep(Math.min(5, Math.max(0.5, parseFloat(a.value) || 1)) * 1000); return true;
     }
     return false;
+  }
+
+  // ------------------------------------------------------------------ accounts: sign in, or make one (rules only, never Claude)
+  // Most hiring sites want an account before the form. The agent keeps one per site: your
+  // application email and a password generated on first use, stored in the macOS Keychain. The
+  // password comes from the local server straight into the page's password box; it is never put
+  // in the plan, the trace, a status line or anything Claude sees. Sign-in providers (Google,
+  // Apple, LinkedIn...) are never used, and the server refuses hosts that aren't hiring systems.
+  const pwFields = () => deepAll("input[type=password]").filter((e) => visible(e) && !isTrap(e));
+  const acctScope = (el) => el.closest("form, [role=dialog], [data-automation-id='signInContent']") || el.closest("main") || document.body;
+  const btnText = (b) => (text(b) || b.value || b.getAttribute("aria-label") || "").trim();
+  const clickables = (root) => [...root.querySelectorAll("button, a, [role=button], input[type=submit]")].filter(visible);
+  const SOCIAL = /google|apple|linkedin|facebook|microsoft|github|\bsso\b|seek|indeed/i;
+  const TO_SIGNIN = /^(sign ?in|log ?in|already (have|registered|a member).*|returning (user|candidate|applicant).*|have an account\??.*)$/i;
+  const TO_CREATE = /^(create (an |a |your |my )?(new )?account|sign ?up|register( now)?|new (user|candidate|applicant).*|don.?t have an account\??.*|create (a |your )?(candidate )?profile)$/i;
+  const EMAIL_FIRST = /^((sign ?in|log ?in|continue|sign ?up|register|apply) with (your )?e-?mail( address)?|use (my |an )?e-?mail( address)?( instead)?)$/i;
+  const ACCT_EXISTS = /already (exists|registered|in use|been (used|registered|taken)|have an account)|account (already )?exists|e-?mail.{0,40}(taken|in use|already)/i;
+  const ACCT_BAD = /invalid|incorrect|wrong (e-?mail|user|password)|not (valid|recogni[sz]ed|found)|doesn.?t match|do(es)? not match|could ?n.?t (sign|log)|unable to (sign|log)|locked|too many/i;
+  const ACCT_VERIFY = /verif(y|ication)|activate your|activation (e-?mail|link)|confirm your (e-?mail|account)|check your (e-?mail|inbox)|sent (you )?(an? )?(e-?mail|link|message)/i;
+  function accountPage() {
+    const pw = pwFields();
+    if (pw.length >= 2) return "create";
+    if (pw.length === 1) {
+      const head = text(acctScope(pw[0]).querySelector("h1, h2, h3, [role=heading]"));
+      if (/new-password/i.test(pw[0].getAttribute("autocomplete") || "") || (/create (an |your |my |a )?(new )?account|sign ?up|register/i.test(head) && !/sign ?in|log ?in/i.test(head))) return "create";
+      return "signin";
+    }
+    if (clickables(document).some((b) => EMAIL_FIRST.test(btnText(b))) && deepAll("input:not([type=hidden]), textarea, select").filter(visible).length < 3) return "chooser";
+    return null;
+  }
+  const acctMessages = () => [...new Set(deepAll("[role=alert], [aria-live], [data-automation-id='errorMessage'], [data-automation-id='inputAlert'], [class*='error' i], [class*='alert' i]")
+    .filter((e) => visible(e) && !e.closest("[data-ca-ignore]")).map(text).filter((t) => t && t.length < 300))].join(" | ").slice(0, 600);
+  const formFields = () => deepAll("input:not([type=hidden]):not([type=password]), textarea, select, " + LISTBOX_BTN).filter(visible).length;
+  const acct = (action, extra = {}) => send({ type: "account", action, ...extra });
+
+  async function accountStep(job, ctx) {
+    const kind = accountPage();
+    if (!kind) return null;
+    const a = ctx.acct = ctx.acct || { creates: 0, signins: 0, switches: 0 };
+    const save = () => send({ type: "ctx", patch: { acct: ctx.acct } });
+    const wall = (why) => ({ needs_you: why, wall: "signin" });
+    const info = await acct("peek");
+    if (info.error || !info.allowed) return wall(`this site wants you to sign in or create an account (${info.reason || info.error})`);
+    if (kind === "chooser") {
+      if (a.switches++ > 4) return wall("couldn't get past the sign-in choices");
+      realClick(clickables(document).find((b) => EMAIL_FIRST.test(btnText(b))));
+      await save(); await sleep(1800);
+      return "moved";
+    }
+    const scope = acctScope(pwFields()[0]);
+    // A "choose a password" box inside the application form itself (the account is made when you
+    // submit): fill it and press nothing, so the form is never sent by this step.
+    const others = deepAll("input:not([type=hidden]):not([type=password]):not([type=checkbox]):not([type=radio]), textarea, select, " + LISTBOX_BTN, scope)
+      .filter((e) => visible(e) && !isTrap(e)).length;
+    if (others > 3) {
+      if (a.inline) return null;
+      const c = await acct("get");
+      if (c.error || c.blocked || !c.password) return wall(`an account is needed here (${c.blocked || c.error || "no password"})`);
+      for (const box of pwFields()) setNative(box, c.password);
+      a.inline = true;
+      await save();
+      return null;
+    }
+    // An account the agent already has here -> sign in. Otherwise make one.
+    const want = info.state === "active" || a.created || a.exists ? "signin" : "create";
+    if (kind !== want) {
+      const rx = want === "signin" ? TO_SIGNIN : TO_CREATE;
+      const link = [...clickables(scope), ...clickables(document)].find((b) => rx.test(btnText(b)) && !SOCIAL.test(btnText(b)));
+      if (!link || a.switches++ > 4) return wall(want === "create" ? "sign-in page with no way to create an account" : "couldn't find the sign-in form");
+      status(want === "signin" ? "Going to the sign-in form" : "Going to Create Account");
+      realClick(link);
+      await save(); await sleep(1800);
+      return "moved";
+    }
+    if (kind === "create" ? a.creates >= 1 : a.signins >= 2) return wall(kind === "create" ? "couldn't create the account: " + (a.last || "the site didn't accept it") : "couldn't sign in with the saved password");
+    const creds = await acct("get");
+    if (creds.error || creds.blocked || !creds.password) return wall(`an account is needed here (${creds.blocked || creds.error || "no password"})`);
+    status(kind === "create" ? "Creating your account on this site" : "Signing in");
+    const emailBox = deepAll("input", scope).filter((e) => visible(e) && !isTrap(e) && e.type !== "password" && !["checkbox", "radio", "hidden", "file"].includes(e.type)
+      && (e.type === "email" || /e-?mail|user ?name|login/i.test([labelFor(e), e.name, e.id, e.getAttribute("autocomplete"), e.getAttribute("data-automation-id")].join(" "))))[0];
+    if (emailBox && emailBox.value.trim().toLowerCase() !== creds.email.toLowerCase()) { setNative(emailBox, creds.email); await jitter(150, 300); }
+    for (const box of pwFields()) { setNative(box, creds.password); await jitter(150, 300); }
+    if (kind === "create") {
+      for (const c of deepAll("input[type=checkbox]", scope)) {      // "I agree to the terms": yes. Marketing: never.
+        const l = `${labelFor(c)} ${optionLabel(c)}`;
+        if (c.checked || isTrap(c)) continue;
+        if (/agree|accept|consent|terms|privacy|have read|acknowledge/i.test(l) && !/market|newsletter|sms|text message|job alert|promot|talent (community|network)/i.test(l)) c.click();
+      }
+    }
+    const SUBMIT_ACCT = kind === "create" ? /^(create( my| an| your)? account|sign ?up|register|continue|next|submit|create profile)$/i : /^(sign ?in|log ?in|continue|next|submit)$/i;
+    const btn = scope.querySelector("[data-automation-id='click_filter']") || clickables(scope).find((b) => SUBMIT_ACCT.test(btnText(b)) && !SOCIAL.test(btnText(b)))
+      || scope.querySelector("button[type=submit], input[type=submit]");
+    if (!btn) return wall("couldn't find the button to " + (kind === "create" ? "create the account" : "sign in"));
+    if (kind === "create") a.creates++; else a.signins++;
+    await save();
+    const since = Math.floor(Date.now() / 1000) - 15;
+    await jitter(400, 900);
+    realClick(btn);
+    for (let i = 0; i < 16; i++) {                                    // what did the site say?
+      await sleep(900);
+      const gone = !pwFields().length;
+      const msg = acctMessages();
+      if (kind === "create" && ACCT_EXISTS.test(msg)) { a.exists = true; a.last = "the email already has an account"; await save(); return "moved"; }   // try signing in next
+      if (ACCT_VERIFY.test(msg) || (gone && formFields() < 3 && ACCT_VERIFY.test(pageText().slice(0, 3000)))) return verifyAccount(job, ctx, since);
+      if (!gone && i >= 2 && ACCT_BAD.test(msg)) {
+        a.last = msg.slice(0, 120);
+        if (kind === "signin") {
+          await acct("mark", { state: a.exists ? "exists" : "failed", note: a.last });
+          return wall(a.exists ? "your email already has an account on this site with a password the agent doesn't know. Sign in (or reset the password), then Continue"
+            : "couldn't sign in with the saved password: " + a.last);
+        }
+        await save();
+        return "moved";       // the create form is still up with an error; the attempt cap stops a loop
+      }
+      if (gone) {
+        a.created = true;
+        await acct("mark", { state: "active", note: kind === "create" ? "created by the agent" : "" });
+        await save();
+        status(kind === "create" ? "Account created" : "Signed in");
+        return "moved";
+      }
+    }
+    return "moved";
+  }
+  // The site emailed a link or a code to confirm the address. Links are only followed when they
+  // go back to this same site (the server checks that); anything else waits for you.
+  async function verifyAccount(job, ctx, since) {
+    ctx.acct.created = true;
+    await acct("mark", { state: "active", note: "created by the agent; email confirmation pending" });
+    await send({ type: "ctx", patch: { acct: ctx.acct } });
+    for (let i = 0; i < 6 && alive(); i++) {
+      status("Waiting for the confirmation email");
+      const boxes = codeBoxes();
+      if (boxes.length) {
+        const r = await send({ type: "api", path: "/api/code", method: "POST", body: { job_id: job.id, since, timeout: 20 } });
+        if (r.code) { await enterCode(boxes, r.code); return "moved"; }
+        continue;
+      }
+      const r = await send({ type: "api", path: "/api/verify_link", method: "POST", body: { host: location.hostname, since, timeout: 20 } });
+      if (r.link && /^https:\/\//i.test(r.link)) {
+        ctx.acct.verified = true;
+        await send({ type: "ctx", patch: { acct: ctx.acct } });
+        status("Opening the confirmation link");
+        location.href = r.link;                 // the page reloads; the worker carries on from there
+        await pageSleep(15000);
+        return "moved";
+      }
+      if (!pwFields().length && formFields() >= 3) return "moved";       // the site let us in anyway
+    }
+    return { needs_you: "confirm your email: the site sent a link to your Gmail. Open it, then press Continue", wall: "signin" };
+  }
+  async function enterCode(boxes, code) {
+    if (boxes.length > 1) for (let k = 0; k < boxes.length; k++) setNative(boxes[k], code[k] || "");
+    else setNative(boxes[0], code);
+    await jitter(500, 1000);
+    const go = clickables(document).find((b) => /^(verify|continue|next|confirm|validate|submit( code)?)\b/i.test(btnText(b)) && !isFinalSubmit(b));
+    if (go) realClick(go);
+    await sleep(2500);
+  }
+  // A code the site emails in the middle of applying (Oracle, iCIMS "verify it's you").
+  async function codeStep(job, ctx, since) {
+    const boxes = codeBoxes();
+    if (!boxes.length) return false;
+    ctx.codeTries = (ctx.codeTries || 0) + 1;
+    if (ctx.codeTries > 6) return false;
+    status("Waiting for the emailed verification code");
+    const r = await send({ type: "api", path: "/api/code", method: "POST", body: { job_id: job.id, since, timeout: 20 } });
+    if (r.code) await enterCode(boxes, r.code);
+    return true;
+  }
+  // After a confirmation link the site lands on its own home page: go back to the application once.
+  async function backToApplication(job, ctx) {
+    const a = ctx.acct;
+    if (!a || !a.verified || a.returned || !job.applyUrl || accountPage()) return false;
+    if (formFields() >= 2 || nextButton() || /\/apply\b/i.test(location.pathname)) return false;
+    a.returned = true;
+    await send({ type: "ctx", patch: { acct: a } });
+    status("Going back to the application");
+    location.href = job.applyUrl;
+    await pageSleep(15000);
+    return true;
   }
 
   // ------------------------------------------------------------------ finishing
@@ -612,7 +967,11 @@
   // A file slot that already shows a file the site kept (most ATSs move it into their own list
   // and empty the input), so it's never uploaded twice.
   const hasFile = (el) => !!el.files?.length || /[\w)-]\.(pdf|docx?)\b/i.test(text(containerOf(el)));
-  const fieldId = (f) => `${f.type}|${norm(f.label)}`;
+  const fieldFilled = (f) => f.type === "listbox" ? !BLANK_PICK.test(text(f.els[0]).trim())
+    : f.type === "prompt" ? promptPills(f.els[0]).length > 0
+    : f.type === "file" ? hasFile(f.els[0])
+    : f.els.some(hasValue);
+  const fieldId = (f) => `${f.type}|${norm(f.section || "")}|${norm(f.label)}`;
   const MAX_TRIES = 2;
   // The rules only ever fill what's empty: a value already there (yours, the site's, or an earlier
   // pass's) is left alone, so a form never flips between values. Each field is tried at most
@@ -636,7 +995,7 @@
       if (!f) continue;
       if (step.action === "ask") { mark(f, "#e0a040"); continue; }
       const id = fieldId(f);
-      if (step.action === "upload" ? hasFile(f.els[0]) || ctx.tried[id] : f.els.some(hasValue) || (ctx.tried[id] || 0) >= MAX_TRIES) {
+      if (step.action === "upload" ? hasFile(f.els[0]) || ctx.tried[id] : fieldFilled(f) || (ctx.tried[id] || 0) >= MAX_TRIES) {
         step.filled = step.filled ?? null;      // left as it was
         continue;
       }
@@ -652,11 +1011,71 @@
 
   // A one-page form the rules filled completely needs no look from Claude: every required field
   // holds a value, nothing failed, no errors, and Submit is the only way on (no "Next").
-  async function readyByRules(plan) {
-    if (!(await collect({ withOptions: false })).length) return false;
-    if (!submitButton() || nextButton() || errorsOnPage().length || signinWall() || (visibleChallenge() && !captchaBoxOnForm())) return false;
+  async function readyByRules(plan, ctx = {}) {
+    const n = (await collect({ withOptions: false })).length;
+    const sub = submitButton();
+    // A review page has no fields: it counts only after the rules walked the earlier pages, and only with a real "Submit".
+    if (!n && !(ctx.auto > 0 && sub && SUBMIT_TEXT.test(btnText(sub)))) return false;
+    if (!sub || nextButton() || errorsOnPage().length || signinWall() || (visibleChallenge() && !captchaBoxOnForm())) return false;
     if ((plan || []).some((st) => st.filled === false)) return false;
-    return Object.values(REG).every((f) => !f.required || f.els.some(hasValue) || (f.type === "file" && hasFile(f.els[0])));
+    return Object.values(REG).every((f) => !f.required || fieldFilled(f));
+  }
+  // A page of a multi-page form (Workday's six steps) that the rules filled completely: every
+  // required field is set, nothing failed, no errors, and the way on is "Next" / "Save and
+  // Continue", never the final Submit.
+  async function canAdvance(plan) {
+    if (!(await collect({ withOptions: false })).length) return false;
+    const next = nextButton();
+    if (!next || isFinalSubmit(next) || SUBMIT_TEXT.test(btnText(next)) || errorsOnPage().length || accountPage() || (visibleChallenge() && !captchaBoxOnForm())) return false;
+    if ((plan || []).some((st) => st.filled === false)) return false;
+    return Object.values(REG).every((f) => !f.required || fieldFilled(f));
+  }
+  const stepNow = () => text(document.querySelector("[data-automation-id='progressBarActiveStep'], [aria-current='step']"));
+  async function advance(ctx) {
+    const btn = nextButton();
+    if (!btn) return false;
+    const before = { url: location.href, labels: (await collect({ withOptions: false })).map((f) => f.label).join("|"), step: stepNow() };
+    ctx.auto = (ctx.auto || 0) + 1;
+    status("Page filled — going to the next step");
+    await jitter(500, 1100);
+    realClick(btn);
+    for (let i = 0; i < 14; i++) {
+      await sleep(800);
+      if (errorsOnPage().length) return false;               // the page objected: Claude takes a look
+      const labels = (await collect({ withOptions: false })).map((f) => f.label).join("|");
+      if (location.href !== before.url || labels !== before.labels || stepNow() !== before.step) { await sleep(900); return true; }
+    }
+    return false;
+  }
+  // Forms that list your jobs and schools start with none: press "Add" once per entry in the profile.
+  async function ensureEntries(ctx) {
+    const heads = deepAll("h2, h3, h4, legend, [role=heading]").filter(visible);
+    const kinds = [["work", /^(work|professional) experience$|^employment( history)?$|^work history$/i, /job.?title|position/i],
+      ["edu", /^education( history)?$/i, /school|universit|institution/i]];
+    let want = null;
+    for (const [kind, rx, firstField] of kinds) {
+      const h = heads.find((x) => rx.test(cleanLabel(text(x))));
+      if (!h) continue;
+      const addIn = (root) => [...root.querySelectorAll("button, [role=button]")].filter(visible).find((b) => /^add( another| more)?( work experience| education| experience| job| school)?$/i.test(text(b).trim()));
+      let sec = h.closest("[data-automation-id$='Section'], section, fieldset, [role=group]") || h.parentElement;
+      for (let k = 0; k < 3 && sec && !addIn(sec) && sec.parentElement; k++) sec = sec.parentElement;
+      if (!sec || !addIn(sec)) continue;
+      const have = () => deepAll("input, textarea, " + LISTBOX_BTN, sec).filter((e) => visible(e) && firstField.test(labelFor(e) + " " + e.id)).length;
+      want = want || await send({ type: "api", path: "/api/prep" });
+      if (!want || want.error) return;
+      ctx.entries = ctx.entries || {};
+      for (let n = have(); n < (want[kind] || 0) && (ctx.entries[kind] || 0) < 6;) {
+        const b = addIn(sec);
+        if (!b) break;
+        status(kind === "work" ? "Adding a job to the form" : "Adding a school to the form");
+        b.click();
+        ctx.entries[kind] = (ctx.entries[kind] || 0) + 1;
+        await sleep(1100);
+        const now = have();
+        if (now <= n) break;
+        n = now;
+      }
+    }
   }
   // What the page holds right now (fields, values, errors), to notice a look that changed nothing.
   function pageState(page) {
@@ -672,40 +1091,48 @@
     let uploadName = ctx.uploadName || "Resume.pdf";
     if (!(await passInterstitial())) return park("needs_you", "the site's security check didn't clear on its own", ctx.plan, "captcha");
     if (dismissCookies()) await sleep(800);
-    try {
-      const r = await fillByRules(job, ctx);
-      if (r.skip) return done("skipped", r.skip);
-      ctx.plan = [...ctx.plan, ...r.plan];
-      ctx.asks += r.asks;
-      if (r.uploadName) uploadName = r.uploadName;
-      send({ type: "ctx", patch: { plan: ctx.plan, asks: ctx.asks, uploadName, tried: ctx.tried || {} } });
-    } catch (e) {
-      return done("failed", String(e.message || e));
-    }
-
-    // Claude looks at the page and does what the rules couldn't, until only Submit is left.
-    const sig = async () => (await collect({ withOptions: false })).map((f) => f.label).join("|");
-    let lastSig = await sig();
-    let verdict = null;
+    const labelsNow = async () => (await collect({ withOptions: false })).map((f) => f.label);
+    let lastLabels = null, lastPlan = [], verdict = null, first = true, noAdvance = false;
     while (!verdict) {
       if (orphaned) return;
       if (confirmed()) return done("applied", "confirmation shown", ctx.plan);
-      const now = await sig();
-      if (now && now !== lastSig) {            // a new step appeared without a page load: rules first, again
+      // Signing in, making an account and emailed codes are done by rule, never by Claude.
+      const step = await accountStep(job, ctx).catch((e) => ({ needs_you: "the account step failed: " + String(e.message || e).slice(0, 120), wall: "signin" }));
+      if (step && step.needs_you) { verdict = { status: "needs_you", reason: step.needs_you, wall: step.wall }; break; }
+      if (step === "moved") { await sleep(1500); lastLabels = null; continue; }
+      if (await backToApplication(job, ctx)) return;
+      if (await codeStep(job, ctx, since)) { await sleep(1000); continue; }
+      const labels = await labelsNow();
+      if (first || labels.join("|") !== (lastLabels || []).join("|")) {      // a new page or step: the rules go first
+        if (!lastLabels || labels.filter((l) => lastLabels.includes(l)).length < labels.length * 0.3) { ctx.pageTurns = 0; noAdvance = false; }
         try {
+          await ensureEntries(ctx);
           const r = await fillByRules(job, ctx);
-          ctx.plan = [...ctx.plan, ...(r.plan || [])];
+          if (r.skip) return done("skipped", r.skip);
+          lastPlan = r.plan || [];
+          ctx.plan = [...ctx.plan, ...lastPlan];
           ctx.asks += r.asks || 0;
-          send({ type: "ctx", patch: { plan: ctx.plan, asks: ctx.asks, tried: ctx.tried || {} } });
-        } catch (_) { /* Claude will see what's left */ }
-        lastSig = await sig();
+          if (r.uploadName) uploadName = r.uploadName;
+          send({ type: "ctx", patch: { plan: ctx.plan, asks: ctx.asks, uploadName, tried: ctx.tried || {}, entries: ctx.entries || {} } });
+        } catch (e) {
+          if (first) return done("failed", String(e.message || e));          // later passes: Claude sees what's left
+        }
+        first = false;
+        lastLabels = await labelsNow();
       }
       if (!captchaBoxOnForm() && await challengeBlocking()) { verdict = { status: "needs_you", reason: "a CAPTCHA is on the form", wall: "captcha" }; break; }
       if (dismissCookies()) await sleep(800);
-      // The rules filled a one-page form completely: no need to pay for a look.
-      if (!ctx.turns && await readyByRules(ctx.plan)) {
-        verdict = { status: "ready_to_submit", reason: "filled from your profile and saved answers; only Submit is left" };
-        break;
+      if (!ctx.pageTurns) {
+        // A page of a longer form that the rules filled completely: press Next without asking Claude.
+        if (!noAdvance && (ctx.auto || 0) < 12 && await canAdvance(lastPlan)) {
+          const moved = await advance(ctx);
+          send({ type: "ctx", patch: { auto: ctx.auto } });
+          if (moved) continue;
+          noAdvance = true;
+        } else if (await readyByRules(lastPlan, ctx)) {                      // the last page, also complete: no look needed
+          verdict = { status: "ready_to_submit", reason: "filled from your profile and saved answers; only Submit is left" };
+          break;
+        }
       }
       if (ctx.turns >= ctx.budget) { verdict = { status: "needs_you", reason: `stopped after ${ctx.turns} looks without finishing` }; break; }
 
@@ -727,6 +1154,7 @@
       const t0 = Date.now();
       const r = await send({ type: "api", path: "/api/navigate", method: "POST", body: { job_id: job.id, page, history: ctx.history, screenshot: shot } });
       ctx.turns++;
+      ctx.pageTurns = (ctx.pageTurns || 0) + 1;
       if (r.error) { verdict = { status: "needs_you", reason: "agent error: " + r.error }; break; }
       const entry = { url: location.href, state, status: r.status, progress: r.progress, reason: r.reason, actions: r.actions || [], asks: r.asks || [],
         failed: [], seconds: Math.round((Date.now() - t0) / 100) / 10, errors: page.errors };
@@ -747,7 +1175,7 @@
 
     if (verdict.status === "submitted") return afterSubmit(job, ctx.plan, since, 15e3);
     if (verdict.status === "not_an_application") return done("skipped", "not an application page: " + (verdict.reason || ""), ctx.plan);
-    if (verdict.status === "needs_you") return park("needs_you", verdict.reason || "needs you", ctx.plan, verdict.wall || (signinWall() ? "signin" : ""));
+    if (verdict.status === "needs_you") return park("needs_you", verdict.reason || "needs you", ctx.plan, verdict.wall || (signinWall() || accountPage() ? "signin" : ""));
     // ready_to_submit
     if (ctx.asks > 0) return park("needs_you", `${ctx.asks} question(s) waiting in the dashboard; the rest is filled`, ctx.plan);
     if (visibleChallenge() && !captchaSolved() && !ctx.manual) {     // only the robot check and Submit are left: yours
@@ -782,5 +1210,5 @@
   });
 
   // test hook
-  window.__caTest = { captchaBoxOnForm, submitButton, nextButton, errorsOnPage, readyByRules, pageState, isTrap, visibleChallenge, captchaSolved, signinWall, onInterstitial, fit, deepAll, collect, apply: (s, j, n) => apply(s, j, n), best, REG: () => REG, snapshot, doAction, NAV: () => NAV, fillByRules };
+  window.__caTest = { accountPage, accountStep, codeBoxes, pickPrompt, pickListbox, promptPills, canAdvance, advance, ensureEntries, fieldFilled, sectionOf, run, captchaBoxOnForm, submitButton, nextButton, errorsOnPage, readyByRules, pageState, isTrap, visibleChallenge, captchaSolved, signinWall, onInterstitial, fit, deepAll, collect, apply: (s, j, n) => apply(s, j, n), best, REG: () => REG, snapshot, doAction, NAV: () => NAV, fillByRules };
 })();

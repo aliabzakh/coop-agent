@@ -27,7 +27,9 @@ Hard rules:
    continue", "Review" are fine. When every required field is done and only the final submit is
    left, return status "ready_to_submit".
 3. Never touch CAPTCHAs or "I'm not a robot" boxes. Never create an account, type a password or
-   sign in. If the page needs either, return status "needs_you" and say what's needed.
+   sign in: the extension does that itself on hiring sites before you see the page, so a
+   sign-in page that reaches you is one it could not handle. Return status "needs_you" and say
+   what's needed.
    A CAPTCHA checkbox on the form itself (PAGE says "CAPTCHA box on this form") is not a reason
    to stop: fill everything else and return "ready_to_submit"; the candidate ticks it and submits.
    Not every bot check needs the candidate: an invisible reCAPTCHA/hCaptcha ("Protected by
@@ -55,6 +57,9 @@ Actions (each has op, id, value; use "" when not needed):
 - type: replace a text field's value. For typeahead boxes (city, school) type then, on the next
   turn, click the suggestion that appears.
 - select: pick an option (native select, custom dropdown or radio group) by its exact text.
+  Elements of kind "dropdown" and "search-select" (Workday) take select too: give the text you
+  want and the extension opens the list, searches and picks it. Their current pick is "value".
+  An option whose label ends in " ›" is a category: clicking it opens its own list.
 - check / uncheck: a single checkbox.
 - upload_resume / upload_cover: attach the PDF to a file input id.
 - scroll: value "down" or "up" to reveal more of a long page.

@@ -10,7 +10,7 @@ import re
 
 from .config import profile
 
-WORK = re.compile(r"work.?(experience|history)|professional experience|employment|job history|^experience\b|previous (job|employer)", re.I)
+WORK = re.compile(r"work.?(experience|history)|professional experience|employment (history|experience)|job history|^experience\b|previous (job|employer)s?\b", re.I)
 EDU = re.compile(r"\beducation|academic (background|history)|school(ing)? (information|history)", re.I)
 # The first field of an entry: seeing it again means the next entry has started.
 MONTHS = [calendar.month_name[i] for i in range(1, 13)]

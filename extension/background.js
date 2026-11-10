@@ -46,6 +46,8 @@ function applyUrl(job) {
   let u = job.url;
   if (/jobs\.lever\.co\/[^/]+\/[0-9a-f-]{36}\/?(\?|$)/i.test(u)) u = u.replace(/\/?(\?|$)/, "/apply$1");
   if (/jobs\.ashbyhq\.com\/[^/]+\/[0-9a-f-]{36}\/?(\?|$)/i.test(u)) u = u.replace(/\/?(\?|$)/, "/application$1");
+  // Workday: straight to the form ("Apply" -> "Apply Manually"), skipping the résumé-autofill route
+  if (/\.myworkdayjobs\.com\/.+\/job\/[^?]+$/i.test(u.split("?")[0]) && !/\/apply(\/|$)/i.test(u.split("?")[0])) u = u.replace(/\/?(\?|$)/, "/apply/applyManually$1");
   return u;
 }
 
@@ -130,6 +132,7 @@ async function openJob(job, s) {
   }
   await setState({ parked: st.parked });
   const url = applyUrl(job);
+  job = { ...job, applyUrl: url };            // where to come back to after a sign-in or a confirmation link
   const windowId = await workWindow();
   const tabId = (await chrome.tabs.create({ windowId, url, active: true })).id;   // active in its own window only
   const ctx = { turns: 0, budget: s.nav_turns || 14, history: [], asks: 0, plan: [],
@@ -346,6 +349,16 @@ chrome.runtime.onMessage.addListener((msg, sender, reply) => {
         if (!tab?.active) return reply({ dataUrl: "" });    // only the visible tab of a window can be captured
         const shot = await chrome.tabs.captureVisibleTab(tab.windowId, { format: "jpeg", quality: 55 }).catch(() => "");
         return reply({ dataUrl: shot });
+      }
+      case "account": {
+        // Sign-in details for the site this tab is on. Only for the agent's own job tabs, and the
+        // host comes from the browser (the frame's real address), never from the page.
+        const mine = fromCurrent || !!st.parked[sender.tab?.id];
+        let host = "";
+        try { host = new URL(sender.url || sender.tab.url).hostname; } catch (_) { /* no address */ }
+        if (!mine || !host) return reply({ error: "not one of the agent's own tabs" });
+        return reply(await api("/api/account", { method: "POST", body: { host, action: msg.action || "peek", state: msg.state || "", note: msg.note || "" }, tries: 2 })
+          .catch((e) => ({ error: e.message })));
       }
       case "notify": notify(msg.title, msg.message); return reply({});
       case "sleep": setTimeout(() => reply({}), Math.min(msg.ms || 0, 60e3)); return;   // timed here: not slowed when the page is hidden

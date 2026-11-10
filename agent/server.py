@@ -154,6 +154,13 @@ def code(body: CodeIn):
     return {"code": gmail_codes.wait_for_code(body.since, job.get("company", ""), timeout=min(body.timeout, 25))}
 
 
+@app.get("/api/prep", dependencies=[Depends(auth)])
+def prep():
+    """How many jobs and schools the profile lists (the filler presses "Add" that many times)."""
+    from . import history
+    return history.counts()
+
+
 class LinkIn(BaseModel):
     host: str
     since: int
