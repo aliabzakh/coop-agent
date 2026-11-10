@@ -70,7 +70,7 @@ async function activity(text) {
   fetch(c.server + "/api/activity", {
     method: "POST", headers: { "X-Agent-Token": c.token, "Content-Type": "application/json" },
     body: JSON.stringify({
-      text: st.activity, running: st.running, phase: st.current?.phase || "", next_at: st.current ? 0 : st.nextAt,
+      text: st.activity, running: st.running, mode: c.mode, phase: st.current?.phase || "", next_at: st.current ? 0 : st.nextAt,
       job: st.current ? { id: st.current.job.id, company: st.current.job.company, title: st.current.job.title } : {},
       ext_id: chrome.runtime.id,
       parked: Object.values(st.parked).map((p) => ({ job_id: p.job.id, kind: p.kind, note: p.note || "", url: p.url || "", since: p.since || 0 })),
@@ -607,7 +607,7 @@ chrome.runtime.onMessage.addListener((msg, sender, reply) => {
         if (!tab?.url || !/^https?:/.test(tab.url)) return reply({ error: "open a job posting first" });
         const [res] = await chrome.scripting.executeScript({ target: { tabId: tab.id }, func: () => (document.body?.innerText || "").slice(0, 20000) }).catch(() => [{}]);
         const r = await api("/api/jobs/add", { method: "POST", body: { url: tab.url, title: tab.title || "", text: res?.result || "" } }).catch((e) => ({ error: e.message }));
-        if (!r.error) activity(`Added ${r.job.company}: it's next in the queue`);
+        if (!r.error) activity(r.blended ? `Added ${r.job.company}: it's next in the queue` : `Added ${r.job.company} (on the Support page: Blended doesn't apply on ${r.job.ats})`);
         return reply(r);
       }
       case "letter_active": {  // a cover letter for the posting on the tab you're looking at (not queued)

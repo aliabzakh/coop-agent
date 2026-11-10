@@ -262,13 +262,15 @@ async function suggestFor(btn,body,boxId){
 async function openClaude(body){
   const w=window.open("about:blank","_blank");   // open now, while the click still counts as a user action
   try{const r=await api("/api/claude_prompt",{method:"POST",body:JSON.stringify(body)});
+    if(r.project){const ok=await copyText(r.text);if(w)w.location=r.project;else window.open(r.project,"_blank");
+      return toast(ok?"Opened your Claude project. The question and job are on the clipboard: start a chat and paste (⌘V).":"Opened your Claude project.",7000)}
     let copied=false;try{await navigator.clipboard.writeText(r.context);copied=true}catch(e){}
     const url="https://claude.ai/new?q="+encodeURIComponent(r.short);
     if(w)w.location=url;else window.open(url,"_blank");
     toast(copied?"Opened Claude. Your profile + résumé are on the clipboard: paste them with ⌘V.":"Opened Claude. Copy your profile from config/profile.yaml if it asks.",7000)}
   catch(e){if(w)w.close();toast("Couldn't open Claude: "+e.message,6000)}}
 const qBodies={};   // id -> request body for the two Claude endpoints
-function claudeButtons(key,boxId){return `<div class="row"><button class="claude" onclick="suggestFor(this,qBodies['${key}'],'${boxId}')" title="Claude looks up the company and drafts a short answer from your profile">✦ Suggest</button><button onclick="openClaude(qBodies['${key}'])" title="Open a new claude.ai chat with this question">Ask in Claude ↗</button></div>`}
+function claudeButtons(key,boxId){return `<div class="row"><button class="claude" onclick="suggestFor(this,qBodies['${key}'],'${boxId}')" title="Claude looks up the company and drafts a short answer from your profile">✦ Suggest</button><button onclick="openClaude(qBodies['${key}'])" title="Copies this question and the job, and opens your Claude project">Ask in Claude ↗</button></div>`}
 
 // ---------------------------------------------------------------- Today
 let D=null, qFilter=store.get("qFilter")||"all", qShown=25;
@@ -281,6 +283,7 @@ async function wwImport(){const r=await ext({type:"ww_import"});
   if(r.ok)setTimeout(loadToday,90000)}
 const fresh=x=>x.posted&&Date.now()/1e3-x.posted<7*86400;
 const jobLink=x=>`<a href="${esc(x.url)}" target="_blank">${esc(x.company)}</a>`;
+const inBlended=x=>(D?.blended_ats||[]).includes(x.ats);   // jobs the queue can take again (Retry / Redo)
 async function loadToday(){
   D=await api("/api/dashboard");const d=D,j=d.jobs||{};
   const cap=d.cap||20;
@@ -300,7 +303,7 @@ async function loadToday(){
       <div><div class="co">${jobLink(x)}</div><div class="ti">${esc(x.title)}</div></div>
       <div class="why" title="${esc(x.note)}">${esc(x.note||"Filled and checked.")}</div>
       <div class="mute">waiting ${ago(x.updated)}</div>
-      <div class="row"><button class="primary" onclick="openTab('${esc(x.id)}')" title="Opens the form in your window, filled again from what was saved">Open</button><button onclick="setS('${x.id}','applied')">I applied</button><span class="spacer"></span><button class="claude" onclick="draftLetter('${esc(x.id)}',this)">Cover letter</button><button class="ghost" onclick="setS('${x.id}','queued')" title="Let the agent fill it again">Redo</button><button class="ghost" onclick="setS('${x.id}','skipped')">Skip</button><button class="ghost" onclick="delJobs(['${esc(x.id)}'])" title="Delete this job and everything about it">Delete</button></div></div>`).join("")
+      <div class="row"><button class="primary" onclick="openTab('${esc(x.id)}')" title="Opens the form in your window, filled again from what was saved">Open</button><button onclick="setS('${x.id}','applied')">I applied</button><span class="spacer"></span><button class="claude" onclick="draftLetter('${esc(x.id)}',this)">Cover letter</button>${inBlended(x)?`<button class="ghost" onclick="setS('${x.id}','queued')" title="Let the agent fill it again">Redo</button>`:""}<button class="ghost" onclick="setS('${x.id}','skipped')">Skip</button><button class="ghost" onclick="delJobs(['${esc(x.id)}'])" title="Delete this job and everything about it">Delete</button></div></div>`).join("")
     :`<div class="card empty" style="grid-column:1/-1">Nothing waiting. Hard applications the agent fills land here for you to submit.</div>`;
 
   qcount.textContent=d.questions.length?`${d.questions.length}`:"";
@@ -308,7 +311,7 @@ async function loadToday(){
   questions.innerHTML=d.questions.length?d.questions.map(q=>{const opts=(q.options||[]).filter(o=>o&&!/^(select|choose)\b/i.test(o));qBodies["q"+q.id]={question_id:q.id};
       const input=opts.length?`<select id="a${q.id}"><option value="">Choose…</option>${opts.map(o=>`<option>${esc(o)}</option>`).join("")}</select>`:`<textarea id="a${q.id}" rows="2" placeholder="Your answer"></textarea>`;
       return `<div class="qcard"><div><div class="q">${esc(q.label)}</div><div class="src mute">${jobLink(q)} · ${esc(q.title)} · ${ago(q.created)} ago</div>${q.claude_note?`<div class="mute" title="Claude looked at this one">✦ ${esc(q.claude_note)}</div>`:""}</div>
-        <div>${input}<div class="acts"><button class="primary" onclick="ans(${q.id})">Save</button><button class="claude" onclick="suggestFor(this,qBodies['q${q.id}'],'a${q.id}')" title="Claude looks up the company and drafts a short answer from your profile">✦ Suggest</button><button onclick="openClaude(qBodies['q${q.id}'])" title="Open a new claude.ai chat with this question">Ask in Claude ↗</button><span class="spacer"></span><button class="ghost" onclick="delQuestion(${q.id})" title="Delete this question">Delete</button></div></div></div>`}).join("")
+        <div>${input}<div class="acts"><button class="primary" onclick="ans(${q.id})">Save</button><button class="claude" onclick="suggestFor(this,qBodies['q${q.id}'],'a${q.id}')" title="Claude looks up the company and drafts a short answer from your profile">✦ Suggest</button><button onclick="openClaude(qBodies['q${q.id}'])" title="Copies this question and the job, and opens your Claude project">Ask in Claude ↗</button><span class="spacer"></span><button class="ghost" onclick="delQuestion(${q.id})" title="Delete this question">Delete</button></div></div></div>`}).join("")
     :`<div class="card empty">No questions for you right now.</div>`;
 
   ncount.textContent=d.needs.length?`${d.needs.length}`:"";
@@ -316,7 +319,7 @@ async function loadToday(){
   needs.innerHTML=d.needs.map(x=>`<div class="jobcard warn">
       <div><div class="co">${jobLink(x)}</div><div class="ti">${esc(x.title)}</div></div>
       <div class="why" title="${esc(x.note)}">${esc(x.note||"")}</div>
-      <div class="row"><button class="primary" onclick="openTab('${esc(x.id)}')" title="Opens the form in your window and fills it up to where it stopped">Open</button>${isParked(x.id)?`<button onclick="resumeJob('${esc(x.id)}')" title="You've done what it needed: the agent carries on from the page as it is, keeping what you filled">Continue</button>`:`<button onclick="setS('${x.id}','queued')" title="Let the agent try again in the background">Retry</button>`}<button onclick="setS('${x.id}','applied')">I applied</button><button class="claude" onclick="draftLetter('${esc(x.id)}',this)">Cover letter</button><span class="spacer"></span><button class="ghost" onclick="setS('${x.id}','skipped')">Skip</button><button class="ghost" onclick="blockCo('${esc(x.company)}')" title="Never apply to this company">Block</button><button class="ghost" onclick="delJobs(['${esc(x.id)}'])" title="Delete this job and everything about it">Delete</button></div></div>`).join("");
+      <div class="row"><button class="primary" onclick="openTab('${esc(x.id)}')" title="Opens the form in your window and fills it up to where it stopped">Open</button>${isParked(x.id)?`<button onclick="resumeJob('${esc(x.id)}')" title="You've done what it needed: the agent carries on from the page as it is, keeping what you filled">Continue</button>`:inBlended(x)?`<button onclick="setS('${x.id}','queued')" title="Let the agent try again in the background">Retry</button>`:""}<button onclick="setS('${x.id}','applied')">I applied</button><button class="claude" onclick="draftLetter('${esc(x.id)}',this)">Cover letter</button><span class="spacer"></span><button class="ghost" onclick="setS('${x.id}','skipped')">Skip</button><button class="ghost" onclick="blockCo('${esc(x.company)}')" title="Never apply to this company">Block</button><button class="ghost" onclick="delJobs(['${esc(x.id)}'])" title="Delete this job and everything about it">Delete</button></div></div>`).join("");
   drawQueue();
 }
 function drawQueue(){
@@ -325,7 +328,7 @@ function drawQueue(){
   const tests={all:()=>true,ww:x=>x.source==="waterlooworks",fresh,canada:x=>(x.locations||[]).some(l=>/canada|, (on|bc|qc|ab|mb|ns|nb|sk)\b|ontario|toronto|waterloo|vancouver|montr/i.test(l)),new:x=>x.status==="new"};
   qchips.innerHTML=QF.map(([k,l])=>`<button class="chip ${k===qFilter?"on":""}" onclick="qFilter='${k}';store.set('qFilter','${k}');qShown=25;drawQueue()">${l} ${D.queue.filter(tests[k]).length}</button>`).join(" ");
   const rows=D.queue.filter(tests[qFilter]).filter(x=>!q||`${x.company} ${x.title} ${(x.locations||[]).join(" ")}`.toLowerCase().includes(q));
-  queueCount.textContent=`top ${D.queue.length} by score`;
+  queueCount.textContent=`top ${D.queue.length} by score · Greenhouse, Lever, Ashby and Workday (the rest are on the Support tab)`;
   const shownRows=rows.slice(0,qShown);QSHOWN=shownRows.map(x=>x.id);drawBulk();
   queue.innerHTML=rows.length?`<table><thead><tr><th class="sel"><input type="checkbox" title="Select all shown" onclick="selAll(SEL,QSHOWN,this.checked,drawQueue)" ${QSHOWN.length&&QSHOWN.every(i=>SEL.has(i))?"checked":""}></th><th>Score</th><th>Job</th><th>Where</th><th>Posted</th><th></th></tr></thead><tbody>`+shownRows.map(x=>
     `<tr><td class="sel"><input type="checkbox" ${SEL.has(x.id)?"checked":""} onclick="pick(SEL,'${esc(x.id)}',this.checked)"></td><td><span class="score">${Math.round(x.score*10)/10}</span></td>
@@ -362,7 +365,7 @@ async function bulkBlock(){const names=[...new Set(D.queue.filter(x=>SEL.has(x.i
   let n=0;for(const c of names)n+=await blockCo(c,true);SEL.clear();toast(`Blocked ${names.length} compan${names.length>1?"ies":"y"} (${n} jobs removed). Unblock in targets.yaml → blocked_companies.`,7000);reload()}
 async function addJob(ev){ev.preventDefault();const b=addBtn;b.disabled=true;b.textContent="Adding…";
   try{const r=await api("/api/jobs/add",{method:"POST",body:JSON.stringify({url:addUrl.value.trim(),locations:addWhere.value.trim()?[addWhere.value.trim()]:[]})});
-    toast(r.already_applied?`You already applied to ${r.job.company}.`:`Added ${r.job.company} — ${r.job.title}. It's next in the queue.`,6000);addUrl.value="";addWhere.value="";loadToday()}
+    toast(r.already_applied?`You already applied to ${r.job.company}.`:r.blended?`Added ${r.job.company} — ${r.job.title}. It's next in the queue.`:`Added ${r.job.company} — ${r.job.title}. It's on ${r.job.ats}, which Blended doesn't apply to: it's listed on the Support tab for you.`,6000);addUrl.value="";addWhere.value="";loadToday()}
   catch(e){toast("Couldn't add it: "+e.message,6000)}
   b.disabled=false;b.textContent="Add job"}
 async function tailorJob(id,btn,on){const old=btn.textContent;btn.disabled=true;btn.textContent=on?"Tailoring…":"…";
@@ -378,6 +381,7 @@ async function pollActivity(){try{ACT=await api("/api/activity")}catch(e){ACT={}
 function drawNow(){
   const a=ACT;let t,cls="";
   if(!a.at)t="Extension hasn't checked in yet. Open its popup and press Start.";
+  else if(a.mode==="support")t="Support mode: the queue is off. Open a job and use the Co-op Support button, with the Support tab beside it.";
   else if(a.stale){t="No word from the extension for a while. Is Chrome open?";cls="warn"}
   else if(!a.running)t="Stopped. Press Start in the extension popup.";
   else{t=a.text||"Running";cls="on";if(!(a.job&&a.job.id)&&a.next_at>Date.now())t+=` · next job in ${Math.ceil((a.next_at-Date.now())/1000)}s`}

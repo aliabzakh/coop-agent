@@ -38,7 +38,7 @@ $("add").onclick = async () => {
   $("add").disabled = true; $("add").textContent = "Adding…";
   const r = await msg({ type: "add_active" });
   $("add").disabled = false; $("add").textContent = "Add this job";
-  $("now").textContent = r?.error ? "Couldn't add: " + r.error : r?.already_applied ? `Already applied to ${r.job.company}` : `Added ${r.job.company}: it's next in the queue`;
+  $("now").textContent = r?.error ? "Couldn't add: " + r.error : r?.already_applied ? `Already applied to ${r.job.company}` : r.blended ? `Added ${r.job.company}: it's next in the queue` : `Added ${r.job.company}. Blended doesn't apply on ${r.job.ats}: it's on the dashboard's Support page`;
 };
 $("ww").onclick = async () => {
   const r = await msg({ type: "ww_import" });

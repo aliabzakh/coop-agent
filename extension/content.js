@@ -1,11 +1,12 @@
-// Runs inside the application page. Two passes:
-//  1. Rules: reads the form, asks the local agent for a fill plan, fills it like a person
-//     would (one field at a time, real input events) and uploads the résumé.
-//  2. Claude: looks at the page (fields, buttons, errors, screenshot) and does what the rules
-//     couldn't — finding the form, "Next" pages, odd widgets, fixing errors — until only the
-//     final Submit is left. Then it submits (Auto mode, easy ATSs) or leaves the tab waiting
-//     for you in the agent's window.
-// It never touches CAPTCHAs, never signs in, and never presses the final Submit on Claude's say-so.
+// Runs inside the application page.
+//  - Rules fill the form: reads it, asks the local agent for a fill plan, fills it like a person
+//    would (one field at a time, real input events), uploads the résumé, makes or signs in to the
+//    site's account on known hiring systems, and presses Next on pages it filled completely.
+//  - Blended: when the rules can't finish a page, Claude gets the few looks the worker grants for
+//    this job (claude.looks); each look is recorded for the nightly fixer. When only Submit is
+//    left it submits (Greenhouse, Lever, Ashby) or leaves the form waiting for you (Workday).
+//  - Support: the on-page button runs one pass of the rules (supportFill), no Claude, no Next/Submit.
+// It never touches CAPTCHAs, never uses a sign-in provider, and never presses the final Submit on Claude's say-so.
 // A banner at the top right of the page says what it's doing.
 (() => {
   if (window.__caLoaded && window.__caAlive?.()) return;   // a working copy is already here
@@ -1146,7 +1147,7 @@
   }
 
   async function run(job, mode, ctx = {}) {
-    ctx = { turns: 0, budget: 3, totalBudget: 30, history: [], asks: 0, plan: [], ...ctx };
+    ctx = { turns: 0, budget: 0, totalBudget: 0, history: [], asks: 0, plan: [], ...ctx };   // Claude looks only when the worker grants them
     const since = Math.floor(Date.now() / 1000) - 5;
     let uploadName = ctx.uploadName || "Resume.pdf";
     if (!(await passInterstitial())) return park("needs_you", "the site's security check didn't clear on its own", ctx.plan, "captcha");

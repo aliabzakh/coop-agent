@@ -436,6 +436,7 @@ class ActivityIn(BaseModel):
     running: bool = False
     ext_id: str = ""
     parked: list = []      # [{job_id, kind, note, url, since}] tabs waiting for you
+    mode: str = ""         # blended | support
 
 
 @app.post("/api/activity", dependencies=[Depends(auth)])
@@ -493,8 +494,10 @@ def dashboard_data():
             "SELECT q.*, j.company, j.title, j.url FROM questions q JOIN jobs j ON j.id=q.job_id WHERE q.status='open' ORDER BY q.created DESC")]
         needs = [db.row(r) for r in c.execute("SELECT * FROM jobs WHERE status='needs_you' ORDER BY updated DESC LIMIT 100")]
         ready = [db.row(r) for r in c.execute("SELECT id,company,title,url,ats,locations,note,updated,resume_url FROM jobs WHERE status='ready' ORDER BY updated DESC LIMIT 100")]
+        ats = blended_ats()       # what Blended will apply to; the rest are on the Support tab
         queue = [db.row(r) for r in c.execute("SELECT id,company,title,url,ats,score,reasons,locations,posted,status,source,priority,deadline,level,note FROM jobs "
-                                              "WHERE status IN ('queued','new') ORDER BY COALESCE(priority,0) DESC, score DESC, posted DESC LIMIT 100")]
+                                              f"WHERE status IN ('queued','new') AND ats IN ({','.join('?' * len(ats))}) "
+                                              "ORDER BY COALESCE(priority,0) DESC, score DESC, posted DESC LIMIT 100", tuple(ats))]
         apps = [db.row(r) for r in c.execute(
             "SELECT a.*, j.company, j.title, j.url FROM applications a JOIN jobs j ON j.id=a.job_id ORDER BY a.finished DESC LIMIT 100")]
     with db.conn() as c:       # every WaterlooWorks posting shows, even below the top 100: there are few, and they have deadlines
@@ -506,7 +509,7 @@ def dashboard_data():
         x["tailored"] = tailor.is_tailored(x["id"])
     today, week, by_status = _counts()
     return {"today": today, "week": week, "cap": targets()["caps"]["per_day"], "jobs": by_status, "questions": q, "needs": needs, "ready": ready, "queue": queue,
-            "apps": apps, "activity": activity_out()}
+            "apps": apps, "activity": activity_out(), "blended_ats": blended_ats()}
 
 
 class AnswerIn(BaseModel):
@@ -565,7 +568,8 @@ def job_add(body: AddJobIn):
     except ValueError as e:
         raise HTTPException(400, str(e))
     return {"job": {k: job.get(k) for k in ("id", "company", "title", "url", "ats", "locations", "status")},
-            "already_applied": job["status"] == "applied"}
+            "already_applied": job["status"] == "applied",
+            "blended": (job.get("ats") or "") in blended_ats()}      # false: Blended won't take it; it's on the Support page
 
 
 class IdsIn(BaseModel):
@@ -696,9 +700,16 @@ def selfanswer_now(redo: bool = False):
 
 @app.post("/api/claude_prompt", dependencies=[Depends(auth)])
 def claude_prompt(body: AskIn):
-    """Text for a new claude.ai chat. Only the question and the job go in the link; the profile
-    and résumé are copied to the clipboard by the dashboard for you to paste."""
+    """"Ask in Claude": with your Claude project set (support.claude_project), a first message about
+    this question and job, copied for a chat there (the project holds your profile and résumé).
+    Without one, a new claude.ai chat with the question in the link, and the profile and résumé
+    copied for you to paste."""
     label, options, job = _question(body)
+    project = (targets().get("support") or {}).get("claude_project", "")
+    if project:
+        from . import support
+        q = label + (f" (options: {'; '.join(map(str, options[:12]))})" if options else "")
+        return {"project": project, "text": support.prompt_for(job or {}, q)}
     where = f" for the {job['title']} role at {job['company']}" if job.get("company") else ""
     short = (f"Help me answer this job application question{where}: \"{label}\""
              + (f" (options: {'; '.join(map(str, options[:12]))})" if options else "")
