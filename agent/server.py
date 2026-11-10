@@ -118,12 +118,21 @@ def _support_plan(body):
     for st in steps:
         if st["action"] == "upload" and st["value"] == "__COVER__" and not cover.exists():
             st.update(action="ask", source="cover letter: draft one on the Support page, then upload it")
-    for f in body.fields:
+    _catalog(body.fields, steps, job)
+    return {"plan": steps, "asks": 0, "upload_name": tailor.upload_name(), "job_id": job["id"]}
+
+
+def _catalog(fields, steps, job):
+    """Grow the question catalog from every real form: how each question was answered."""
+    by_step = {s["key"]: s for s in steps}
+    for f in fields:
+        s = by_step.get(f["key"])
+        how = "skipped (optional)" if not s else ("needs you" if s["action"] == "ask" else s.get("source", ""))
+        val = None if not s or s["action"] == "ask" else str(s.get("value"))[:300]
         try:
-            db.catalog_record(f.get("label") or "", f.get("type"), f.get("options"), f.get("required"), job.get("company"), "support fill", None)
+            db.catalog_record(f.get("label") or "", f.get("type"), f.get("options"), f.get("required"), job.get("company"), how, val)
         except Exception as e:
             print("catalog:", repr(e))
-    return {"plan": steps, "asks": 0, "upload_name": tailor.upload_name(), "job_id": job["id"]}
 
 
 @app.post("/api/plan", dependencies=[Depends(auth)])
@@ -161,15 +170,7 @@ def plan(body: PlanIn):
                 s.update(action="ask", source=f"cover letter needed ({e.__class__.__name__})")
 
     fields = {f["key"]: f for f in body.fields}
-    by_step = {s["key"]: s for s in steps}
-    for f in body.fields:               # grow the question catalog from every real form
-        s = by_step.get(f["key"])
-        how = "skipped (optional)" if not s else ("needs you" if s["action"] == "ask" else s.get("source", ""))
-        val = None if not s or s["action"] == "ask" else str(s.get("value"))[:300]
-        try:
-            db.catalog_record(f.get("label") or "", f.get("type"), f.get("options"), f.get("required"), job.get("company"), how, val)
-        except Exception as e:
-            print("catalog:", repr(e))
+    _catalog(body.fields, steps, job)
     asks = [s for s in steps if s["action"] == "ask"]
     with db.conn() as c:
         for s in asks:
