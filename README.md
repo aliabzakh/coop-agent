@@ -3,7 +3,7 @@
 Your own internship auto-applier. It runs on your Mac and applies from your own Chrome.
 
 ```
- GitHub lists, job APIs  ───┐                         ┌─ résumé tailored per job (your bullets, reordered)
+ GitHub lists, job APIs  ───┐                         ┌─ your master résumé (tailored only when you ask)
  company job boards (opt.) ─┴─► local agent (Python) ─┼─ answers from profile.yaml / saved answers / Claude
                                  127.0.0.1:8765        ├─ Gmail (read-only) for verification codes
                                        ▲               └─ dashboard: queue · needs you · sent
@@ -14,7 +14,7 @@ Your own internship auto-applier. It runs on your Mac and applies from your own 
 **What it does on its own:**
 - Scrapes new postings every ~2 hours from about a dozen sources (see "Where postings come from") and filters them to Summer/Spring 2027 in Canada, the US or remote. Postings in Europe, Hong Kong, Singapore, the rest of Asia, the Gulf and Latin America are collected too, but wait for your Approve click. Postings that need a language you don't speak are dropped.
 - Ranks postings with computer vision and ML first, and weighs recency heavily: a posting's boost halves every week (`recency` in `targets.yaml`), postings under 3 days old go first, and the queue is re-ranked every scrape as postings age.
-- Fills each form, uploads a résumé tailored to that job, and answers the screening questions.
+- Fills each form, uploads your master résumé as you wrote it (press **Tailor résumé** on a job to send that one a reordered copy; `resume.tailor: true` in `targets.yaml` does it for every job), and answers the screening questions.
 - Then Claude looks at the page (every field, button and error, plus a screenshot) and finishes what the rules couldn't: finding the form behind "Start application", "Next" pages, custom dropdowns, typeaheads, and anything the page flags as wrong. A one-page form the rules filled completely (every required field set, no errors, Submit the only button left) skips Claude entirely; everything else gets at least one look. If a look changes nothing on the page, it stops there instead of repeating itself up to the turn limit.
 - In Auto mode, submits on Greenhouse, Lever and Ashby, pulls the email code from Gmail, and logs the confirmation.
 - Everything else (Workday, iCIMS, multi-page portals, Review mode) is filled up to the final Submit and moved to a separate **waiting window**, grouped under **Ready to submit** (green) or **Needs you** (orange). The agent moves straight on to the next job; you submit the waiting ones whenever you like and it logs the confirmation.
@@ -46,12 +46,12 @@ python3 -m venv .venv && source .venv/bin/activate
 pip install -r requirements.txt
 ```
 
-### 2. Claude API key (tailoring + written answers)
+### 2. Claude API key (written answers, the form navigator, cover letters)
 Create a key at console.anthropic.com and set a monthly spend limit there. Then:
 ```bash
 echo 'ANTHROPIC_API_KEY=sk-ant-...' >> data/.env
 ```
-Without a key it still works. Résumé tailoring falls back to keyword ordering, and open-ended questions ("Why us?") go to the dashboard for you to answer.
+Without a key it still works. Tailoring on request falls back to keyword ordering, and open-ended questions ("Why us?") go to the dashboard for you to answer.
 
 The models are Claude Sonnet 5.5 for screening answers, cover letters and the form navigator, and Claude Haiku 5.5 for résumé tailoring, which is about 20× cheaper. You can change both in `data/.env`:
 - `AGENT_EFFORT=low`: how hard Claude thinks before answering. Thinking is billed as output tokens, so `low` (the default) is cheapest. Use `medium` or `high` if answers look sloppy.
@@ -107,10 +107,10 @@ python -m agent serve       # prints the dashboard URL and the pairing token; le
   - See every application with a screenshot of the form as it was sent.
 - **Jobs you find yourself**: paste the link in the dashboard's Queue (**Add job**), or open the posting and press **Add this job** in the popup. It goes to the front of the queue, skips the score filters and per-company cap, and gets its company, title, location and description from the page.
 - **Fill this page** in the popup fills the application on the tab you're on right now.
-- **History tab**: every job you applied to (or tried), with date, status, email confirmation, the tailored résumé and cover letter that were sent, a screenshot, and every answer submitted. Filter, search, or export CSV.
+- **History tab**: every job you applied to (or tried), with date, status, email confirmation, the résumé and cover letter that were sent, a screenshot, and every answer submitted. Filter, search, or export CSV.
 - **Question bank tab**: every question seen on a form, grouped by wording, with how the agent answers it. "Needs an answer" lists the required ones nothing covers yet; answer once and every later form reuses it.
 - **Claude answers its own questions.** Whenever a form turns up questions nothing answers (and every 15 minutes), Claude works through the question bank and the open "Needs you" questions on its own, from your profile and résumé only. Answers true on any form are saved to the bank (marked "Claude (from your profile)", so you can edit or forget them). Answers tied to one job are saved for that job, which goes back in the queue. Open-ended or follow-up questions are written on each form. Facts only you know stay with you, with a note saying what's needed. Every saved answer must quote its evidence from your profile or résumé, or be a plain "No / None" for something your record doesn't have; anything else is thrown out. Demographic questions only ever use your profile's EEO choices. **✦ Let Claude answer** in the dashboard runs it right away; `python -m agent selfanswer [--redo]` from the terminal.
-- **Where Claude is used**: (1) open-ended screening questions ("Why us?") the rules can't answer, (2) reordering résumé bullets per job, (3) cover letters when a form requires one, and (4) the dashboard's **✦ Suggest** button, which looks the company up on the web and drafts a 1–3 sentence answer from your profile and résumé (only facts you've given it). **Ask in Claude ↗** opens a new claude.ai chat with the question and copies your profile to the clipboard to paste.
+- **Where Claude is used**: (1) open-ended screening questions ("Why us?") the rules can't answer, (2) reordering résumé bullets for a job, only when you press Tailor résumé, (3) cover letters when a form requires one, and (4) the dashboard's **✦ Suggest** button, which looks the company up on the web and drafts a 1–3 sentence answer from your profile and résumé (only facts you've given it). **Ask in Claude ↗** opens a new claude.ai chat with the question and copies your profile to the clipboard to paste.
 - **Cover letters tab**: press **Cover letter** on any job (Queue, Ready, Stuck or History), or use **New cover letter** at the top of the tab for any posting: paste its link, or for WaterlooWorks and other postings behind a login, the company, title and description. The popup's **Cover letter** button does the same for the posting on your tab. Letters for postings you only paste or link aren't queued for applying. Claude writes only a short opening (one web lookup per company, saved and reused for that company's other jobs) and picks paragraphs from your library in `config/letter_blocks.yaml`, copied word for word, within the word budget (`cover_letter.words` in `targets.yaml`). Edit, then **Approve**; select any paragraph you like and **Save selected text to library** to reuse it. Set `cover_letter.require_approval: true` to make forms wait for an approved letter.
 - `python -m agent harvest [N]` reads the forms of the top N Greenhouse/Lever jobs into the question bank without applying. After editing rules or `profile.yaml`, run `python -m agent harvest --reclassify`.
 - **Nightly fixer.** A scheduled Claude Code task (3 am, in the Claude app's **Scheduled** sidebar) reads the day's failures (`python -m agent failures 24` prints the same report), looks at the screenshots, makes small fixes to the filler and rules with a test for each, commits each fix separately and pushes it to GitHub, and writes `data/fixer/<date>.md`. It never touches your uncommitted changes, never changes your profile or targets, and never applies to anything. After it changes something, restart `serve` and reload the extension.
@@ -126,17 +126,17 @@ The profile is set to the strictly accurate answer, "Yes". Where a form has a te
 ## When something goes wrong
 - **"couldn't fill: …"** in the dashboard: a form used a widget the filler didn't recognise. Open the job, finish by hand, and click **I applied**. If a site keeps failing, add it to `exclude_companies` or tell me which ATS and I'll adapt the filler.
 - **"couldn't find the application form"**: the page needs a login (Workday) or hides the form. Apply by hand from the dashboard link.
-- **Tests:** `python tests/test_core.py`, and for the extension: `npm i jsdom && node tests/content_test.js && node tests/checkpoints_test.js`
+- **Tests:** `python tests/test_core.py`, and for the extension: `npm i jsdom && node tests/content_test.js && node tests/checkpoints_test.js && node tests/refill_test.js`
 
 ## Files
 | Path | What |
 |---|---|
 | `config/profile.yaml` | everything the agent may say about you |
 | `config/targets.yaml` | what to apply to, caps, pacing |
-| `resume/master.tex` | your résumé (edit this; tailored copies are rebuilt per job) |
+| `resume/master.tex` | your résumé (edit this; it's what every application sends unless you tailor one) |
 | `agent/` | scraper, scoring, tailoring, answers, Gmail, server, dashboard |
 | `extension/` | the Chrome extension |
-| `data/` | local database, tailored PDFs, screenshots, tokens (never leaves your Mac) |
+| `data/` | local database, résumé and cover-letter PDFs, screenshots, tokens (never leaves your Mac) |
 
 ---
 
