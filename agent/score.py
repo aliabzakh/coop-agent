@@ -258,14 +258,17 @@ def rescore_all(t=None):
     kept = dropped = 0
     with db.conn() as c:
         rows = [db.row(r) for r in c.execute("SELECT * FROM jobs WHERE status IN ('queued','new')")]
-        for job in rows:
-            keep, score, why = evaluate(job, t)
-            if keep:
-                c.execute("UPDATE jobs SET score=?, reasons=? WHERE id=?", (score, ", ".join(why), job["id"]))
-                kept += 1
-            else:
-                c.execute("UPDATE jobs SET status='filtered', reasons=? WHERE id=?", (", ".join(why), job["id"]))
-                dropped += 1
+    keep_rows, drop_rows = [], []
+    for job in rows:                      # score outside any write lock: this loop is slow
+        keep, score, why = evaluate(job, t)
+        if keep:
+            keep_rows.append((score, ", ".join(why), job["id"]))
+        else:
+            drop_rows.append((", ".join(why), job["id"]))
+    kept, dropped = len(keep_rows), len(drop_rows)
+    with db.conn() as c:                  # then one short write
+        c.executemany("UPDATE jobs SET score=?, reasons=? WHERE id=?", keep_rows)
+        c.executemany("UPDATE jobs SET status='filtered', reasons=? WHERE id=?", drop_rows)
     return kept, dropped
 
 

@@ -60,6 +60,7 @@ def conn():
     global _migrated
     c = sqlite3.connect(DATA / "agent.db", timeout=30)
     c.row_factory = sqlite3.Row
+    c.execute("PRAGMA journal_mode=WAL")   # readers and the background loop no longer block writes
     c.executescript(SCHEMA)
     if not _migrated:
         for table, col, kind in _COLUMNS:
