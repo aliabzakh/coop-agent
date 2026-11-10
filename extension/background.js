@@ -12,7 +12,7 @@ const DEFAULTS = { server: "http://127.0.0.1:8765", token: "", mode: "blended", 
 // profile, with the dashboard's Support page as a reference sheet. The old review/auto are blended.
 const modeOf = (m) => (m === "support" ? "support" : "blended");
 const cfg = async () => { const c = await chrome.storage.local.get(DEFAULTS); return { ...c, mode: modeOf(c.mode) }; };
-const EMPTY = { running: false, current: null, nextAt: 0, windowId: null, reviewWindowId: null, last: "", activity: "", parked: {}, ww: null };
+const EMPTY = { running: false, current: null, nextAt: 0, windowId: null, reviewWindowId: null, jobsWindowId: null, last: "", activity: "", parked: {}, ww: null };
 // Kept in local storage (not session) so reloading or updating the extension doesn't forget which
 // tabs it owns; a browser restart clears it in onStartup, since the tabs are gone then.
 const getState = async () => ({ ...EMPTY, ...(await chrome.storage.local.get({ st: EMPTY })).st });
@@ -168,6 +168,22 @@ async function finishWaterlooWorks(result) {
 async function liveWindow(id) {
   if (!id) return null;
   try { await chrome.windows.get(id); return id; } catch (_) { return null; }   // you closed it
+}
+
+// Job postings you open from the dashboard's tables: the first opens a window of their own,
+// later ones open as new tabs in it (a fresh window again once you close it).
+async function openInJobsWindow(url) {
+  if (!/^https?:\/\//i.test(url || "")) return false;
+  const st = await getState();
+  const win = await liveWindow(st.jobsWindowId);
+  if (win) {
+    await chrome.tabs.create({ windowId: win, url, active: true });
+    await chrome.windows.update(win, { focused: true });
+  } else {
+    const w = await chrome.windows.create({ url, focused: true, width: 1280, height: 900, state: "normal" });
+    await setState({ jobsWindowId: w.id });
+  }
+  return true;
 }
 
 // The window the agent works in. Created behind your windows with a pinned status page,
@@ -656,6 +672,7 @@ chrome.runtime.onMessageExternal.addListener((msg, _sender, reply) => {
     }
     if (msg.type === "ww_import") return reply(await importWaterlooWorks());
     if (msg.type === "open_job") return reply({ ok: await reopenJob(msg.job, msg.url || "") });
+    if (msg.type === "open_link") return reply({ ok: await openInJobsWindow(msg.url).catch(() => false) });
     if (msg.type === "close_job") {     // you deleted the job in the dashboard: close its waiting tab too
       const st = await getState();
       const entry = Object.entries(st.parked).find(([, p]) => p.job.id === msg.job_id);

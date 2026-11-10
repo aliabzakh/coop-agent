@@ -137,12 +137,13 @@ For jobs Blended doesn't take (or any job you'd rather do yourself). Switch the 
   - **Upload résumé here**: puts the résumé you picked into the page's résumé box.
   - **Ask Claude in my project ↗**: copies the job's details (title, link, the page's text, and any question you selected on the page) and opens your Claude project; start a chat and paste.
   - **Reference sheet ↗**: the dashboard's Support page.
-- **The Support page** (dashboard → **Support**), to keep open beside the job. Nothing on it calls Claude except the cover letter button.
+- **The Support page** (dashboard → **Support**, next to Today), to keep open beside the job. Nothing on it calls Claude except the cover letter button.
+  - **Next job** at the top: the first row of the job table below, with its score, why, and the same buttons. **Jump to table** goes down to the table; **Back to top** comes back up.
   - Your résumé (2030 or 2031): open, download, or drag it onto an upload box. If a drop doesn't take, download it and drag it from Chrome's downloads bubble or Finder.
   - **Cover letter**: paste a link (or company, title and description) for a PDF in your LaTeX layout, built from your paragraph library. Recent letters are listed with their PDFs to drag onto the form.
   - **Basic info**: every fact a form asks for (name, contact, address, school, graduation, work term, work authorization...). Click a value to copy it.
   - **Résumé entries**: each job, project and school with its dates and bullets as plain text, for forms that make you type your history in again. Click a line to copy it, or copy a whole description.
-  - **Jobs to apply to yourself**: the queue on other hiring systems (or **All jobs**), best first, with Open, Ask Claude, Cover letter, I applied and Skip.
+  - **Jobs to apply to yourself**: the queue on other hiring systems (or **All jobs**), in the same table as Today's queue: same order, scores and reasons, filters, search and ticking several at once, with Open, Ask Claude, Cover letter, I applied and Skip. Job links in both tables open in one jobs window: the first makes the window, the next ones open as new tabs in it (⌘-click opens a normal tab).
 - **Your Claude project** (`support.claude_project` in `targets.yaml`): press **Copy project instructions** once and paste them into the project's instructions (or add `data/claude_project.md` as a project file; it's rewritten each time you press the button). They hold how to answer (your voice, facts only, limits), your profile, your résumé as text, and the written answers you've already given on forms. Copy them again after you change your profile or résumé.
 
 ## Accounts and passwords

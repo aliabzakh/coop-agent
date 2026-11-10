@@ -82,6 +82,11 @@ td.sel,th.sel{width:30px;padding-right:0}td.sel input,th.sel input{width:auto}
 #toast button{margin-left:10px;border-color:transparent;background:var(--bg);color:var(--ink);padding:2px 9px}
 .more{display:block;width:100%;border:0;border-top:1px solid var(--line);border-radius:0;padding:10px;color:var(--acc);background:none}
 /* Support */
+.nextbar{display:flex;align-items:center;gap:10px;flex-wrap:wrap;padding:10px 14px;margin:4px 0 14px;border-left:3px solid var(--acc)}
+.nextbar .lab{font-size:11.5px;color:var(--mute);font-weight:600;text-transform:uppercase;letter-spacing:.03em}
+.nextbar .jobline{flex:1;min-width:min(260px,100%)}
+.nextbar .nacts{display:flex;flex-wrap:wrap;gap:6px;align-items:center}
+#sjSec{scroll-margin-top:110px}
 .sgrid{display:grid;grid-template-columns:repeat(auto-fill,minmax(300px,1fr));gap:10px}
 .sbox{background:var(--card);border:1px solid var(--line);border-radius:var(--r);padding:12px 14px;box-shadow:var(--shadow)}
 .sbox h3{font-size:12px;text-transform:uppercase;letter-spacing:.04em;color:var(--mute);margin:0 0 6px}
@@ -109,11 +114,11 @@ td.sel,th.sel{width:30px;padding-right:0}td.sel input,th.sel input{width:auto}
   </div>
   <nav class="tabs">
     <button data-tab="today" class="on">Today<span class="n" id="tn-today" hidden></span></button>
+    <button data-tab="support">Support</button>
     <button data-tab="history">History</button>
     <button data-tab="bank">Question bank<span class="n" id="tn-bank" hidden></span></button>
     <button data-tab="letters">Cover letters</button>
     <button data-tab="accounts">Accounts</button>
-    <button data-tab="support">Support</button>
   </nav>
 </header>
 
@@ -148,7 +153,7 @@ td.sel,th.sel{width:30px;padding-right:0}td.sel input,th.sel input{width:auto}
       <button class="primary" id="addBtn">Add job</button>
     </form>
     <div class="bar bulk" id="qbulk" hidden><b id="qselN"></b><span class="spacer"></span>
-      <button onclick="bulkStatus(SEL,'skipped')">Skip</button><button onclick="bulkBlock()">Block these companies</button>
+      <button onclick="bulkStatus(SEL,'skipped')">Skip</button><button onclick="bulkBlock(SEL)">Block these companies</button>
       <button onclick="delJobs([...SEL])" style="color:var(--bad)">Delete</button><button class="ghost" onclick="SEL.clear();drawQueue()">Clear selection</button></div>
     <div class="bar"><input id="qsearch" placeholder="Search company, title or place"><span id="qchips"></span></div>
     <div class="card wrap" id="queue"></div>
@@ -198,6 +203,7 @@ td.sel,th.sel{width:30px;padding-right:0}td.sel input,th.sel input{width:auto}
   <div class="card wrap" id="library"></div>
 </section>
 <section id="tab-support" hidden>
+  <div class="card nextbar" id="snext"></div>
   <div class="section"><div class="section-head"><h2>Support</h2><span class="spacer"></span>
     <span class="mute">Graduation year</span><span class="seg" id="svar"><button data-v="regular">2030</button><button data-v="2031">2031</button></span>
     <div class="sub">Your reference sheet for applying yourself. Keep it open beside the job: click any value to copy it, drag a résumé onto the form. In Support mode, the <b>Co-op Support</b> button at the top right of a job page fills the easy fields for you (no Claude). Nothing on this page calls Claude except the cover letter button.</div></div>
@@ -218,9 +224,14 @@ td.sel,th.sel{width:30px;padding-right:0}td.sel input,th.sel input{width:auto}
   </div>
   <div class="section"><div class="section-head"><h2>Basic info</h2><div class="sub">Click a value to copy it.</div></div><div class="sgrid" id="sbasics"></div></div>
   <div class="section"><div class="section-head"><h2>Résumé entries</h2><div class="sub">For forms that make you type your history in again. Click a line to copy it, or copy a whole entry.</div></div><div class="sgrid" id="sentries"></div></div>
-  <div class="section"><div class="section-head"><h2>Jobs to apply to yourself <span class="count" id="sjcount"></span></h2>
-    <div class="sub">Blended runs Greenhouse, Lever, Ashby and Workday by itself. These are the rest (or all of them, if you'd rather do one yourself). Open one in a tab beside this page.</div></div>
-    <div class="bar"><span id="sjchips"></span><input id="sjsearch" placeholder="Search company, title or system"></div>
+  <div class="section" id="sjSec"><div class="section-head"><h2>Jobs to apply to yourself <span class="count" id="sjcount"></span></h2><span class="spacer"></span>
+    <button class="ghost" onclick="window.scrollTo({top:0,behavior:'smooth'})">↑ Back to top</button>
+    <div class="sub">Blended runs Greenhouse, Lever, Ashby and Workday by itself. These are the rest (or all of them, if you'd rather do one yourself). Same order and scores as Today's queue. Links open in one jobs window, a new tab for each.</div></div>
+    <div class="bar"><span id="sjscope"></span></div>
+    <div class="bar bulk" id="sjbulk" hidden><b id="sjselN"></b><span class="spacer"></span>
+      <button onclick="bulkStatus(SJSEL,'skipped')">Skip</button><button onclick="bulkBlock(SJSEL)">Block these companies</button>
+      <button onclick="delJobs([...SJSEL])" style="color:var(--bad)">Delete</button><button class="ghost" onclick="SJSEL.clear();drawSupportJobs()">Clear selection</button></div>
+    <div class="bar"><input id="sjsearch" placeholder="Search company, title or place"><span id="sjchips"></span></div>
     <div class="card wrap" id="sjobs"></div></div>
 </section>
 <section id="tab-accounts" hidden>
@@ -274,6 +285,7 @@ function claudeButtons(key,boxId){return `<div class="row"><button class="claude
 
 // ---------------------------------------------------------------- Today
 let D=null, qFilter=store.get("qFilter")||"all", qShown=25;
+const SEL=new Set(),HSEL=new Set(),SJSEL=new Set();     // ticked rows: Today's queue, History, Support's list
 const QF=[["all","All"],["ww","WaterlooWorks"],["fresh","Posted this week"],["canada","Canada"],["new","Needs approval"]];
 const due=x=>{if(!x.deadline)return"";const d=(x.deadline-Date.now()/1e3)/86400;const on=new Date(x.deadline*1000).toLocaleDateString(undefined,{month:"short",day:"numeric"});
   return ` <span class="pill ${d<=3?"failed":d<=7?"needs_you":""}" title="Application deadline">due ${on}${d<=7?` (${Math.max(0,Math.floor(d))}d)`:""}</span>`};
@@ -322,47 +334,62 @@ async function loadToday(){
       <div class="row"><button class="primary" onclick="openTab('${esc(x.id)}')" title="Opens the form in your window and fills it up to where it stopped">Open</button>${isParked(x.id)?`<button onclick="resumeJob('${esc(x.id)}')" title="You've done what it needed: the agent carries on from the page as it is, keeping what you filled">Continue</button>`:inBlended(x)?`<button onclick="setS('${x.id}','queued')" title="Let the agent try again in the background">Retry</button>`:""}<button onclick="setS('${x.id}','applied')">I applied</button><button class="claude" onclick="draftLetter('${esc(x.id)}',this)">Cover letter</button><span class="spacer"></span><button class="ghost" onclick="setS('${x.id}','skipped')">Skip</button><button class="ghost" onclick="blockCo('${esc(x.company)}')" title="Never apply to this company">Block</button><button class="ghost" onclick="delJobs(['${esc(x.id)}'])" title="Delete this job and everything about it">Delete</button></div></div>`).join("");
   drawQueue();
 }
-function drawQueue(){
-  if(!D)return;
-  const q=qsearch.value.trim().toLowerCase();
-  const tests={all:()=>true,ww:x=>x.source==="waterlooworks",fresh,canada:x=>(x.locations||[]).some(l=>/canada|, (on|bc|qc|ab|mb|ns|nb|sk)\b|ontario|toronto|waterloo|vancouver|montr/i.test(l)),new:x=>x.status==="new"};
-  qchips.innerHTML=QF.map(([k,l])=>`<button class="chip ${k===qFilter?"on":""}" onclick="qFilter='${k}';store.set('qFilter','${k}');qShown=25;drawQueue()">${l} ${D.queue.filter(tests[k]).length}</button>`).join(" ");
-  const rows=D.queue.filter(tests[qFilter]).filter(x=>!q||`${x.company} ${x.title} ${(x.locations||[]).join(" ")}`.toLowerCase().includes(q));
-  queueCount.textContent=`top ${D.queue.length} by score · Greenhouse, Lever, Ashby and Workday (the rest are on the Support tab)`;
-  const shownRows=rows.slice(0,qShown);QSHOWN=shownRows.map(x=>x.id);drawBulk();
-  queue.innerHTML=rows.length?`<table><thead><tr><th class="sel"><input type="checkbox" title="Select all shown" onclick="selAll(SEL,QSHOWN,this.checked,drawQueue)" ${QSHOWN.length&&QSHOWN.every(i=>SEL.has(i))?"checked":""}></th><th>Score</th><th>Job</th><th>Where</th><th>Posted</th><th></th></tr></thead><tbody>`+shownRows.map(x=>
-    `<tr><td class="sel"><input type="checkbox" ${SEL.has(x.id)?"checked":""} onclick="pick(SEL,'${esc(x.id)}',this.checked)"></td><td><span class="score">${Math.round(x.score*10)/10}</span></td>
-     <td class="jobline"><span class="co">${jobLink(x)}</span> · ${esc(x.title)} <span class="pill">${esc(x.ats)}</span>${x.source==="waterlooworks"?` <span class="pill applied" title="${esc(x.note||"")}">WaterlooWorks</span>${due(x)}${x.level?` <span class="mute">${esc(x.level)}</span>`:""}`:""}${x.source==="manual"?` <span class="pill ready" title="You added this one; it goes before the rest">added by you</span>`:""}${x.tailored?` <a class="pill fresh" href="/files/${esc(x.id)}/resume?t=${T}" target="_blank" title="This job uploads its own tailored résumé">tailored résumé</a>`:""}<div class="why">${esc(x.reasons)}</div></td>
+// One job table for Today's queue and Support's list: same columns, scores, filters and order.
+const QTESTS={all:()=>true,ww:x=>x.source==="waterlooworks",fresh:x=>fresh(x),canada:x=>(x.locations||[]).some(l=>/canada|, (on|bc|qc|ab|mb|ns|nb|sk)\b|ontario|toronto|waterloo|vancouver|montr/i.test(l)),new:x=>x.status==="new"};
+// t: {all, sel, filter, shown, search, chips, box, redraw, setFilter, acts, empty}; returns the rows shown after filters and search.
+function jobTable(t){
+  const q=t.search.value.trim().toLowerCase();
+  t.chips.innerHTML=QF.map(([k,l])=>`<button class="chip ${k===t.filter?"on":""}" onclick="${t.setFilter}('${k}')">${l} ${t.all.filter(QTESTS[k]).length}</button>`).join(" ");
+  const rows=t.all.filter(QTESTS[t.filter]).filter(x=>!q||`${x.company} ${x.title} ${x.ats} ${(x.locations||[]).join(" ")}`.toLowerCase().includes(q));
+  const shownRows=rows.slice(0,t.shown),ids=shownRows.map(x=>x.id);t.ids=ids;
+  t.box.innerHTML=rows.length?`<table><thead><tr><th class="sel"><input type="checkbox" title="Select all shown" onclick="selAll(${t.selName},${t.idsName},this.checked,${t.redraw})" ${ids.length&&ids.every(i=>t.sel.has(i))?"checked":""}></th><th>Score</th><th>Job</th><th>Where</th><th>Posted</th><th></th></tr></thead><tbody>`+shownRows.map(x=>
+    `<tr><td class="sel"><input type="checkbox" ${t.sel.has(x.id)?"checked":""} onclick="pick(${t.selName},'${esc(x.id)}',this.checked)"></td><td><span class="score">${Math.round(x.score*10)/10}</span></td>
+     <td class="jobline">${jobInfo(x)}</td>
      <td class="mute">${esc((x.locations||[]).slice(0,2).join("; "))}</td>
      <td>${x.posted?(fresh(x)?`<span class="pill fresh">${ago(x.posted)}</span>`:`<span class="mute">${ago(x.posted)}</span>`):""}</td>
-     <td style="white-space:nowrap;text-align:right">${x.ats==="email"?`<a href="mailto:${esc(mailOf(x))}?subject=${encodeURIComponent(x.title)}" title="${esc(x.note||"")}"><button class="primary">Email ${esc(mailOf(x))}</button></a> <button onclick="setS('${x.id}','applied')">I applied</button> `
-       :x.ats==="waterlooworks"?`<a href="${esc(x.url)}" target="_blank"><button>See posting</button></a> <button onclick="setS('${x.id}','applied')">I applied</button> `
-       :x.status==="new"?`<button class="primary" onclick="setS('${x.id}','queued')">Approve</button> `:""}<button class="claude" onclick="draftLetter('${x.id}',this)">Cover letter</button> <button onclick="tailorJob('${x.id}',this,${!x.tailored})" title="${x.tailored?"Go back to your master résumé for this job":"Claude reorders your master résumé for this one job (same wording)"}">${x.tailored?"Use master":"Tailor résumé"}</button> <button class="ghost" onclick="setS('${x.id}','skipped')">Skip</button></td></tr>`).join("")+"</tbody></table>"
-    +(rows.length>qShown?`<button class="more" onclick="qShown+=50;drawQueue()">Show more (${rows.length-qShown} left)</button>`:"")
-    :`<div class="empty">${D.queue.length?"Nothing matches.":"Queue is empty. Hit \"Scrape now\"."}</div>`;
+     <td style="white-space:nowrap;text-align:right">${t.acts(x)}</td></tr>`).join("")+"</tbody></table>"
+    +(rows.length>t.shown?`<button class="more" onclick="${t.more}">Show more (${rows.length-t.shown} left)</button>`:"")
+    :`<div class="empty">${t.all.length?"Nothing matches.":t.empty}</div>`;
+  drawBulk();return rows}
+// The job column: company (opens the posting in your jobs window), title, system, and why it scored what it did.
+const jobInfo=x=>`<span class="co">${postLink(x)}</span> · ${esc(x.title)} <span class="pill">${esc(x.ats)}</span>${x.source==="waterlooworks"?` <span class="pill applied" title="${esc(x.note||"")}">WaterlooWorks</span>${due(x)}${x.level?` <span class="mute">${esc(x.level)}</span>`:""}`:""}${x.source==="manual"?` <span class="pill ready" title="You added this one; it goes before the rest">added by you</span>`:""}${x.tailored?` <a class="pill fresh" href="/files/${esc(x.id)}/resume?t=${T}" target="_blank" title="This job uploads its own tailored résumé">tailored résumé</a>`:""}<div class="why">${esc(x.reasons)}</div>`;
+const postLink=(x,inner)=>`<a href="${esc(x.url)}" target="_blank" onclick="return openLink(event,this.href)">${inner??esc(x.company)}</a>`;
+// Job postings open in one window of their own: the first link makes it, later ones add a tab to it.
+// Without the extension (or with ⌘/Ctrl/Shift/middle click) the browser opens it as usual.
+function openLink(ev,url){if(ev.metaKey||ev.ctrlKey||ev.shiftKey||ev.altKey||ev.button)return true;if(!ACT.ext_id)return true;
+  ext({type:"open_link",url}).then(r=>{if(!r.ok)window.open(url,"_blank")});return false}
+const QT={sel:SEL,selName:"SEL",idsName:"QT.ids",redraw:"drawQueue",setFilter:"qSetFilter",more:"qShown+=50;drawQueue()",empty:'Queue is empty. Hit "Scrape now".',
+  acts:x=>`${x.ats==="email"?`<a href="mailto:${esc(mailOf(x))}?subject=${encodeURIComponent(x.title)}" title="${esc(x.note||"")}"><button class="primary">Email ${esc(mailOf(x))}</button></a> <button onclick="setS('${x.id}','applied')">I applied</button> `
+       :x.ats==="waterlooworks"?`${postLink(x,"<button>See posting</button>")} <button onclick="setS('${x.id}','applied')">I applied</button> `
+       :x.status==="new"?`<button class="primary" onclick="setS('${x.id}','queued')">Approve</button> `:""}<button class="claude" onclick="draftLetter('${x.id}',this)">Cover letter</button> <button onclick="tailorJob('${x.id}',this,${!x.tailored})" title="${x.tailored?"Go back to your master résumé for this job":"Claude reorders your master résumé for this one job (same wording)"}">${x.tailored?"Use master":"Tailor résumé"}</button> <button class="ghost" onclick="setS('${x.id}','skipped')">Skip</button>`};
+function qSetFilter(k){qFilter=k;store.set("qFilter",k);qShown=25;drawQueue()}
+function drawQueue(){
+  if(!D)return;
+  queueCount.textContent=`top ${D.queue.length} by score · Greenhouse, Lever, Ashby and Workday (the rest are on the Support tab)`;
+  Object.assign(QT,{all:D.queue,filter:qFilter,shown:qShown,search:qsearch,chips:qchips,box:queue});jobTable(QT);
 }
 qsearch.oninput=()=>{qShown=25;drawQueue()};
 // ---------------------------------------------------------------- selecting, deleting, blocking
-const SEL=new Set(),HSEL=new Set();let QSHOWN=[],HSHOWN=[];
-function drawBulk(){qbulk.hidden=!SEL.size;qselN.textContent=`${SEL.size} selected`;hbulk.hidden=!HSEL.size;hselN.textContent=`${HSEL.size} selected`}
+let HSHOWN=[];
+function drawBulk(){qbulk.hidden=!SEL.size;qselN.textContent=`${SEL.size} selected`;hbulk.hidden=!HSEL.size;hselN.textContent=`${HSEL.size} selected`;sjbulk.hidden=!SJSEL.size;sjselN.textContent=`${SJSEL.size} selected`}
 function pick(set,id,on){on?set.add(id):set.delete(id);drawBulk()}
 function selAll(set,ids,on,redraw){ids.forEach(i=>on?set.add(i):set.delete(i));redraw()}
 function toastUndo(m,label,fn,ms=8000){toast(m,ms);const b=document.createElement("button");b.textContent=label;b.onclick=()=>{toastEl.style.display="none";fn()};toastEl.append(b)}
-const reload=()=>(tab==="history"?loadHistory:tab==="letters"?loadLetters:loadToday)();
+const reload=()=>(tab==="history"?loadHistory:tab==="letters"?loadLetters:tab==="support"?loadSupportJobs:loadToday)();
 async function delJobs(ids){if(!ids.length)return;
   if(!confirm(ids.length>1?`Delete ${ids.length} jobs for good? Their history, answers, screenshots and files go too, and they won't come back.`:"Delete this job for good? Its history, answers, screenshots and files go too, and it won't come back."))return;
   for(const id of ids)await ext({type:"close_job",job_id:id});
   const r=await api("/api/jobs/delete",{method:"POST",body:JSON.stringify({ids})});
-  ids.forEach(i=>{SEL.delete(i);HSEL.delete(i)});toast(`Deleted ${r.deleted} job${r.deleted>1?"s":""}.`);reload()}
+  ids.forEach(i=>{SEL.delete(i);HSEL.delete(i);SJSEL.delete(i)});toast(`Deleted ${r.deleted} job${r.deleted>1?"s":""}.`);reload()}
 async function bulkStatus(set,status){const ids=[...set];await api("/api/jobs/bulk_status",{method:"POST",body:JSON.stringify({ids,status})});
   set.clear();toast(`${status==="skipped"?"Skipped":"Updated"} ${ids.length} job${ids.length>1?"s":""}.`);reload()}
 async function blockCo(name,quiet=false){if(!quiet&&!confirm(`Block ${name}? Its jobs leave the queue and it's never applied to again.`))return 0;
   const r=await api("/api/companies/block",{method:"POST",body:JSON.stringify({company:name})});
   if(!quiet){toastUndo(`Blocked ${name} (${r.jobs} job${r.jobs===1?"":"s"} removed from the queue).`,"Undo",async()=>{await api("/api/companies/block",{method:"POST",body:JSON.stringify({company:name,unblock:true})});toast(`Unblocked ${name}.`);reload()});reload()}
   return r.jobs}
-async function bulkBlock(){const names=[...new Set(D.queue.filter(x=>SEL.has(x.id)).map(x=>x.company))];if(!names.length)return;
+async function bulkBlock(set){const names=[...new Set([...(D?.queue||[]),...(SJ?.jobs||[])].filter(x=>set.has(x.id)).map(x=>x.company))];if(!names.length)return;
   if(!confirm(`Block ${names.length>3?names.length+" companies":names.join(", ")}? Their jobs leave the queue and they're never applied to again.`))return;
-  let n=0;for(const c of names)n+=await blockCo(c,true);SEL.clear();toast(`Blocked ${names.length} compan${names.length>1?"ies":"y"} (${n} jobs removed). Unblock in targets.yaml → blocked_companies.`,7000);reload()}
+  let n=0;for(const c of names)n+=await blockCo(c,true);set.clear();toast(`Blocked ${names.length} compan${names.length>1?"ies":"y"} (${n} jobs removed). Unblock in targets.yaml → blocked_companies.`,7000);reload()}
 async function addJob(ev){ev.preventDefault();const b=addBtn;b.disabled=true;b.textContent="Adding…";
   try{const r=await api("/api/jobs/add",{method:"POST",body:JSON.stringify({url:addUrl.value.trim(),locations:addWhere.value.trim()?[addWhere.value.trim()]:[]})});
     toast(r.already_applied?`You already applied to ${r.job.company}.`:r.blended?`Added ${r.job.company} — ${r.job.title}. It's next in the queue.`:`Added ${r.job.company} — ${r.job.title}. It's on ${r.job.ats}, which Blended doesn't apply to: it's listed on the Support tab for you.`,6000);addUrl.value="";addWhere.value="";loadToday()}
@@ -593,17 +620,20 @@ async function supportLetter(ev){ev.preventDefault();
   catch(e){toast("Couldn't draft: "+e.message,7000)}
   slBtn.disabled=false;slBtn.textContent="✦ Draft cover letter"}
 async function loadSupportJobs(){SJ=await api("/api/support/jobs?scope="+sScope);drawSupportJobs()}
+const SJT={sel:SJSEL,selName:"SJSEL",idsName:"SJT.ids",redraw:"drawSupportJobs",setFilter:"sjSetFilter",more:"sjShown+=50;drawSupportJobs()",empty:"Nothing here.",
+  acts:x=>`${x.ats==="email"?`<a href="mailto:${esc(mailOf(x))}?subject=${encodeURIComponent(x.title)}" title="${esc(x.note||"")}"><button class="primary">Email ${esc(mailOf(x))}</button></a>`:postLink(x,'<button class="primary">Open ↗</button>')} <button class="claude" onclick="askJob('${esc(x.id)}')" title="Copies this job's details and opens your Claude project">Ask Claude</button> <button class="claude" onclick="draftLetter('${esc(x.id)}',this)">Cover letter</button> <button onclick="setS('${esc(x.id)}','applied')">I applied</button> <button class="ghost" onclick="setS('${esc(x.id)}','skipped')">Skip</button>`};
+let sjFilter=store.get("sjFilter")||"all",sjShown=25;
+function sjSetFilter(k){sjFilter=k;store.set("sjFilter",k);sjShown=25;drawSupportJobs()}
 function drawSupportJobs(){
-  sjchips.innerHTML=[["other","Other systems"],["all","All jobs"]].map(([k,l])=>`<button class="chip${sScope===k?" on":""}" onclick="sScope='${k}';store.set('sjscope','${k}');loadSupportJobs()">${l}</button>`).join(" ");
-  const q=(sjsearch.value||"").toLowerCase();
-  const rows=SJ.jobs.filter(x=>!q||[x.company,x.title,x.ats,(x.locations||[]).join(" ")].join(" ").toLowerCase().includes(q));
+  sjscope.innerHTML=[["other","Other systems"],["all","All jobs"]].map(([k,l])=>`<button class="chip${sScope===k?" on":""}" onclick="sScope='${k}';store.set('sjscope','${k}');sjShown=25;loadSupportJobs()">${l}</button>`).join(" ");
   sjcount.textContent=`${SJ.total} ${sScope==="all"?"queued":"on other systems"}${SJ.total>SJ.jobs.length?` · best ${SJ.jobs.length} shown`:""}`;
-  sjobs.innerHTML=rows.length?`<table><tr><th>Job</th><th>System</th><th>Where</th><th></th></tr>`+rows.map(x=>`<tr>
-    <td class="jobline"><div class="co">${esc(x.company)}</div><div>${esc(x.title)}</div><div class="why">${x.posted?ago(x.posted)+" ago":""}${x.deadline?` · due ${day(x.deadline)}`:""}</div></td>
-    <td><span class="pill">${esc(x.ats)}</span></td><td class="mute">${esc((x.locations||[]).slice(0,2).join("; "))}</td>
-    <td style="white-space:nowrap"><a href="${esc(x.url)}" target="_blank"><button class="primary">Open ↗</button></a> <button class="claude" onclick="askJob('${esc(x.id)}')" title="Copies this job's details and opens your Claude project">Ask Claude</button> <button class="claude" onclick="draftLetter('${esc(x.id)}',this)">Cover letter</button> <button onclick="setS('${esc(x.id)}','applied')">I applied</button> <button class="ghost" onclick="setS('${esc(x.id)}','skipped')">Skip</button></td></tr>`).join("")+"</table>"
-    :`<div class="empty">Nothing here.</div>`}
-sjsearch.oninput=()=>SJ&&drawSupportJobs();
+  Object.assign(SJT,{all:SJ.jobs,filter:sjFilter,shown:sjShown,search:sjsearch,chips:sjchips,box:sjobs});
+  const rows=jobTable(SJT),x=rows[0];
+  // The first row of the table, at the top of the page
+  snext.innerHTML=(x?`<span class="lab">Next job</span><span class="score">${Math.round(x.score*10)/10}</span><div class="jobline">${jobInfo(x)}${(x.locations||[]).length?`<div class="mute">${esc(x.locations.slice(0,2).join("; "))}</div>`:""}</div>
+    <span class="nacts">${SJT.acts(x)}</span>`:`<span class="lab">Next job</span><span class="mute" style="flex:1">${SJ.jobs.length?"Nothing matches the table's filters.":"Nothing left to apply to here."}</span>`)
+    +`<button class="ghost" onclick="sjSec.scrollIntoView({behavior:'smooth'})">↓ Jump to table</button>`}
+sjsearch.oninput=()=>{sjShown=25;SJ&&drawSupportJobs()};
 async function askJob(id){const w=window.open("about:blank","_blank");
   try{const r=await api("/api/support/prompt?job_id="+encodeURIComponent(id));const ok=await copyText(r.text);
     if(w)w.location=SUP?.claude_project||"https://claude.ai/new";toast(ok?"Opened your Claude project. The job's details are on the clipboard: start a chat and paste (⌘V).":"Opened your Claude project.",7000)}
