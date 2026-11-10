@@ -56,15 +56,16 @@ def next_job():
             "SELECT j.company, COUNT(*) FROM applications a JOIN jobs j ON j.id=a.job_id "
             "WHERE a.status='applied' AND a.finished>=? GROUP BY j.company", (db.now() - 30 * 86400,)).fetchall())
         fresh = db.now() - t.get("fresh_boost_days", 3) * 86400
-        rows = c.execute("SELECT * FROM jobs WHERE status='queued' ORDER BY (posted>=?) DESC, score DESC, posted DESC LIMIT 200",
+        rows = c.execute("SELECT * FROM jobs WHERE status='queued' ORDER BY COALESCE(priority,0) DESC, (posted>=?) DESC, score DESC, posted DESC LIMIT 200",
                          (fresh,)).fetchall()
     for r in rows:
         job = db.row(r)
-        keep, _, why = evaluate(job, t)  # filters may have changed since this job was scraped
+        mine = job.get("source") == "manual"     # you added it: no filters, no per-company cap
+        keep, _, why = (True, 0, []) if mine else evaluate(job, t)  # filters may have changed since this job was scraped
         if not keep:
             db.set_job(job["id"], status="filtered", reasons=", ".join(why))
             continue
-        if recent.get(job["company"], 0) >= t["caps"]["per_company_per_30_days"]:
+        if not mine and recent.get(job["company"], 0) >= t["caps"]["per_company_per_30_days"]:
             continue
         db.set_job(job["id"], status="in_progress")
         return {"job": {k: job[k] for k in ("id", "company", "title", "url", "ats", "locations")}}
@@ -175,7 +176,7 @@ def result(body: ResultIn):
         c.execute("INSERT INTO applications(job_id,started,finished,mode,status,plan,resume,screenshot,notes,trace) VALUES(?,?,?,?,?,?,?,?,?,?)",
                   (body.job_id, body.started or db.now(), db.now(), body.mode, body.status, json.dumps(body.plan),
                    str(tailor.resume_for(body.job_id)), shot, body.notes[:2000], json.dumps(body.trace)[:200000]))
-    db.set_job(body.job_id, status=body.status, note=body.notes[:500])
+    db.set_job(body.job_id, status=body.status, note=body.notes[:500], priority=0)
     return {"ok": True}
 
 
@@ -281,8 +282,8 @@ def dashboard_data():
             "SELECT q.*, j.company, j.title, j.url FROM questions q JOIN jobs j ON j.id=q.job_id WHERE q.status='open' ORDER BY q.created DESC")]
         needs = [db.row(r) for r in c.execute("SELECT * FROM jobs WHERE status='needs_you' ORDER BY updated DESC LIMIT 100")]
         ready = [db.row(r) for r in c.execute("SELECT id,company,title,url,ats,note,updated FROM jobs WHERE status='ready' ORDER BY updated DESC LIMIT 100")]
-        queue = [db.row(r) for r in c.execute("SELECT id,company,title,url,ats,score,reasons,locations,posted,status FROM jobs "
-                                              "WHERE status IN ('queued','new') ORDER BY score DESC, posted DESC LIMIT 100")]
+        queue = [db.row(r) for r in c.execute("SELECT id,company,title,url,ats,score,reasons,locations,posted,status,source,priority FROM jobs "
+                                              "WHERE status IN ('queued','new') ORDER BY COALESCE(priority,0) DESC, score DESC, posted DESC LIMIT 100")]
         apps = [db.row(r) for r in c.execute(
             "SELECT a.*, j.company, j.title, j.url FROM applications a JOIN jobs j ON j.id=a.job_id ORDER BY a.finished DESC LIMIT 100")]
     for x in queue:
@@ -328,6 +329,27 @@ def job_status(job_id: str, body: JobStatusIn):
             c.execute("UPDATE applications SET status=?, finished=? WHERE id="
                       "(SELECT MAX(id) FROM applications WHERE job_id=?)", (body.status, db.now(), job_id))
     return {"ok": True}
+
+
+class AddJobIn(BaseModel):
+    url: str
+    title: str = ""
+    company: str = ""
+    text: str = ""            # the page's text, when the extension sends it ("Add this page")
+    locations: list = []
+    front: bool = True        # apply to it before everything else in the queue
+
+
+@app.post("/api/jobs/add", dependencies=[Depends(auth)])
+def job_add(body: AddJobIn):
+    """A job you came across yourself. It goes to the front of the queue."""
+    from . import manual
+    try:
+        job = manual.add_job(body.url, body.title, body.company, body.text, body.locations, body.front)
+    except ValueError as e:
+        raise HTTPException(400, str(e))
+    return {"job": {k: job.get(k) for k in ("id", "company", "title", "url", "ats", "locations", "status")},
+            "already_applied": job["status"] == "applied"}
 
 
 class TailorIn(BaseModel):

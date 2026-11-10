@@ -121,6 +121,11 @@ details summary{cursor:pointer;color:var(--acc);font-size:12.5px}details ul{marg
 
   <div class="section">
     <div class="section-head"><h2>Queue <span class="count" id="queueCount"></span></h2></div>
+    <form class="bar" id="addForm" onsubmit="addJob(event)">
+      <input id="addUrl" type="url" placeholder="Paste a job link you found to apply to it next" style="max-width:none;flex:1;min-width:240px" required>
+      <input id="addWhere" placeholder="Where (optional), e.g. Toronto, ON" style="max-width:220px">
+      <button class="primary" id="addBtn">Add job</button>
+    </form>
     <div class="bar"><input id="qsearch" placeholder="Search company, title or place"><span id="qchips"></span></div>
     <div class="card wrap" id="queue"></div>
   </div>
@@ -252,7 +257,7 @@ function drawQueue(){
   queueCount.textContent=`top ${D.queue.length} by score`;
   queue.innerHTML=rows.length?`<table><thead><tr><th>Score</th><th>Job</th><th>Where</th><th>Posted</th><th></th></tr></thead><tbody>`+rows.slice(0,qShown).map(x=>
     `<tr><td><span class="score">${Math.round(x.score*10)/10}</span></td>
-     <td class="jobline"><span class="co">${jobLink(x)}</span> · ${esc(x.title)} <span class="pill">${esc(x.ats)}</span>${x.tailored?` <a class="pill fresh" href="/files/${esc(x.id)}/resume?t=${T}" target="_blank" title="This job uploads its own tailored résumé">tailored résumé</a>`:""}<div class="why">${esc(x.reasons)}</div></td>
+     <td class="jobline"><span class="co">${jobLink(x)}</span> · ${esc(x.title)} <span class="pill">${esc(x.ats)}</span>${x.source==="manual"?` <span class="pill ready" title="You added this one; it goes before the rest">added by you</span>`:""}${x.tailored?` <a class="pill fresh" href="/files/${esc(x.id)}/resume?t=${T}" target="_blank" title="This job uploads its own tailored résumé">tailored résumé</a>`:""}<div class="why">${esc(x.reasons)}</div></td>
      <td class="mute">${esc((x.locations||[]).slice(0,2).join("; "))}</td>
      <td>${x.posted?(fresh(x)?`<span class="pill fresh">${ago(x.posted)}</span>`:`<span class="mute">${ago(x.posted)}</span>`):""}</td>
      <td style="white-space:nowrap;text-align:right">${x.status==="new"?`<button class="primary" onclick="setS('${x.id}','queued')">Approve</button> `:""}<button class="claude" onclick="draftLetter('${x.id}',this)">Cover letter</button> <button onclick="tailorJob('${x.id}',this,${!x.tailored})" title="${x.tailored?"Go back to your master résumé for this job":"Claude reorders your master résumé for this one job (same wording)"}">${x.tailored?"Use master":"Tailor résumé"}</button> <button class="ghost" onclick="setS('${x.id}','skipped')">Skip</button></td></tr>`).join("")+"</tbody></table>"
@@ -260,6 +265,11 @@ function drawQueue(){
     :`<div class="empty">${D.queue.length?"Nothing matches.":"Queue is empty. Hit \"Scrape now\"."}</div>`;
 }
 qsearch.oninput=()=>{qShown=25;drawQueue()};
+async function addJob(ev){ev.preventDefault();const b=addBtn;b.disabled=true;b.textContent="Adding…";
+  try{const r=await api("/api/jobs/add",{method:"POST",body:JSON.stringify({url:addUrl.value.trim(),locations:addWhere.value.trim()?[addWhere.value.trim()]:[]})});
+    toast(r.already_applied?`You already applied to ${r.job.company}.`:`Added ${r.job.company} — ${r.job.title}. It's next in the queue.`,6000);addUrl.value="";addWhere.value="";loadToday()}
+  catch(e){toast("Couldn't add it: "+e.message,6000)}
+  b.disabled=false;b.textContent="Add job"}
 async function tailorJob(id,btn,on){const old=btn.textContent;btn.disabled=true;btn.textContent=on?"Tailoring…":"…";
   try{const r=await api(`/api/jobs/${id}/tailor`,{method:"POST",body:JSON.stringify({tailored:on})});
     toast(on?(r.tailored?"Tailored résumé ready: "+r.note:"Kept the master résumé: "+r.note):"Back to your master résumé for this job.",7000)}

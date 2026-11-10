@@ -257,7 +257,8 @@ def rescore_all(t=None):
     t = t or _targets()
     kept = dropped = 0
     with db.conn() as c:
-        rows = [db.row(r) for r in c.execute("SELECT * FROM jobs WHERE status IN ('queued','new')")]
+        rows = [db.row(r) for r in c.execute(   # jobs you added stay as you added them
+            "SELECT * FROM jobs WHERE status IN ('queued','new') AND COALESCE(source,'')<>'manual'")]
     keep_rows, drop_rows = [], []
     for job in rows:                      # score outside any write lock: this loop is slow
         keep, score, why = evaluate(job, t)

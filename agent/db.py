@@ -50,6 +50,7 @@ _COLUMNS = [
     ("question_catalog", "claude_note", "TEXT"),   # Claude's verdict, e.g. why it needs you
     ("questions", "claude_at", "INTEGER"),
     ("questions", "claude_note", "TEXT"),
+    ("jobs", "priority", "INTEGER DEFAULT 0"),      # 1 = you added it: goes before everything else
 ]
 
 

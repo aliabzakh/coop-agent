@@ -133,6 +133,17 @@ def test_master_resume_by_default():
         tailor.DATA, tailor.master_pdf = real_data, real_master
 
 
+def test_add_job_by_link():
+    from agent import manual
+    assert manual.company_from_url("https://job-boards.greenhouse.io/figma/jobs/123") == "Figma"
+    assert manual.company_from_url("https://nvidia.wd5.myworkdayjobs.com/en-US/NVIDIAExternalCareerSite/job/x") == "Nvidia"
+    assert manual.company_from_url("https://careers.shopify.com/jobs/abc") == "Shopify"
+    ld = manual._jsonld('<script type="application/ld+json">{"@type":"JobPosting","title":"ML Intern","hiringOrganization":{"name":"Acme"},'
+                        '"jobLocation":{"address":{"addressLocality":"Toronto","addressRegion":"ON","addressCountry":"CA"}}}</script>')
+    assert ld["title"] == "ML Intern" and manual._ld_locations(ld) == ["Toronto, ON, CA"]
+    assert manual._PLACE.findall("Location: Waterloo, ON. Hybrid.") == ["Waterloo, ON"]
+
+
 def test_regions():
     assert countries(["NYC"]) == {"United States"} and countries(["London, ON"]) == {"Canada"}
     assert countries(["London, UK"]) == {"Europe"} and countries(["Amsterdam, NL"]) == {"Europe"}

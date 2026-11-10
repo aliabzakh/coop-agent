@@ -394,6 +394,14 @@ chrome.runtime.onMessage.addListener((msg, sender, reply) => {
       case "focus_job": return reply({ ok: await focusJob(msg.job_id) });
       case "resume_parked": return reply(sender.tab ? await resumeParked(sender.tab.id, null, { auto: !!msg.auto }) : { ok: false });
       case "show_window": { const w = await agentWindow(); if (w) await chrome.windows.update(w, { focused: true }); return reply({ ok: !!w }); }
+      case "add_active": {     // the job on the tab you're looking at goes to the front of the queue
+        const [tab] = await chrome.tabs.query({ active: true, lastFocusedWindow: true });
+        if (!tab?.url || !/^https?:/.test(tab.url)) return reply({ error: "open a job posting first" });
+        const [res] = await chrome.scripting.executeScript({ target: { tabId: tab.id }, func: () => (document.body?.innerText || "").slice(0, 20000) }).catch(() => [{}]);
+        const r = await api("/api/jobs/add", { method: "POST", body: { url: tab.url, title: tab.title || "", text: res?.result || "" } }).catch((e) => ({ error: e.message }));
+        if (!r.error) activity(`Added ${r.job.company}: it's next in the queue`);
+        return reply(r);
+      }
       case "fill_active": {
         const [tab] = await chrome.tabs.query({ active: true, lastFocusedWindow: true });
         await inject(tab.id);

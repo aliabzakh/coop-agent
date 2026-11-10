@@ -26,10 +26,10 @@ def top(n=15):
             "WHERE a.status IN ('applied','ready') AND a.finished>=? GROUP BY j.company", (db.now() - 30 * 86400,)).fetchall())
         fresh = db.now() - t.get("fresh_boost_days", 3) * 86400
         rows = [db.row(r) for r in c.execute(
-            "SELECT * FROM jobs WHERE status='queued' ORDER BY (posted>=?) DESC, score DESC, posted DESC LIMIT 400", (fresh,))]
+            "SELECT * FROM jobs WHERE status='queued' ORDER BY COALESCE(priority,0) DESC, (posted>=?) DESC, score DESC, posted DESC LIMIT 400", (fresh,))]
     picked, per_company = [], {}
     for job in rows:
-        keep, _, why = evaluate(job, t)
+        keep, _, why = (True, 0, []) if job.get("source") == "manual" else evaluate(job, t)
         if not keep:
             db.set_job(job["id"], status="filtered", reasons=", ".join(why))
             continue

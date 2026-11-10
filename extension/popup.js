@@ -26,6 +26,12 @@ $("token").onchange = () => chrome.storage.local.set({ token: $("token").value.t
 $("mode").onchange = () => chrome.storage.local.set({ mode: $("mode").value });
 $("start").onclick = async () => { await msg({ type: "start" }); refresh(); };
 $("stop").onclick = async () => { await msg({ type: "stop" }); refresh(); };
+$("add").onclick = async () => {
+  $("add").disabled = true; $("add").textContent = "Adding…";
+  const r = await msg({ type: "add_active" });
+  $("add").disabled = false; $("add").textContent = "Add this job";
+  $("now").textContent = r?.error ? "Couldn't add: " + r.error : r?.already_applied ? `Already applied to ${r.job.company}` : `Added ${r.job.company}: it's next in the queue`;
+};
 $("fill").onclick = async () => { await msg({ type: "fill_active" }); window.close(); };
 $("win").onclick = async () => { const r = await msg({ type: "show_window" }); if (!r?.ok) $("now").textContent = "Nothing waiting yet"; };
 $("dash").onclick = async () => { const c = await chrome.storage.local.get({ server: "http://127.0.0.1:8765" }); chrome.tabs.create({ url: c.server }); };
