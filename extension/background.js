@@ -190,7 +190,7 @@ async function openJob(job, s) {
   job = { ...job, applyUrl: url };            // where to come back to after a sign-in or a confirmation link
   const windowId = await workWindow();
   const tabId = (await chrome.tabs.create({ windowId, url, active: true })).id;   // active in its own window only
-  const ctx = { turns: 0, budget: s.nav_turns || 14, history: [], asks: 0, plan: [],
+  const ctx = { turns: 0, budget: s.nav_turns || 3, totalBudget: s.nav_total_turns || 30, history: [], asks: 0, plan: [],
     autoSubmit: c.mode === "auto" && (s.auto_submit_ats || []).includes(job.ats) };
   await setState({ windowId, current: { job, tabId, started: Date.now(), phase: "loading", ctx }, last: `${job.company}: ${job.title}` });
   activity(`Opening ${job.company} — ${job.title}`);
@@ -282,7 +282,7 @@ async function runReopened(tabId) {
     await inject(tabId);
     f = await bestFrame(tabId);
   }
-  chrome.tabs.sendMessage(tabId, { type: "run", job: p.job, mode: "review", ctx: { ...(p.ctx || {}), manual: true, reopen: true, budget: 4 } }, { frameId: f.id }).catch(() => {});
+  chrome.tabs.sendMessage(tabId, { type: "run", job: p.job, mode: "review", ctx: { ...(p.ctx || {}), manual: true, reopen: true, budget: 4, pageTurns: 0, turns: 0 } }, { frameId: f.id }).catch(() => {});
 }
 
 async function reopenJob(job, url) {
@@ -411,7 +411,7 @@ async function resumeParked(tabId, status = null, { auto = false } = {}) {
         reason: `Chrome restarted, so this page was reloaded and may have lost what was filled. Earlier it stopped because: ${p.note}. Fill what's empty again and carry on.`, actions: [] }
     : { status: "handed_back", progress: "You handed the form back",
         reason: `The agent had stopped because: ${p.note}. You've done what was needed; carry on from the page as it is now and keep what's filled.`, actions: [] };
-  const ctx = { ...old, resumed: true, turns: 0, budget: s.nav_turns || 14, asks: 0, history: [...(old.history || []).slice(-6), back] };
+  const ctx = { ...old, resumed: true, turns: 0, pageTurns: 0, budget: s.nav_turns || 3, totalBudget: s.nav_total_turns || 30, asks: 0, history: [...(old.history || []).slice(-6), back] };
   const cur = { job: p.job, tabId, started: Date.now(), phase: "running", ctx, inPlace: !!(p.inPlace || p.reopen), reopen: !!p.reopen };
   await setState({ parked: st.parked, current: cur });
   activity(`${p.job.company}: ${p.restored ? "filling it again after the restart" : "continuing after you"}`);

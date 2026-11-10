@@ -60,7 +60,7 @@ Without a key it still works. Tailoring on request falls back to keyword orderin
 
 The models are Claude Sonnet 5.5 for screening answers, cover letters and the form navigator, and Claude Haiku 5.5 for résumé tailoring, which is about 20× cheaper. You can change both in `data/.env`:
 - `AGENT_EFFORT=low`: how hard Claude thinks before answering. Thinking is billed as output tokens, so `low` (the default) is cheapest. Use `medium` or `high` if answers look sloppy.
-- `AGENT_NAV_EFFORT=medium`: how hard the navigator thinks on each look at a page (default `medium`). Each look is one API call; a simple form takes 1–2, a multi-page portal 5–10 (capped by `navigator.max_turns`).
+- `AGENT_NAV_EFFORT=medium`: how hard the navigator thinks on each look at a page (default `medium`). Each look is one API call; a simple form takes 1–2, a multi-page portal 5–10 (capped per page by `navigator.max_turns`, and per job by `navigator.max_total_turns`).
 - `AGENT_MODEL` / `AGENT_MODEL_FAST`: swap the models.
 
 Optional: Adzuna, a large job-board aggregator covering the UK, Europe, Canada, Singapore, India, Brazil and Mexico. Get a free key at developer.adzuna.com, then:

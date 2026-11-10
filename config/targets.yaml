@@ -87,7 +87,7 @@ cover_letter:
   require_approval: false   # true = a form that needs a cover letter waits until you approve the draft
 waterlooworks_boost: 8    # WaterlooWorks postings are aimed at UW co-op students, so they go near the top
 canada_boost: 4           # Canadian jobs need no visa; on US forms you must answer "needs sponsorship" (J-1)
-fresh_boost_days: 3       # postings newer than this go first, whatever their score (early applicants win)
+fresh_boost_days: 5       # postings newer than this go first, whatever their score (early applicants win)
 recency:                  # on top of that, newer postings score higher; refreshed every scrape (~2 h)
   boost: 10               # points for a posting from today
   half_life_days: 7       # the boost halves every week: +5 at 7 days, +2.5 at 14, about 0 after a month
@@ -123,7 +123,8 @@ accounts:
 # you) wait as tabs in the agent's window, grouped "Ready to submit" / "Needs you", while it
 # moves on to the next job.
 navigator:
-  max_turns: 14      # Claude looks per job, at most (each look is one API call)
+  max_turns: 3       # Claude looks per page of the form, at most (each look is one API call)
+  max_total_turns: 30  # safety cap for the whole job, so a page that keeps reloading can't loop forever
   park_limit: 20     # pause the queue when this many jobs are waiting for you
   keep_tabs: false   # false = a filled form's tab is closed and saved; "Open" in the dashboard brings it
                      # back, filled again, in your window. true = keep every waiting tab open in the agent's window.
@@ -146,7 +147,7 @@ sources:
   applyguy: true            # ApplyGuy/2027-Internships: smaller US list, refreshed often
   arbeitnow: true           # arbeitnow.com public API: Germany + rest of Europe
   hn_hiring: true           # intern posts in this month's Hacker News "Who is hiring?" thread
-  waterlooworks: manual     # Employer-Student Direct postings for your program and term, read from your signed-in
+  waterlooworks: daily     # Employer-Student Direct postings for your program and term, read from your signed-in
                             # WaterlooWorks page by the extension. manual = when you press "WaterlooWorks" in the popup
                             # or dashboard; daily = also once a day while the agent runs; off = never.
   adzuna: [gb, ie, de, nl, fr, ch, ca, sg, in, br, mx]  # needs ADZUNA_APP_ID + ADZUNA_APP_KEY in data/.env; [] = off

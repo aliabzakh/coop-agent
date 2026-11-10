@@ -1134,7 +1134,7 @@
   }
 
   async function run(job, mode, ctx = {}) {
-    ctx = { turns: 0, budget: 14, history: [], asks: 0, plan: [], ...ctx };
+    ctx = { turns: 0, budget: 3, totalBudget: 30, history: [], asks: 0, plan: [], ...ctx };
     const since = Math.floor(Date.now() / 1000) - 5;
     let uploadName = ctx.uploadName || "Resume.pdf";
     if (!(await passInterstitial())) return park("needs_you", "the site's security check didn't clear on its own", ctx.plan, "captcha");
@@ -1152,7 +1152,14 @@
       if (await codeStep(job, ctx, since)) { await sleep(1000); continue; }
       const labels = await labelsNow();
       if (first || labels.join("|") !== (lastLabels || []).join("|")) {      // a new page or step: the rules go first
-        if (!lastLabels || labels.filter((l) => lastLabels.includes(l)).length < labels.length * 0.3) { ctx.pageTurns = 0; noAdvance = false; }
+        // Claude's looks are counted per page. A full page load restarts this script, so the
+        // previous page's labels come from ctx: the same page reloading keeps its count.
+        const prevLabels = lastLabels || ctx.pageLabels;
+        const samePage = !!prevLabels && labels.filter((l) => prevLabels.includes(l)).length >= labels.length * 0.3;
+        if (!lastLabels || !samePage) noAdvance = false;
+        if (!samePage) ctx.pageTurns = 0;
+        ctx.pageLabels = labels;
+        await send({ type: "ctx", patch: { pageTurns: ctx.pageTurns, pageLabels: labels } });
         try {
           await ensureEntries(ctx);
           const r = await fillByRules(job, ctx);
@@ -1188,10 +1195,11 @@
           break;
         }
       }
-      if (ctx.turns >= ctx.budget) { verdict = { status: "needs_you", reason: `stopped after ${ctx.turns} looks without finishing` }; break; }
+      if ((ctx.pageTurns || 0) >= ctx.budget) { verdict = { status: "needs_you", reason: `stopped after ${ctx.pageTurns} looks on this page without finishing it` }; break; }
+      if (ctx.turns >= ctx.totalBudget) { verdict = { status: "needs_you", reason: `stopped after ${ctx.turns} looks on this job without finishing` }; break; }
 
       if (ctx.pageTurns) await remember(job, ctx);        // what Claude's last turn left on this page
-      status(`Claude is looking at the page (look ${ctx.turns + 1})`);
+      status(`Claude is looking at the page (look ${(ctx.pageTurns || 0) + 1} of ${ctx.budget} on this page)`);
       let page = snapshot();
       for (let k = 0; k < 2 && !page.elements.length; k++) { await sleep(2500); page = snapshot(); }   // still rendering
       // Claude's last steps changed nothing on the page: looking again would only repeat them.
@@ -1210,6 +1218,7 @@
       const r = await send({ type: "api", path: "/api/navigate", method: "POST", body: { job_id: job.id, page, history: ctx.history, screenshot: shot } });
       ctx.turns++;
       ctx.pageTurns = (ctx.pageTurns || 0) + 1;
+      await send({ type: "ctx", patch: { pageTurns: ctx.pageTurns } });         // before any click that loads a new page
       if (r.error) { verdict = { status: "needs_you", reason: "agent error: " + r.error }; break; }
       const entry = { url: location.href, state, status: r.status, progress: r.progress, reason: r.reason, actions: r.actions || [], asks: r.asks || [],
         failed: [], seconds: Math.round((Date.now() - t0) / 100) / 10, errors: page.errors };
