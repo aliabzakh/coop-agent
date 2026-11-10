@@ -100,6 +100,9 @@ def render(doc, choice=None):
     movable = [s["name"] for s in doc["sections"] if s["entries"]]
     order = [n for n in choice.get("section_order", []) if n in movable]
     order += [n for n in movable if n not in order]
+    if "Projects" in order:  # projects always lead; the model only reorders what follows
+        order.remove("Projects")
+        order.insert(0, "Projects")
     out_names, it = [], iter(order)
     for s in doc["sections"]:
         out_names.append(next(it) if s["entries"] else s["name"])
