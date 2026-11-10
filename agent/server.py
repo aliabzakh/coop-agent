@@ -1,6 +1,7 @@
 """Local server the Chrome extension talks to. Binds to 127.0.0.1 only."""
 import base64
 import json
+import pathlib
 import random
 import threading
 import time
@@ -134,11 +135,8 @@ def plan(body: PlanIn):
 
 @app.get("/api/file/{job_id}/{kind}", dependencies=[Depends(auth)])
 def file(job_id: str, kind: str):
-    base = DATA / "resumes" / job_id
-    path = base / "cover" / "resume.pdf" if kind == "cover" else base / "resume.pdf"
+    path = tailor.resume_for(job_id) if kind == "resume" else DATA / "resumes" / job_id / "cover" / "resume.pdf"
     if not path.exists():
-        path = tailor.master_pdf() if kind == "resume" else None
-    if not path or not path.exists():
         raise HTTPException(404)
     return FileResponse(path, media_type="application/pdf")
 
@@ -176,7 +174,7 @@ def result(body: ResultIn):
     with db.conn() as c:
         c.execute("INSERT INTO applications(job_id,started,finished,mode,status,plan,resume,screenshot,notes,trace) VALUES(?,?,?,?,?,?,?,?,?,?)",
                   (body.job_id, body.started or db.now(), db.now(), body.mode, body.status, json.dumps(body.plan),
-                   str(DATA / "resumes" / body.job_id / "resume.pdf"), shot, body.notes[:2000], json.dumps(body.trace)[:200000]))
+                   str(tailor.resume_for(body.job_id)), shot, body.notes[:2000], json.dumps(body.trace)[:200000]))
     db.set_job(body.job_id, status=body.status, note=body.notes[:500])
     return {"ok": True}
 
@@ -287,6 +285,8 @@ def dashboard_data():
                                               "WHERE status IN ('queued','new') ORDER BY score DESC, posted DESC LIMIT 100")]
         apps = [db.row(r) for r in c.execute(
             "SELECT a.*, j.company, j.title, j.url FROM applications a JOIN jobs j ON j.id=a.job_id ORDER BY a.finished DESC LIMIT 100")]
+    for x in queue:
+        x["tailored"] = tailor.is_tailored(x["id"])
     today, week, by_status = _counts()
     return {"today": today, "week": week, "cap": targets()["caps"]["per_day"], "jobs": by_status, "questions": q, "needs": needs, "ready": ready, "queue": queue,
             "apps": apps, "activity": activity_out()}
@@ -328,6 +328,23 @@ def job_status(job_id: str, body: JobStatusIn):
             c.execute("UPDATE applications SET status=?, finished=? WHERE id="
                       "(SELECT MAX(id) FROM applications WHERE job_id=?)", (body.status, db.now(), job_id))
     return {"ok": True}
+
+
+class TailorIn(BaseModel):
+    tailored: bool = True        # false = back to the master résumé
+
+
+@app.post("/api/jobs/{job_id}/tailor", dependencies=[Depends(auth)])
+def job_tailor(job_id: str, body: TailorIn):
+    """Build a tailored résumé for one job (on request only; the master is the default)."""
+    job = db.get_job(job_id)
+    if not job:
+        raise HTTPException(404, "unknown job")
+    if not body.tailored:
+        tailor.use_master(job_id)
+        return {"tailored": False, "note": "master résumé"}
+    pdf, note = tailor.tailor(job, job.get("jd") or job["title"], force=True)
+    return {"tailored": tailor.is_tailored(job_id), "note": note}
 
 
 # ---------------------------------------------------------------- Claude help on a single question
@@ -422,7 +439,7 @@ def history():
             "FROM jobs j LEFT JOIN applications a ON a.id=(SELECT MAX(id) FROM applications y WHERE y.job_id=j.id) "
             "WHERE a.id IS NOT NULL OR j.status='applied' ORDER BY COALESCE(a.finished, j.updated) DESC")]
     for r in rows:
-        r["has_resume"] = (DATA / "resumes" / r["job_id"] / "resume.pdf").exists()
+        r["has_resume"] = True        # the master résumé at least
         r["has_cover"] = (DATA / "resumes" / r["job_id"] / "cover" / "resume.pdf").exists()
         r["answers"] = [{"q": s.get("label", ""), "a": s.get("value"), "how": s.get("source", "")}
                         for s in (r.pop("plan") or []) if isinstance(s, dict) and s.get("action") != "ask"]
@@ -579,8 +596,12 @@ def job_file(job_id: str, kind: str, t: str = ""):
     """Résumé / cover letter PDF sent with an application (opened from the History tab)."""
     if t != TOKEN or "/" in job_id or ".." in job_id or kind not in ("resume", "cover"):
         raise HTTPException(401)
-    base = DATA / "resumes" / job_id
-    path = base / "cover" / "resume.pdf" if kind == "cover" else base / "resume.pdf"
+    if kind == "cover":
+        path = DATA / "resumes" / job_id / "cover" / "resume.pdf"
+    else:                     # the résumé that was sent with the latest attempt, else what would be sent now
+        with db.conn() as c:
+            r = c.execute("SELECT resume FROM applications WHERE job_id=? ORDER BY id DESC LIMIT 1", (job_id,)).fetchone()
+        path = pathlib.Path(r["resume"]) if r and r["resume"] and pathlib.Path(r["resume"]).exists() else tailor.resume_for(job_id)
     if not path.exists():
         raise HTTPException(404)
     return FileResponse(path, media_type="application/pdf")

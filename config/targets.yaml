@@ -77,6 +77,10 @@ boost_keywords:                             # added to score when in the job tit
   "data analy|analytics|business intelligence|\\bbi\\b|actuar|underwrit|data operations|content creator|reporting": -5
   "research (intern|scientist)|research co-?op": -2
 
+resume:
+  tailor: false             # false = every job gets resume/master.tex as written ("Tailor résumé" in the
+                            # dashboard makes a reordered copy for one job). true = Claude reorders it for every job.
+
 cover_letter:
   words: 250                # length budget for the whole letter (opening + library paragraphs + closing)
   research: true            # let Claude look the company up on the web for the opening paragraph

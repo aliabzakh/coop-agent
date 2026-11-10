@@ -3,7 +3,7 @@
   scrape         pull new postings into the queue
   serve          run the local server + dashboard (http://127.0.0.1:8765)
   gmail-auth     connect Gmail (read-only) for verification codes
-  tailor JOB_ID  build the tailored résumé for one job and print its path
+  tailor JOB_ID  build a tailored résumé for one job (it's then uploaded instead of the master)
   token          print the pairing token for the Chrome extension
   stats          counts by status
   rescore        re-rank queued/new jobs after you edit targets.yaml
@@ -45,7 +45,7 @@ def main():
     elif cmd == "tailor":
         from . import db, tailor
         job = db.get_job(sys.argv[2])
-        print(tailor.tailor(job, job.get("jd") or job["title"]))
+        print(tailor.tailor(job, job.get("jd") or job["title"], force=True))
     elif cmd == "token":
         from .config import token
         print(token())

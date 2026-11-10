@@ -93,6 +93,28 @@ def test_tailor_only_reorders():
     assert after <= original          # nothing new was written
 
 
+def test_master_resume_by_default():
+    import tempfile
+    real_data, real_master = tailor.DATA, tailor.master_pdf
+    tailor.DATA = pathlib.Path(tempfile.mkdtemp())
+    master = tailor.DATA / "master.pdf"
+    master.write_bytes(b"%PDF")
+    tailor.master_pdf = lambda: master
+    try:
+        assert tailor.tailor({"id": "j1", "title": "ML Intern"}, "PyTorch")[0] == master   # no Claude call, no rebuild
+        assert tailor.resume_for("j1") == master
+        out = tailor.DATA / "resumes" / "j1"
+        out.mkdir(parents=True)
+        (out / "resume.pdf").write_bytes(b"%PDF")      # a copy built automatically before: still not used
+        assert tailor.resume_for("j1") == master and not tailor.is_tailored("j1")
+        (out / "requested").touch()                    # you pressed "Tailor résumé"
+        assert tailor.resume_for("j1") == out / "resume.pdf"
+        tailor.use_master("j1")
+        assert tailor.resume_for("j1") == master
+    finally:
+        tailor.DATA, tailor.master_pdf = real_data, real_master
+
+
 def test_regions():
     assert countries(["NYC"]) == {"United States"} and countries(["London, ON"]) == {"Canada"}
     assert countries(["London, UK"]) == {"Europe"} and countries(["Amsterdam, NL"]) == {"Europe"}

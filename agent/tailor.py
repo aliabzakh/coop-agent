@@ -1,5 +1,9 @@
 """Tailor the résumé to a job by re-ordering and selecting what's already true in master.tex.
 
+By default every application gets the master résumé as you wrote it. A tailored copy is only
+built when you ask for one (the dashboard's "Tailor résumé" button, or `python -m agent tailor
+JOB_ID`), or for every job when `resume.tailor: true` in targets.yaml.
+
 The agent never writes new bullets or new skills. It can:
   * reorder the movable sections (Projects / Experience / Extracurricular),
   * reorder entries inside a section and bullets inside an entry,
@@ -13,7 +17,7 @@ import shutil
 import subprocess
 
 from . import llm
-from .config import DATA, MODEL_FAST, ROOT, profile
+from .config import DATA, MODEL_FAST, ROOT, profile, targets
 
 MASTER = ROOT / "resume" / "master.tex"
 FIXED_SECTIONS = {"Education", "Skills"}
@@ -236,11 +240,43 @@ def master_pdf():
     return pdf
 
 
-def tailor(job, jd):
-    """Return (pdf_path, note). Falls back to the master résumé on any failure."""
+def tailoring_on():
+    """targets.yaml -> resume.tailor: true tailors every job (costs one Claude call each)."""
+    return bool((targets().get("resume") or {}).get("tailor", False))
+
+
+def _requested(job_id):
+    return DATA / "resumes" / job_id / "requested"
+
+
+def is_tailored(job_id):
+    """Does this job upload its own tailored copy instead of the master?"""
+    out = DATA / "resumes" / job_id
+    return (out / "resume.pdf").exists() and (tailoring_on() or _requested(job_id).exists())
+
+
+def resume_for(job_id):
+    """The PDF to upload for this job: a tailored copy you asked for, else the master résumé."""
+    return DATA / "resumes" / job_id / "resume.pdf" if is_tailored(job_id) else master_pdf()
+
+
+def use_master(job_id):
+    """Go back to the master résumé for this job."""
+    _requested(job_id).unlink(missing_ok=True)
+
+
+def tailor(job, jd, force=False):
+    """Return (pdf_path, note). The master résumé unless this job was tailored on request
+    (force=True does that now) or tailoring is on for every job. Falls back to the master on
+    any failure."""
     out = DATA / "resumes" / job["id"]
-    if (out / "resume.pdf").exists():
-        return out / "resume.pdf", (out / "note.txt").read_text() if (out / "note.txt").exists() else ""
+    if not (force or tailoring_on() or _requested(job["id"]).exists()):
+        return master_pdf(), "master résumé"
+    pdf = out / "resume.pdf"
+    if pdf.exists() and pdf.stat().st_mtime >= MASTER.stat().st_mtime:
+        if force:
+            _requested(job["id"]).touch()
+        return pdf, (out / "note.txt").read_text() if (out / "note.txt").exists() else ""
     doc = parse(MASTER.read_text())
     try:
         choice = llm_choice(doc, job, jd) if (llm.available() and jd) else heuristic_choice(doc, jd or job.get("title", ""))
@@ -250,6 +286,8 @@ def tailor(job, jd):
         note = choice.get("note", "")
         (out / "note.txt").write_text(note)
         (out / "choice.json").write_text(json.dumps(choice, indent=1))
+        if force:
+            _requested(job["id"]).touch()
         return pdf, note
     except Exception as e:
         return master_pdf(), f"used master résumé ({e.__class__.__name__}: {str(e)[:120]})"
