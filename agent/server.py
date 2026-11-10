@@ -41,7 +41,8 @@ def status():
     return {"today": today, "week": week, "cap": t["caps"]["per_day"], "jobs": by_status,
             "pacing": t.get("pacing_seconds", [60, 150]), "auto_submit_ats": t.get("auto_submit_ats", []),
             "nav_turns": nav.get("max_turns", 14), "park_limit": nav.get("park_limit", 10),
-            "keep_tabs": bool(nav.get("keep_tabs", False)), "schedule": t.get("schedule") or {}}
+            "keep_tabs": bool(nav.get("keep_tabs", False)), "schedule": t.get("schedule") or {},
+            "waterlooworks": str((t.get("sources") or {}).get("waterlooworks", "manual")).lower()}
 
 
 @app.get("/api/next", dependencies=[Depends(auth)])
@@ -153,6 +154,23 @@ class CodeIn(BaseModel):
 def code(body: CodeIn):
     job = db.get_job(body.job_id) or {}
     return {"code": gmail_codes.wait_for_code(body.since, job.get("company", ""), timeout=min(body.timeout, 25))}
+
+
+# ---------------------------------------------------------------- WaterlooWorks (read by the extension from your signed-in page)
+@app.get("/api/waterlooworks/known", dependencies=[Depends(auth)])
+def ww_known():
+    from . import waterlooworks as ww
+    return {"terms": ww.ww_terms(), "title": ww.title_pattern(), "known": ww.known(), "page": ww.PAGE}
+
+
+class WWIn(BaseModel):
+    postings: list[dict]
+
+
+@app.post("/api/waterlooworks/import", dependencies=[Depends(auth)])
+def ww_import(body: WWIn):
+    from . import waterlooworks as ww
+    return ww.import_postings(body.postings)
 
 
 class LearnIn(BaseModel):
@@ -361,7 +379,7 @@ def dashboard_data():
             "SELECT q.*, j.company, j.title, j.url FROM questions q JOIN jobs j ON j.id=q.job_id WHERE q.status='open' ORDER BY q.created DESC")]
         needs = [db.row(r) for r in c.execute("SELECT * FROM jobs WHERE status='needs_you' ORDER BY updated DESC LIMIT 100")]
         ready = [db.row(r) for r in c.execute("SELECT id,company,title,url,ats,locations,note,updated,resume_url FROM jobs WHERE status='ready' ORDER BY updated DESC LIMIT 100")]
-        queue = [db.row(r) for r in c.execute("SELECT id,company,title,url,ats,score,reasons,locations,posted,status,source,priority FROM jobs "
+        queue = [db.row(r) for r in c.execute("SELECT id,company,title,url,ats,score,reasons,locations,posted,status,source,priority,deadline,level,note FROM jobs "
                                               "WHERE status IN ('queued','new') ORDER BY COALESCE(priority,0) DESC, score DESC, posted DESC LIMIT 100")]
         apps = [db.row(r) for r in c.execute(
             "SELECT a.*, j.company, j.title, j.url FROM applications a JOIN jobs j ON j.id=a.job_id ORDER BY a.finished DESC LIMIT 100")]

@@ -201,6 +201,8 @@ def evaluate(job, t):
     terms = job.get("terms") or []
     age_days = (time.time() - (job.get("posted") or time.time())) / 86400
 
+    if job.get("deadline") and job["deadline"] < time.time():
+        return False, 0, ["application deadline passed"]
     wanted = set(t.get("terms", []))
     if terms and not any(x in wanted for x in terms):
         if not (terms == ["N/A"] and age_days <= t.get("untermed_max_age_days", 21)):
@@ -251,6 +253,19 @@ def evaluate(job, t):
         reasons.append(f"+{pts} Canada")
     if ats_of(job.get("url")) in t.get("auto_submit_ats", []):
         score += 1
+    if job.get("source") == "waterlooworks":       # posted for Waterloo co-op students: far better odds than a public list
+        pts = t.get("waterlooworks_boost", 8)
+        score += pts
+        reasons.append(f"+{pts} WaterlooWorks")
+        if job.get("level") and "junior" not in job["level"].lower():
+            score -= 4                              # you're in first year; it asks for upper years
+            reasons.append(f"-4 asks for {job['level']}")
+    if job.get("deadline"):
+        days = (job["deadline"] - time.time()) / 86400
+        pts = 6 if days <= 3 else 3 if days <= 7 else 0
+        if pts:
+            score += pts
+            reasons.append(f"+{pts} due in {max(0, int(days))}d")
     return True, round(score, 2), reasons
 
 

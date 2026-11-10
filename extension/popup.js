@@ -35,6 +35,10 @@ $("add").onclick = async () => {
   $("add").disabled = false; $("add").textContent = "Add this job";
   $("now").textContent = r?.error ? "Couldn't add: " + r.error : r?.already_applied ? `Already applied to ${r.job.company}` : `Added ${r.job.company}: it's next in the queue`;
 };
+$("ww").onclick = async () => {
+  const r = await msg({ type: "ww_import" });
+  $("now").textContent = r?.ok ? (r.already ? "Already reading WaterlooWorks…" : "Reading WaterlooWorks in the agent's window (a minute or two)") : "WaterlooWorks: " + (r?.error || "couldn't start");
+};
 $("letter").onclick = async () => {
   $("letter").disabled = true; $("letter").textContent = "Drafting…";
   const r = await msg({ type: "letter_active" });

@@ -342,6 +342,56 @@ def test_hiring_systems_named():
     assert ats_of("https://nvidia.wd5.myworkdayjobs.com/x/job/1") == "workday"
 
 
+def test_waterlooworks_postings():
+    import tempfile, time
+    from agent import waterlooworks as ww
+    assert ww.ww_terms({"terms": ["Summer 2027", "Spring 2027", "Fall 2027"]}) == ["2027 - Spring", "2027 - Fall"]   # UW's Spring term is May-August
+    soon = time.strftime("%b %d, %Y 11:59 PM", time.localtime(time.time() + 2 * 86400))
+    late = time.strftime("%b %d, %Y 11:59 PM", time.localtime(time.time() + 30 * 86400))
+    gone = time.strftime("%b %d, %Y 11:59 PM", time.localtime(time.time() - 2 * 86400))
+    def post(pid, title, how, to, level="Junior, Intermediate", deadline=late, duration="4 month work term", org="Acme"):
+        return {"id": pid, "term": "2027 - Spring", "title": title, "organization": org, "city": "Toronto", "level": level, "deadline": deadline,
+                "fields": {"Application Delivery": "Apply direct by " + how, ("If By Email, Send To" if how == "email" else "If By Website, Go To"): to,
+                           "Job - City": "Toronto", "Job - Province/State": "Ontario", "Job - Country": "Canada", "Work Term Duration": duration,
+                           "Job Summary": "Build ML tools.", "Required Skills": "Python"}}
+    real = db.DATA
+    db.DATA = pathlib.Path(tempfile.mkdtemp())
+    try:
+        with db.conn() as c:
+            c.execute("INSERT INTO jobs(id,company,title,url,ats,status,source) VALUES('s-1','Dup Co','ML Intern','https://jobs.lever.co/dup/abc/apply','lever','queued','simplify')")
+        r = ww.import_postings([
+            post("1", "Machine Learning Co-op", "website", "https://job-boards.greenhouse.io/acme/jobs/1?utm_source=uw"),
+            post("2", "Software Developer Co-op", "email", "Send to hr@acme.example with your transcript"),
+            post("3", "Software Developer Co-op (8 Month)", "website", "https://acme.example/3"),
+            post("4", "Firmware Co-op", "website", "https://acme.example/4", duration="8 month consecutive work term required"),
+            post("5", "ML Intern", "website", "https://jobs.lever.co/dup/abc", org="Dup Co"),
+            post("6", "Data Co-op", "website", "https://acme.example/6", deadline=gone),
+            post("7", "Vision Co-op", "website", "https://acme.example/7", level="Intermediate, Senior", deadline=soon),
+        ])
+        assert (r["added"], r["queued"], r["email"], r["filtered"], r["duplicates"]) == (6, 2, 1, 3, 1), r
+        j1, j2, j7 = db.get_job("ww-1"), db.get_job("ww-2"), db.get_job("ww-7")
+        assert j1["status"] == "queued" and j1["ats"] == "greenhouse" and j1["url"].endswith("/jobs/1") and j1["terms"] == ["Spring 2027"]
+        assert j1["locations"] == ["Toronto, Ontario, Canada"] and "Build ML tools." in j1["jd"] and "+8 WaterlooWorks" in j1["reasons"]
+        assert j2["status"] == "new" and j2["ats"] == "email" and "hr@acme.example" in j2["note"]       # yours to send
+        assert db.get_job("ww-3")["status"] == db.get_job("ww-4")["status"] == db.get_job("ww-6")["status"] == "filtered"
+        assert "deadline passed" in db.get_job("ww-6")["reasons"]
+        assert db.get_job("ww-5") is None and "WaterlooWorks" in db.get_job("s-1")["note"]                # already queued from another list
+        assert "-4 asks for Intermediate, Senior" in j7["reasons"] and "+6 due in" in j7["reasons"]
+        assert sorted(ww.known()) == ["1", "2", "3", "4", "6", "7"]
+        # read from the table only (its details couldn't be opened): kept for you to look at, not judged on a bare city
+        ww.import_postings([{"id": "8", "term": "2027 - Spring", "title": "AI Development Student", "organization": "Irving", "city": "Saint John", "level": "Junior", "deadline": late}])
+        j8 = db.get_job("ww-8")
+        assert j8["status"] == "new" and j8["ats"] == "waterlooworks" and j8["locations"] == [] and "8" not in ww.known()
+        # ...and completed when the extension reads the posting itself
+        ww.import_postings([post("8", "AI Development Student", "website", "https://irving.example/8", org="Irving")])
+        j8 = db.get_job("ww-8")
+        assert j8["status"] == "queued" and j8["url"] == "https://irving.example/8" and "8" in ww.known()
+        again = ww.import_postings([post("1", "Machine Learning Co-op", "website", "https://job-boards.greenhouse.io/acme/jobs/1")])
+        assert again["added"] == 0                                                                          # nothing is added twice
+    finally:
+        db.DATA = real
+
+
 def test_source_parsing():
     cell = "[![Apply](https://img.shields.io/badge/-Apply-blue)](https://acme.wd5.myworkdayjobs.com/x/job/1)"
     assert sources._url(cell) == "https://acme.wd5.myworkdayjobs.com/x/job/1"

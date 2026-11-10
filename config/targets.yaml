@@ -85,6 +85,7 @@ cover_letter:
   words: 250                # length budget for the whole letter (opening + library paragraphs + closing)
   research: true            # let Claude look the company up on the web for the opening paragraph
   require_approval: false   # true = a form that needs a cover letter waits until you approve the draft
+waterlooworks_boost: 8    # WaterlooWorks postings are aimed at UW co-op students, so they go near the top
 canada_boost: 4           # Canadian jobs need no visa; on US forms you must answer "needs sponsorship" (J-1)
 fresh_boost_days: 3       # postings newer than this go first, whatever their score (early applicants win)
 recency:                  # on top of that, newer postings score higher; refreshed every scrape (~2 h)
@@ -145,6 +146,9 @@ sources:
   applyguy: true            # ApplyGuy/2027-Internships: smaller US list, refreshed often
   arbeitnow: true           # arbeitnow.com public API: Germany + rest of Europe
   hn_hiring: true           # intern posts in this month's Hacker News "Who is hiring?" thread
+  waterlooworks: manual     # Employer-Student Direct postings for your program and term, read from your signed-in
+                            # WaterlooWorks page by the extension. manual = when you press "WaterlooWorks" in the popup
+                            # or dashboard; daily = also once a day while the agent runs; off = never.
   adzuna: [gb, ie, de, nl, fr, ch, ca, sg, in, br, mx]  # needs ADZUNA_APP_ID + ADZUNA_APP_KEY in data/.env; [] = off
 
 # Optional: poll specific companies' job boards directly (public board APIs) to catch

@@ -61,6 +61,8 @@ _COLUMNS = [
     ("questions", "claude_at", "INTEGER"),
     ("questions", "claude_note", "TEXT"),
     ("jobs", "priority", "INTEGER DEFAULT 0"),      # 1 = you added it: goes before everything else
+    ("jobs", "deadline", "INTEGER"),                # application deadline (WaterlooWorks postings have one)
+    ("jobs", "level", "TEXT"),                      # WaterlooWorks: Junior / Intermediate / Senior
     ("jobs", "resume_url", "TEXT"),                 # the page the form was on when its tab was closed ("Open" goes back there)
 ]
 

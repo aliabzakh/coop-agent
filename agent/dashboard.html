@@ -89,6 +89,7 @@ td.sel,th.sel{width:30px;padding-right:0}td.sel input,th.sel input{width:auto}
     <h1>Co-op Agent</h1>
     <div class="live" id="nowBar"><span class="dot" id="nowDot"></span><span class="txt" id="nowTxt">Checking on the extension…</span></div>
     <button id="waitBtn" onclick="showWin()" hidden></button>
+    <button id="wwBtn" onclick="wwImport()" title="Read the Employer-Student Direct postings for your program and work term from WaterlooWorks. You must be signed in to WaterlooWorks in this Chrome.">WaterlooWorks</button>
     <button id="scrape">Scrape now</button>
   </div>
   <nav class="tabs">
@@ -229,7 +230,13 @@ function claudeButtons(key,boxId){return `<div class="row"><button class="claude
 
 // ---------------------------------------------------------------- Today
 let D=null, qFilter=store.get("qFilter")||"all", qShown=25;
-const QF=[["all","All"],["fresh","Posted this week"],["canada","Canada"],["new","Needs approval"]];
+const QF=[["all","All"],["ww","WaterlooWorks"],["fresh","Posted this week"],["canada","Canada"],["new","Needs approval"]];
+const due=x=>{if(!x.deadline)return"";const d=(x.deadline-Date.now()/1e3)/86400;const on=new Date(x.deadline*1000).toLocaleDateString(undefined,{month:"short",day:"numeric"});
+  return ` <span class="pill ${d<=3?"failed":d<=7?"needs_you":""}" title="Application deadline">due ${on}${d<=7?` (${Math.max(0,Math.floor(d))}d)`:""}</span>`};
+const mailOf=x=>(/[\w.+-]+@[\w-]+(\.[\w-]+)+/.exec(x.note||"")||[""])[0];
+async function wwImport(){const r=await ext({type:"ww_import"});
+  toast(r.ok?(r.already?"Already reading WaterlooWorks…":"Reading WaterlooWorks in the agent's window. New postings show up here in a minute or two."):"Couldn't start: "+(r.error||"reload the extension, then try again"),7000);
+  if(r.ok)setTimeout(loadToday,90000)}
 const fresh=x=>x.posted&&Date.now()/1e3-x.posted<7*86400;
 const jobLink=x=>`<a href="${esc(x.url)}" target="_blank">${esc(x.company)}</a>`;
 async function loadToday(){
@@ -273,17 +280,19 @@ async function loadToday(){
 function drawQueue(){
   if(!D)return;
   const q=qsearch.value.trim().toLowerCase();
-  const tests={all:()=>true,fresh,canada:x=>(x.locations||[]).some(l=>/canada|, (on|bc|qc|ab|mb|ns|nb|sk)\b|ontario|toronto|waterloo|vancouver|montr/i.test(l)),new:x=>x.status==="new"};
+  const tests={all:()=>true,ww:x=>x.source==="waterlooworks",fresh,canada:x=>(x.locations||[]).some(l=>/canada|, (on|bc|qc|ab|mb|ns|nb|sk)\b|ontario|toronto|waterloo|vancouver|montr/i.test(l)),new:x=>x.status==="new"};
   qchips.innerHTML=QF.map(([k,l])=>`<button class="chip ${k===qFilter?"on":""}" onclick="qFilter='${k}';store.set('qFilter','${k}');qShown=25;drawQueue()">${l} ${D.queue.filter(tests[k]).length}</button>`).join(" ");
   const rows=D.queue.filter(tests[qFilter]).filter(x=>!q||`${x.company} ${x.title} ${(x.locations||[]).join(" ")}`.toLowerCase().includes(q));
   queueCount.textContent=`top ${D.queue.length} by score`;
   const shownRows=rows.slice(0,qShown);QSHOWN=shownRows.map(x=>x.id);drawBulk();
   queue.innerHTML=rows.length?`<table><thead><tr><th class="sel"><input type="checkbox" title="Select all shown" onclick="selAll(SEL,QSHOWN,this.checked,drawQueue)" ${QSHOWN.length&&QSHOWN.every(i=>SEL.has(i))?"checked":""}></th><th>Score</th><th>Job</th><th>Where</th><th>Posted</th><th></th></tr></thead><tbody>`+shownRows.map(x=>
     `<tr><td class="sel"><input type="checkbox" ${SEL.has(x.id)?"checked":""} onclick="pick(SEL,'${esc(x.id)}',this.checked)"></td><td><span class="score">${Math.round(x.score*10)/10}</span></td>
-     <td class="jobline"><span class="co">${jobLink(x)}</span> · ${esc(x.title)} <span class="pill">${esc(x.ats)}</span>${x.source==="manual"?` <span class="pill ready" title="You added this one; it goes before the rest">added by you</span>`:""}${x.tailored?` <a class="pill fresh" href="/files/${esc(x.id)}/resume?t=${T}" target="_blank" title="This job uploads its own tailored résumé">tailored résumé</a>`:""}<div class="why">${esc(x.reasons)}</div></td>
+     <td class="jobline"><span class="co">${jobLink(x)}</span> · ${esc(x.title)} <span class="pill">${esc(x.ats)}</span>${x.source==="waterlooworks"?` <span class="pill applied" title="${esc(x.note||"")}">WaterlooWorks</span>${due(x)}${x.level?` <span class="mute">${esc(x.level)}</span>`:""}`:""}${x.source==="manual"?` <span class="pill ready" title="You added this one; it goes before the rest">added by you</span>`:""}${x.tailored?` <a class="pill fresh" href="/files/${esc(x.id)}/resume?t=${T}" target="_blank" title="This job uploads its own tailored résumé">tailored résumé</a>`:""}<div class="why">${esc(x.reasons)}</div></td>
      <td class="mute">${esc((x.locations||[]).slice(0,2).join("; "))}</td>
      <td>${x.posted?(fresh(x)?`<span class="pill fresh">${ago(x.posted)}</span>`:`<span class="mute">${ago(x.posted)}</span>`):""}</td>
-     <td style="white-space:nowrap;text-align:right">${x.status==="new"?`<button class="primary" onclick="setS('${x.id}','queued')">Approve</button> `:""}<button class="claude" onclick="draftLetter('${x.id}',this)">Cover letter</button> <button onclick="tailorJob('${x.id}',this,${!x.tailored})" title="${x.tailored?"Go back to your master résumé for this job":"Claude reorders your master résumé for this one job (same wording)"}">${x.tailored?"Use master":"Tailor résumé"}</button> <button class="ghost" onclick="setS('${x.id}','skipped')">Skip</button></td></tr>`).join("")+"</tbody></table>"
+     <td style="white-space:nowrap;text-align:right">${x.ats==="email"?`<a href="mailto:${esc(mailOf(x))}?subject=${encodeURIComponent(x.title)}" title="${esc(x.note||"")}"><button class="primary">Email ${esc(mailOf(x))}</button></a> <button onclick="setS('${x.id}','applied')">I applied</button> `
+       :x.ats==="waterlooworks"?`<a href="${esc(x.url)}" target="_blank"><button>See posting</button></a> <button onclick="setS('${x.id}','applied')">I applied</button> `
+       :x.status==="new"?`<button class="primary" onclick="setS('${x.id}','queued')">Approve</button> `:""}<button class="claude" onclick="draftLetter('${x.id}',this)">Cover letter</button> <button onclick="tailorJob('${x.id}',this,${!x.tailored})" title="${x.tailored?"Go back to your master résumé for this job":"Claude reorders your master résumé for this one job (same wording)"}">${x.tailored?"Use master":"Tailor résumé"}</button> <button class="ghost" onclick="setS('${x.id}','skipped')">Skip</button></td></tr>`).join("")+"</tbody></table>"
     +(rows.length>qShown?`<button class="more" onclick="qShown+=50;drawQueue()">Show more (${rows.length-qShown} left)</button>`:"")
     :`<div class="empty">${D.queue.length?"Nothing matches.":"Queue is empty. Hit \"Scrape now\"."}</div>`;
 }

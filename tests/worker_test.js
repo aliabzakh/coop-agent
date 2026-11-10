@@ -13,7 +13,7 @@ function worker(status = {}) {
     storage: { local: { get: async (d) => ({ ...d, ...Object.fromEntries(Object.keys(d).filter((k) => k in store).map((k) => [k, store[k]])) }), set: async (o) => Object.assign(store, JSON.parse(JSON.stringify(o))) } },
     tabs: { get: async (id) => { if (!tabs[id]) throw new Error("no tab"); return tabs[id]; }, remove: async (id) => { calls.push(["remove", id]); delete tabs[id]; },
       create: async (o) => { const t = { id: nextId++, windowId: o.windowId || 7, status: "loading", ...o }; tabs[t.id] = t; calls.push(["create", o]); return t; },
-      update: async () => ({}), move: async () => ({}), query: async () => [], group: async () => 1, ungroup: async () => {}, sendMessage: async (id, m) => { calls.push(["send", id, m.type]); },
+      update: async () => ({}), move: async () => ({}), query: async () => [], group: async () => 1, ungroup: async () => {}, sendMessage: async (id, m) => { calls.push(["send", id, m.type]); return { started: true }; },
       onUpdated: on("updated"), onRemoved: on("removed") },
     windows: { get: async (id) => ({ id }), create: async () => ({ id: 9, tabs: [{ id: 99 }] }), update: async (id, o) => { calls.push(["focus", id, o]); } },
     tabGroups: { query: async () => [], update: async () => {} },
@@ -26,7 +26,9 @@ function worker(status = {}) {
   const fetch = async (url, o = {}) => {
     const path = url.replace("http://127.0.0.1:8765", "");
     if (o.method === "POST") posts.push([path, JSON.parse(o.body || "{}")]);
-    const body = path === "/api/status" ? { pacing: [0, 0], park_limit: 20, jobs: {}, ...status } : path === "/api/account" ? { email: "me@gmail.com", password: "pw-for-" + JSON.parse(o.body).host } : { ok: true };
+    const body = path === "/api/waterlooworks/known" ? { terms: ["2027 - Spring"], title: "", known: [], page: "https://waterlooworks.uwaterloo.ca/myAccount/co-op/direct/jobs.htm" }
+      : path === "/api/waterlooworks/import" ? { seen: 1, added: 1, queued: 1, email: 0, filtered: 0 }
+      : path === "/api/status" ? { pacing: [0, 0], park_limit: 20, jobs: {}, ...status } : path === "/api/account" ? { email: "me@gmail.com", password: "pw-for-" + JSON.parse(o.body).host } : { ok: true };
     return { ok: true, status: 200, json: async () => body };
   };
   const ctx = vm.createContext({ chrome, fetch, console, URL, setTimeout: (fn) => setTimeout(fn, 0), clearTimeout });
@@ -90,6 +92,17 @@ const settle = () => new Promise((r) => setTimeout(r, 30));
   assert.match(await w.run(`holdOff({ schedule: { hours: [${(h + 2) % 24}, ${(h + 3) % 24}] } })`), /Waiting for your hours/);
   assert.equal(await w.run(`holdOff({ schedule: { hours: [${h}, ${(h + 1) % 24}] } })`), "");
   assert.equal(await w.run(`holdOff({ schedule: { hours: [${(h + 23) % 24}, ${(h + 1) % 24}] } })`), "");     // a range that wraps past midnight still works
+
+  // WaterlooWorks: its own tab in the agent's window, read once it has loaded, results sent to the local agent, tab closed
+  w = worker();
+  assert.deepEqual(await w.run(`importWaterlooWorks()`), { ok: true });
+  const wwTab = w.store.st.ww.tabId;
+  assert.ok(w.calls.some((c) => c[0] === "create" && c[1].active === false && /waterlooworks/.test(c[1].url)));
+  await w.listeners.updated(wwTab, { status: "complete" });
+  assert.ok(w.calls.some((c) => c[0] === "send" && c[1] === wwTab && c[2] === "ww_collect"));
+  await w.message({ type: "ww_result", result: { postings: [{ id: "1", title: "x" }] } }, { tab: { id: wwTab } });
+  assert.ok(w.posts.some(([p, b]) => p === "/api/waterlooworks/import" && b.postings.length === 1));
+  assert.ok(w.calls.some((c) => c[0] === "remove" && c[1] === wwTab) && w.store.st.ww === null);
 
   // links open where applying starts
   assert.equal(w.run(`applyUrl({ url: "https://x.icims.com/jobs/82077/data-developer/job" })`), "https://x.icims.com/jobs/82077/login");

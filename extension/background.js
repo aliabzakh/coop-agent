@@ -6,9 +6,9 @@
 //   - the waiting window: forms ready for you. Only comes forward when you ask.
 // State lives in storage so a worker restart picks up where it left off.
 
-const DEFAULTS = { server: "http://127.0.0.1:8765", token: "", mode: "review", away: 0 };   // away: minutes you must be idle before a job starts (0 = any time)
+const DEFAULTS = { server: "http://127.0.0.1:8765", token: "", mode: "review", away: 0, wwLast: 0 };   // away: minutes you must be idle before a job starts (0 = any time)
 const cfg = () => chrome.storage.local.get(DEFAULTS);
-const EMPTY = { running: false, current: null, nextAt: 0, windowId: null, reviewWindowId: null, last: "", activity: "", parked: {} };
+const EMPTY = { running: false, current: null, nextAt: 0, windowId: null, reviewWindowId: null, last: "", activity: "", parked: {}, ww: null };
 // Kept in local storage (not session) so reloading or updating the extension doesn't forget which
 // tabs it owns; a browser restart clears it in onStartup, since the tabs are gone then.
 const getState = async () => ({ ...EMPTY, ...(await chrome.storage.local.get({ st: EMPTY })).st });
@@ -94,6 +94,7 @@ async function tick() {
   if (!s) { await setState({ nextAt: Date.now() + 60e3 }); return activity("Local server not reachable — is `python -m agent serve` running?"); }
   const handedBack = Object.entries(st.parked).filter(([, p]) => p.resumeRequested).sort((a, b) => a[1].resumeRequested - b[1].resumeRequested)[0];
   if (handedBack) return resumeParked(+handedBack[0], s);
+  if (s.waterlooworks === "daily" && Date.now() - ((await cfg()).wwLast || 0) > 20 * 3600e3) importWaterlooWorks().catch(() => {});
   const hold = await holdOff(s);        // not while you're at the keyboard, or outside your hours, if you asked for that
   if (hold) return activity(hold);
   const open = Object.keys(st.parked).length;
@@ -120,6 +121,39 @@ async function holdOff(s) {
     if (state === "active") return `Waiting until you've been away for ${mins} min (change "When" in the popup)`;
   }
   return "";
+}
+
+// ------------------------------------------------------------------ WaterlooWorks: Employer-Student Direct postings
+// Opens the postings page in the agent's own window (you must be signed in to WaterlooWorks in
+// this Chrome), reads the postings for your program and work term, and hands them to the local
+// agent. Read-only: nothing is applied to, saved or changed on WaterlooWorks.
+async function importWaterlooWorks() {
+  const st = await getState();
+  if (st.ww && Date.now() - st.ww.started < 8 * 60e3 && await chrome.tabs.get(st.ww.tabId).catch(() => null)) return { ok: true, already: true };
+  const info = await api("/api/waterlooworks/known", { tries: 2 }).catch(() => null);
+  if (!info) return { ok: false, error: "local server not reachable" };
+  const windowId = await workWindow();
+  const tab = await chrome.tabs.create({ windowId, url: info.page, active: false });
+  await setState({ ww: { tabId: tab.id, started: Date.now(), sent: false, opts: { terms: info.terms, title: info.title, known: info.known } } });
+  await chrome.storage.local.set({ wwLast: Date.now() });
+  activity("WaterlooWorks: opening the Employer-Student Direct postings");
+  return { ok: true };
+}
+async function finishWaterlooWorks(result) {
+  const st = await getState();
+  const tabId = st.ww?.tabId;
+  await setState({ ww: null });
+  if (tabId) chrome.tabs.remove(tabId).catch(() => {});
+  if (!result || result.error) {
+    const why = result?.error === "signin" ? "Sign in to WaterlooWorks in Chrome, then press WaterlooWorks again" : (result?.error || "no answer from the page");
+    notify("WaterlooWorks: couldn't read the postings", why);
+    return activity("WaterlooWorks: " + why);
+  }
+  const r = await api("/api/waterlooworks/import", { method: "POST", body: { postings: result.postings || [] } }).catch((e) => ({ error: e.message }));
+  if (r.error) return activity("WaterlooWorks: couldn't save the postings (" + r.error + ")");
+  const line = `WaterlooWorks: ${r.seen} postings for your term, ${r.added} new (${r.queued} queued, ${r.email} to apply by email, ${r.filtered} filtered out)`;
+  if (r.added) notify("WaterlooWorks postings added", line.replace("WaterlooWorks: ", ""));
+  activity(line);
 }
 
 async function liveWindow(id) {
@@ -170,6 +204,14 @@ chrome.tabs.onUpdated.addListener(async (tabId, info) => {
     if (cur.phase === "loading") { await sleep(2500); await startInPage(cur); }
     else if (cur.phase === "running") { await sleep(2000); await resumeInPage(cur); }     // a "Next" click loaded a new page
     else if (cur.phase === "submitted") { await sleep(1500); await inject(tabId); sendBest(tabId, { type: "after_submit", job: cur.job }); }
+    return;
+  }
+  if (st.ww && st.ww.tabId === tabId && !st.ww.sent) {
+    await setState({ ww: { ...st.ww, sent: true } });
+    await sleep(2500);
+    await chrome.scripting.executeScript({ target: { tabId }, files: ["waterlooworks.js"] }).catch(() => {});
+    const ok = await chrome.tabs.sendMessage(tabId, { type: "ww_collect", opts: st.ww.opts }).catch(() => null);
+    if (!ok) await finishWaterlooWorks({ error: "signin" });      // the page wasn't WaterlooWorks (its sign-in page lives elsewhere)
     return;
   }
   const p = st.parked[tabId];
@@ -424,6 +466,9 @@ chrome.runtime.onMessage.addListener((msg, sender, reply) => {
         return reply(await api("/api/account", { method: "POST", body: { host, action: msg.action || "peek", state: msg.state || "", note: msg.note || "" }, tries: 2 })
           .catch((e) => ({ error: e.message })));
       }
+      case "ww_import": return reply(await importWaterlooWorks());
+      case "ww_progress": if (st.ww && sender.tab?.id === st.ww.tabId) activity(msg.text); return reply({});
+      case "ww_result": if (st.ww && sender.tab?.id === st.ww.tabId) await finishWaterlooWorks(msg.result); return reply({});
       case "notify": notify(msg.title, msg.message); return reply({});
       case "sleep": setTimeout(() => reply({}), Math.min(msg.ms || 0, 60e3)); return;   // timed here: not slowed when the page is hidden
       case "status":
@@ -521,6 +566,7 @@ chrome.runtime.onMessageExternal.addListener((msg, _sender, reply) => {
       const entry = Object.entries(st.parked).find(([, p]) => p.job.id === msg.job_id);
       return reply(entry ? await resumeParked(+entry[0]) : { ok: false });
     }
+    if (msg.type === "ww_import") return reply(await importWaterlooWorks());
     if (msg.type === "open_job") return reply({ ok: await reopenJob(msg.job, msg.url || "") });
     if (msg.type === "close_job") {     // you deleted the job in the dashboard: close its waiting tab too
       const st = await getState();
