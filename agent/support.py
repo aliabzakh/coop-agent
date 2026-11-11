@@ -78,6 +78,14 @@ def entries(variant="regular"):
     # Exact start / end months for jobs, from profile.yaml -> experience (forms ask for them).
     p = profile()
     months = {x["company"].lower(): x for x in p.get("experience") or []}
+    # Jobs in profile.yaml -> experience follow its order (the order forms get), wherever the
+    # résumé puts them: e.g. Voltaic Racing second, though the résumé lists it as extracurricular.
+    order = list(months)
+    work = sorted((e for e in out if e["name"].lower() in months), key=lambda e: order.index(e["name"].lower()))
+    if work:
+        at = next(i for i, e in enumerate(out) if e["name"].lower() in months)
+        rest = [e for e in out if e["name"].lower() not in months]
+        out = rest[:at] + work + rest[at:]
     ed = p["education"]
     for e in out:
         x = months.get(e["name"].lower())

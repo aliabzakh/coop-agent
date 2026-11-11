@@ -216,7 +216,7 @@ def test_work_history_fields():
     assert plan["d"] == {**plan["d"], "action": "check", "value": False}
     assert (v("e"), v("g"), v("h"), v("i")) == ("07", "2025", "08", "2025")
     assert "pipeline" in v("j") and plan["j"]["source"] == "your work history"
-    assert v("l") == "Lakeview Secondary School"
+    assert v("l") == "Voltaic Racing"                            # profile order: Voltaic second
     assert v("m") == "University of Waterloo" and v("n") == "Bachelor's Degree" and v("o") == "Software Engineering" and v("q") == "2030"
     assert v("r") == "Waterloo"                                       # outside a job block: where you live
     assert v("s") == "825-555-0142" and v("t") == "canada" and "Canada (+1)" in plan["t"]["alts"]

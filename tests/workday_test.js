@@ -33,7 +33,7 @@ function page(html) {
   w.chrome = { runtime: { id: "x", onMessage: { addListener() {} }, sendMessage: (m, cb) => {
     log.messages.push(m);
     if (m.type === "api" && m.path === "/api/plan") return cb({ plan: plan(m.body.fields), asks: 0, upload_name: "Ali_Abzakh_Resume.pdf" });
-    if (m.type === "api" && m.path === "/api/prep") return cb({ work: 3, edu: 1 });
+    if (m.type === "api" && m.path === "/api/prep") return cb({ work: 4, edu: 1 });
     if (m.type === "api" && m.path === "/api/navigate") { log.navigate++; return cb({ status: "needs_you", progress: "", reason: "test: Claude was asked", actions: [], asks: [] }); }
     if (m.type === "file") { log.uploads++; return cb({ b64: "JVBERg==" }); }
     if (m.type === "account") { log.accounts.push(m); return cb(w.__account ? w.__account(m) : { error: "no account mock" }); }
@@ -140,6 +140,9 @@ const PAGE3 = step(3, "Review") + `<div data-automation-id="applyFlowReviewPage"
     const jobs = d.getElementById("jobs");
     if (jobs) {
       d.getElementById("addJob").onclick = () => { jobs.insertAdjacentHTML("beforeend", job(jobs.children.length + 1)); d.getElementById("addJob").textContent = "Add Another"; };
+      // like Workday: ticking "I currently work here" removes the job's "To" date
+      jobs.addEventListener("change", (ev) => { const m = /^workExperience-(\d+)--currentlyWorkHere$/.exec(ev.target.id || "");
+        if (m && ev.target.checked) d.querySelector(`[data-automation-id="formField-workExperience-${m[1]}--endDate"]`)?.remove(); });
       d.getElementById("addSchool").onclick = () => { const s = d.getElementById("schools"); s.insertAdjacentHTML("beforeend", school(s.children.length + 1));
         w.__prompt(d.getElementById("education-1--schoolName"), ["University of Waterloo", "University of Toronto", "Wilfrid Laurier University"]);
         w.__prompt(d.getElementById("education-1--fieldOfStudy"), ["Computer Software Engineering", "Software Engineering", "Computer Science"]); };
@@ -177,8 +180,8 @@ const PAGE3 = step(3, "Review") + `<div data-automation-id="applyFlowReviewPage"
   assert.deepEqual(seen.page1, { first: "Ali", last: "Abzakh", street: seen.page1.street, city: "Waterloo", region: "Ontario", postal: seen.page1.postal, email: seen.page1.email,
     phoneType: "Personal Mobile", phone: "825-555-0142", ext: "", bee: "", worked: true, source: ["Other"], code: ["Canada (+1)"], country: "Canada" });
   assert.ok(seen.page1.street && seen.page1.postal && /@gmail\.com$/.test(seen.page1.email));
-  assert.deepEqual({ ...seen.page2, desc1: /pipeline/.test(seen.page2.desc1) }, { jobs: 3, schools: 1, title1: "Intern - Data and Reporting", co2: "Lakeview Secondary School",
-    loc1: "Halifax, NS", from1: "07/2025", to3: "08/2026", desc1: true, school: ["University of Waterloo"], degree: "Bachelor's Degree", major: ["Software Engineering"], gradYear: "2030", cv: true });
+  assert.deepEqual({ ...seen.page2, desc1: /pipeline/.test(seen.page2.desc1) }, { jobs: 4, schools: 1, title1: "Intern - Data and Reporting", co2: "Voltaic Racing",
+    loc1: "Halifax, NS", from1: "07/2025", to3: "02/2026", desc1: true, school: ["University of Waterloo"], degree: "Bachelor's Degree", major: ["Software Engineering"], gradYear: "2030", cv: true });
   assert.equal(log.parked.kind, "ready");
   assert.equal(log.navigate, 0, "no Claude look was needed");
   assert.equal(log.uploads, 1);
