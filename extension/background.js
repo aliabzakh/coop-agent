@@ -100,7 +100,7 @@ async function tick() {
     return;
   }
   const s = await api("/api/status", { tries: 1 }).catch(() => null);
-  if (!s) { await setState({ nextAt: Date.now() + 60e3 }); return activity("Local server not reachable — is `python -m agent serve` running?"); }
+  if (!s) { await setState({ nextAt: Date.now() + 45e3 }); return activity("Local server not reachable — is `python -m agent serve` running?"); }
   const handedBack = Object.entries(st.parked).filter(([, p]) => p.resumeRequested).sort((a, b) => a[1].resumeRequested - b[1].resumeRequested)[0];
   if (handedBack) return resumeParked(+handedBack[0], s);
   if (s.waterlooworks === "daily" && Date.now() - ((await cfg()).wwLast || 0) > 20 * 3600e3) importWaterlooWorks().catch(() => {});
@@ -111,8 +111,8 @@ async function tick() {
   if (waiting >= (s.park_limit || 10)) return activity(`Paused: ${waiting} jobs are waiting for you (see the dashboard)`);
   if (Date.now() < st.nextAt) return activity(/^(Queue|Paused|Local server|Server error)/.test(st.activity) ? "" : "Pausing between jobs (keeps the pace human)");
   let res;
-  try { res = await api("/api/next"); } catch (e) { await setState({ nextAt: Date.now() + 60e3 }); return activity("Server error: " + e.message); }
-  if (!res.job) { await setState({ last: res.reason, nextAt: Date.now() + 10 * 60e3 }); return activity(`Queue: ${res.reason}. Checking again in 10 min`); }
+  try { res = await api("/api/next"); } catch (e) { await setState({ nextAt: Date.now() + 45e3 }); return activity("Server error: " + e.message); }
+  if (!res.job) { await setState({ last: res.reason, nextAt: Date.now() + 45e3 }); return activity(`Queue: ${res.reason}. Checking again in 45 s`); }
   await openJob(res.job, s);
 }
 
@@ -345,8 +345,8 @@ async function postResult(job, status, notes, plan, screenshot, ctx, started, ur
 }
 
 async function nextAtAfterPacing() {
-  const s = await api("/api/status").catch(() => ({ pacing: [60, 150] }));
-  const [lo, hi] = s.pacing || [60, 150];
+  const s = await api("/api/status").catch(() => ({ pacing: [25, 45] }));
+  const [lo, hi] = s.pacing || [25, 45];
   return Date.now() + (lo + Math.random() * (hi - lo)) * 1000;
 }
 
@@ -449,7 +449,7 @@ async function park(kind, note, plan, screenshot, wall = "") {
   const tab = await chrome.tabs.get(cur.tabId).catch(() => null);
   const s = await api("/api/status").catch(() => ({}));
   await postResult(cur.job, kind, note, plan, screenshot, cur.ctx, cur.started, tab?.url || "");
-  const [lo, hi] = s.pacing || [60, 150];
+  const [lo, hi] = s.pacing || [25, 45];
   const nextAt = Date.now() + (lo + Math.random() * (hi - lo)) * 1000;
   wall = kind === "ready" ? "" : wall || wallOf(note);
   // No pile of waiting tabs: the form's page and what it held are saved, and the tab is closed.

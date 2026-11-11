@@ -100,7 +100,7 @@ caps:
   per_day: 20
   per_company_per_30_days: 3
 
-pacing_seconds: [60, 150] # pause between applications (rate-limit friendly)
+pacing_seconds: [25, 45]  # pause between applications, in seconds (the popup counts it down; 45 at most)
 
 # Blended mode (the extension popup's Mode). The queue only hands out jobs on these hiring
 # systems; every other job is listed on the dashboard's Support page for you to apply to yourself.
