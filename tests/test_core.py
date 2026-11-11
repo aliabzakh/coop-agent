@@ -226,6 +226,18 @@ def test_work_history_fields():
     assert build_plan([{"key": "y", "label": "Employer", "section": "Employment History", "type": "text", "required": True}, one], CA_JOB)[1]["value"] == "07/01/2025"
 
 
+
+def test_workday_country_territory_phone_code():
+    # General Motors' Workday says "Country / Territory Phone Code": it's the country-code picker, not the number,
+    # and the Phone Number box beside it then wants the number without "+1".
+    fields = [{"key": "t", "label": "Country / Territory Phone Code", "type": "prompt", "required": True},
+              {"key": "s", "label": "Phone Number", "type": "tel", "required": True},
+              {"key": "d", "label": "Phone Device Type", "type": "listbox", "required": True, "options": ["Select One", "Home", "Mobile"]}]
+    plan = {s["key"]: s for s in build_plan(fields, CA_JOB)}
+    assert plan["t"]["value"] == "canada" and "Canada (+1)" in plan["t"]["alts"]
+    assert plan["s"]["value"] == "825-555-0142" and plan["d"]["value"] == "Mobile"
+    assert build_plan([{"key": "p", "label": "Postal Code", "type": "text", "required": True}], CA_JOB)[0]["value"] != "+1"
+
 def test_vault():
     import tempfile
     from agent import vault

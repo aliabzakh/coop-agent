@@ -13,6 +13,8 @@ from . import db, history, learn, llm
 from .config import MODEL_SMART, ROOT, claude_settings, profile, resume_variant
 from .score import countries
 
+# A phone country-code box: "Country Code", "Country / Territory Phone Code" (Workday), "Dialing code"...
+PHONE_CC = r"country(\s*/\s*(territory|region))? (phone )?code|phone (country )?code|phone country|dial(ling)? code"
 DECLINE = re.compile(r"decline|not (wish|want) to|prefer not|don.?t wish|choose not|rather not|not to (answer|disclose|self)|no answer", re.I)
 
 
@@ -168,7 +170,7 @@ def rules(p):
          lambda f, j: c.get("school_email") or c["email"]),
         (L(r"e-?mail"), lambda f, j: c["email"]),
         (L(r"phone (type|device)|device type"), lambda f, j: choose("mobile", f.get("options")) or "Mobile"),
-        (L(r"country (phone )?code"), lambda f, j: choose("canada", f.get("options")) or "+1"),
+        (L(PHONE_CC), lambda f, j: choose("canada", f.get("options")) or "+1"),
         (L(r"(phone|tel\w*) ext|\bextension\b"), lambda f, j: None),      # you have no extension: leave it empty
         (L(r"phone|mobile|cell"), lambda f, j: c["phone"]),
         (L(r"linkedin"), lambda f, j: c["linkedin"]),
@@ -337,7 +339,7 @@ def build_plan(fields, job, page_text="", variant=None, use_llm=None):
 
     # A form with its own country-code box wants the number without "+1" (Workday rejects it otherwise).
     by_key = {f["key"]: f for f in fields}
-    if any(re.search(r"country (phone )?code|phone country|dial(ling)? code", f["label"], re.I) for f in fields):
+    if any(re.search(PHONE_CC, f["label"], re.I) for f in fields):
         for s in plan:
             if s.get("value") == p["contact"]["phone"] and s["action"] == "fill":
                 s["value"] = re.sub(r"^\+?1[\s.-]*", "", p["contact"]["phone"]).strip()
@@ -346,7 +348,7 @@ def build_plan(fields, job, page_text="", variant=None, use_llm=None):
         if f["type"] == "prompt" and not s.get("alts"):
             if re.search(r"how did you (first )?(hear|find|learn)|source", f["label"], re.I):
                 s["alts"] = ["Job Board", "Job Boards", "Other", "Online", "Internet", "Website"]
-            elif re.search(r"country (phone )?code", f["label"], re.I):
+            elif re.search(PHONE_CC, f["label"], re.I):
                 s["alts"] = ["Canada (+1)", "Canada", "+1"]
 
     # GitHub stands in for "website / portfolio" only when the form has no GitHub field of its own;
