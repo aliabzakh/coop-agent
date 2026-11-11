@@ -23,7 +23,7 @@ async function refresh() {
   try {
     const r = await fetch(c.server + "/api/status", { headers: { "X-Agent-Token": c.token } });
     if (r.ok) { const s = await r.json(); const w = (s.jobs.ready || 0) + (s.jobs.needs_you || 0);
-      line += `${line ? "<br>" : ""}${w ? `<b>${s.jobs.ready || 0}</b> ready for you, <b>${s.jobs.needs_you || 0}</b> need you (Dashboard)` : "Nothing waiting for you"}<br>Today ${s.today}/${s.cap} · this week ${s.week} · queued ${s.jobs.queued || 0}`; }
+      line += `${line ? "<br>" : ""}${w ? `<b>${s.jobs.ready || 0}</b> ready for you, <b>${s.jobs.needs_you || 0}</b> need you (Dashboard)` : "Nothing waiting for you"}<br>Today: agent ${s.today}/${s.cap}, you ${s.you_today || 0} · this week ${s.week} · queued ${s.jobs.queued || 0}`; }
     else line += "<br>Server says: wrong token";
   } catch { line += "<br>Local server not running"; }
   if (st.last) line += `<br><span style="opacity:.8">Last: ${esc(st.last)}</span>`;

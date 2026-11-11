@@ -209,10 +209,6 @@ td.sel,th.sel{width:30px;padding-right:0}td.sel input,th.sel input{width:auto}
     <div class="sub">Your reference sheet for applying yourself. Keep it open beside the job: click any value to copy it, drag a résumé onto the form. In Support mode, the <b>Co-op Support</b> button at the top right of a job page fills the easy fields for you (no Claude). Nothing on this page calls Claude except the cover letter button.</div></div>
   <div class="sgrid">
     <div class="sbox"><h3>Résumé</h3><div id="sresume"></div></div>
-    <div class="sbox"><h3>Claude</h3>
-      <div class="mute">For "Why us?" and other open questions: chats in your Claude project, which knows your profile and résumé.</div>
-      <div class="row"><button class="claude" onclick="openProject()">Open my Claude project ↗</button><button onclick="copyProject(this)" title="Paste this into the project's instructions once (and again after you change your profile)">Copy project instructions</button></div>
-      <div class="note" id="sproj"></div></div>
     <div class="sbox"><h3>Cover letter</h3>
       <form id="sLetter" onsubmit="supportLetter(event)">
         <input id="slUrl" type="url" placeholder="Link to the posting">
@@ -300,7 +296,8 @@ async function loadToday(){
   D=await api("/api/dashboard");const d=D,j=d.jobs||{};
   const cap=d.cap||20;
   stats.innerHTML=[
-    {k:"Applied today",v:`${d.today}<span class="mute" style="font-size:14px"> / ${cap}</span>`,meter:Math.min(1,d.today/cap)},
+    {k:"Agent applied today",v:`${d.today}<span class="mute" style="font-size:14px"> / ${cap}</span>`,meter:Math.min(1,d.today/cap)},
+    {k:"You applied today",v:d.you_today||0,cls:(d.you_today?"good":"")},
     {k:"This week",v:d.week},
     {k:"Ready to submit",v:j.ready||0,cls:(j.ready?"good":"")},
     {k:"Questions for you",v:d.questions.length,cls:(d.questions.length?"hot":"")},
@@ -450,7 +447,7 @@ function drawHistory(){
     const files=[r.has_resume?`<a href="/files/${esc(r.job_id)}/resume?t=${T}" target="_blank">résumé</a>`:"",r.has_cover?`<a href="/files/${esc(r.job_id)}/cover?t=${T}" target="_blank">cover letter</a>`:"",r.screenshot?`<a href="/shots/${esc(r.screenshot)}?t=${T}" target="_blank">screenshot</a>`:""].filter(Boolean).join(" · ");
     const sent=(r.answers||[]).filter(a=>a.a&&a.a!=="__RESUME__");
     return `<tr><td class="sel"><input type="checkbox" ${HSEL.has(r.job_id)?"checked":""} onclick="pick(HSEL,'${esc(r.job_id)}',this.checked)"></td><td class="mute" style="white-space:nowrap">${day(r.finished)}</td>
-      <td><a href="${esc(r.url)}" target="_blank">${esc(r.company)} · ${esc(r.title)}</a><div class="mute">${esc(r.ats||"")}${r.mode?" · "+esc(r.mode)+" mode":""}${r.attempts>1?" · "+r.attempts+" attempts":""}</div></td>
+      <td><a href="${esc(r.url)}" target="_blank">${esc(r.company)} · ${esc(r.title)}</a><div class="mute">${esc(r.ats||"")}${r.mode==="yourself"?" · applied yourself":r.mode?" · "+esc(r.mode)+" mode":""}${r.attempts>1?" · "+r.attempts+" attempts":""}</div></td>
       <td class="mute">${esc((r.locations||[]).slice(0,2).join("; "))}</td>
       <td><span class="pill ${esc(st)}">${esc(st==="needs_you"?"needs you":st)}</span>${r.confirmed?` <span class="pill applied">email ✓</span>`:""}${r.notes?`<div class="mute">${esc(r.notes)}</div>`:""}
         <div class="row">${(st==="needs_you"||st==="ready")?`<button onclick="setS('${esc(r.job_id)}','applied')">I applied</button><button class="ghost" onclick="setS('${esc(r.job_id)}','skipped')">Skip</button>`:""}${r.has_cover?"":`<button class="claude" onclick="draftLetter('${esc(r.job_id)}',this)">Cover letter</button>`}<button class="ghost" onclick="delJobs(['${esc(r.job_id)}'])" title="Delete this job and its record">Delete</button></div></td>
@@ -525,7 +522,8 @@ lwords.onchange=()=>store.set("lwords",lwords.value);lresearch.onchange=()=>stor
 async function draftLetter(jobId,btn,fresh=false){
   const old=btn&&btn.textContent;if(btn){btn.disabled=true;btn.textContent="Drafting…"}
   try{await api("/api/letters/draft",{method:"POST",body:JSON.stringify({job_id:jobId,words:+(lwords.value||store.get("lwords")||0),research:store.get("lresearch")!=="false",fresh})});
-    toast("Draft ready in the Cover letters tab.");if(tab==="letters")loadLetters();else show("letters")}
+    if(tab==="support"){downloadCover(jobId);toast("Cover letter downloaded. It's also under Cover letter at the top of this page.",6000);loadSupport()}
+    else{toast("Draft ready in the Cover letters tab.");if(tab==="letters")loadLetters();else show("letters")}}
   catch(e){toast("Couldn't draft: "+e.message,7000)}
   if(btn){btn.disabled=false;btn.textContent=old}}
 function drawLetters(){
@@ -594,9 +592,8 @@ async function loadSupport(){
     <div class="mute" style="margin-top:6px">${esc(v.label)}${v.key===SUP.default_variant?" · what Blended sends":""}</div>
     <div class="row"><a href="${abs}" target="_blank"><button>Open</button></a><a href="${abs}&dl=1"><button>Download</button></a></div>
     <div class="note">If dropping it straight onto a form doesn't take, press Download and drag it from Chrome's downloads bubble (or Finder). The Co-op Support button on the job page can also upload it for you.</div>`;
-  sproj.innerHTML=SUP.claude_project?`Project: <a href="${esc(SUP.claude_project)}" target="_blank">${esc(SUP.claude_project.replace("https://",""))}</a>`:`Set <code>support.claude_project</code> in targets.yaml to your project's link.`;
   sletters.innerHTML=SUP.letters.length?SUP.letters.slice(0,5).map(l=>{const u=`/files/${encodeURIComponent(l.job_id)}/cover?t=${T}`;
-    return `<div class="row" style="margin-top:4px"><span style="flex:1;min-width:0"><b>${esc(l.company)}</b> <span class="mute">${esc(l.title||"")} · ${ago(l.updated)} ago</span></span>${l.has_pdf?`<a class="drag" style="padding:3px 9px;font-weight:500" draggable="true" href="${u}" target="_blank" ondragstart="dragPdf(event,'Cover_Letter.pdf','${location.origin+u}')">📄 PDF</a>`:""}<button class="ghost" onclick="show('letters')">Edit</button></div>`}).join(""):`<div class="mute">No letters yet.</div>`;
+    return `<div class="row" style="margin-top:4px"><span style="flex:1;min-width:0"><b>${esc(l.company)}</b> <span class="mute">${esc(l.title||"")} · ${ago(l.updated)} ago</span></span>${l.has_pdf?`<a class="drag" style="padding:3px 9px;font-weight:500" draggable="true" href="${u}&dl=1" title="Download ${esc(coverName(l.company))}, or drag it onto the form" ondragstart="dragPdf(event,'${esc(coverName(l.company))}','${location.origin+u}&dl=1')">📄 PDF</a>`:""}<button class="ghost" onclick="show('letters')">Edit</button></div>`}).join(""):`<div class="mute">No letters yet.</div>`;
   sbasics.innerHTML=SUP.basics.map(([g,rows])=>`<div class="sbox"><h3>${esc(g)}</h3><div class="kv">${rows.map(([k,v])=>`<div class="k">${esc(k)}</div><div>${cpv(v)}</div>`).join("")}</div></div>`).join("");
   sentries.innerHTML=SUP.entries.map((e,i)=>{const when=e.start?`${e.start} → ${e.end}`:"";
     const head=[e.title,e.where,e.dates||e.tech].filter(Boolean);
@@ -609,14 +606,14 @@ async function loadSupport(){
       <div class="row"><button onclick="copyEntry(${i},false)">Copy description</button><button class="ghost" onclick="copyEntry(${i},true)">as bullets</button></div></div>`}).join("");
   loadSupportJobs()}
 function copyEntry(i,bul){const e=SUP.entries[i];copyText(bul?e.bullets.map(b=>"• "+b).join("\n"):e.bullets.join(" ")).then(()=>toast("Copied the description of "+e.name+"."))}
+const coverName=co=>`${(co||"Company").replace(/[^A-Za-z0-9]+/g,"_").replace(/^_+|_+$/g,"")}_Cover_Letter.pdf`;   // what the server names it too
+function downloadCover(id){const a=document.createElement("a");a.href=`/files/${encodeURIComponent(id)}/cover?t=${T}&dl=1`;document.body.append(a);a.click();a.remove()}
 function dragPdf(ev,name,url){ev.dataTransfer.setData("DownloadURL",`application/pdf:${name}:${url}`);ev.dataTransfer.setData("text/uri-list",url)}
-async function openProject(){window.open(SUP?.claude_project||"https://claude.ai/new","_blank")}
-async function copyProject(btn){btn.disabled=true;try{const r=await api("/api/support/project");await copyText(r.text);toast("Copied. In your Claude project, paste it into the instructions (or add data/claude_project.md as a file).",7000)}catch(e){toast("Couldn't build it: "+e.message,6000)}btn.disabled=false}
 async function supportLetter(ev){ev.preventDefault();
   const body={url:slUrl.value.trim(),company:slCo.value.trim(),title:slTitle.value.trim(),text:slText.value.trim(),locations:[],research:true};
   if(!body.url&&!(body.company&&(body.title||body.text)))return toast("Paste a link, or give the company and the job title or description.");
   slBtn.disabled=true;slBtn.textContent="Drafting…";
-  try{const l=await api("/api/letters/new",{method:"POST",body:JSON.stringify(body)});sLetter.reset();toast(`Cover letter ready for ${l.company}: drag its PDF onto the form, or edit it in Cover letters.`,7000);loadSupport()}
+  try{const l=await api("/api/letters/new",{method:"POST",body:JSON.stringify(body)});sLetter.reset();downloadCover(l.job_id);toast(`Cover letter for ${l.company} downloaded. Its PDF is also listed below to drag onto the form.`,7000);loadSupport()}
   catch(e){toast("Couldn't draft: "+e.message,7000)}
   slBtn.disabled=false;slBtn.textContent="✦ Draft cover letter"}
 async function loadSupportJobs(){SJ=await api("/api/support/jobs?scope="+sScope);drawSupportJobs()}

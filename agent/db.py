@@ -91,6 +91,9 @@ def conn():
         for needle, name in (("oraclecloud", "oracle"), ("eightfold", "eightfold"), ("taleo", "taleo"), ("successfactors", "successfactors"),
                              ("paylocity", "paylocity"), ("jobvite", "jobvite"), ("rippling", "rippling")):
             c.execute("UPDATE jobs SET ats=? WHERE ats='other' AND url LIKE ?", (name, f"%{needle}%"))   # hiring systems named after the first release
+        # Jobs you marked "I applied" before those clicks were recorded: dated by when you clicked
+        c.execute("INSERT INTO applications(job_id,started,finished,mode,status) SELECT id, updated, updated, 'yourself', 'applied' FROM jobs j "
+                  "WHERE status='applied' AND NOT EXISTS (SELECT 1 FROM applications a WHERE a.job_id=j.id)")
         _migrated.add(path)
     return c
 

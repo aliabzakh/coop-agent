@@ -27,13 +27,23 @@ def auth(x_agent_token: str = Header(default="")):
 
 
 # ---------------------------------------------------------------- queue
+def _day_start():
+    return int(time.mktime(time.localtime()[:3] + (0, 0, 0, 0, 0, -1)))
+
+
 def _counts():
-    day_start = int(time.mktime(time.localtime()[:3] + (0, 0, 0, 0, 0, -1)))
+    """Applied today by the agent (what the daily cap counts), this week in all, and jobs by status."""
     with db.conn() as c:
-        today = c.execute("SELECT COUNT(*) FROM applications WHERE status='applied' AND finished>=?", (day_start,)).fetchone()[0]
+        today = c.execute("SELECT COUNT(*) FROM applications WHERE status='applied' AND COALESCE(mode,'')<>'yourself' AND finished>=?", (_day_start(),)).fetchone()[0]
         by_status = dict(c.execute("SELECT status, COUNT(*) FROM jobs GROUP BY status").fetchall())
         week = c.execute("SELECT COUNT(*) FROM applications WHERE status='applied' AND finished>=?", (db.now() - 7 * 86400,)).fetchone()[0]
     return today, week, by_status
+
+
+def _you_today():
+    """Applications you did yourself today (Support, or any job you marked "I applied")."""
+    with db.conn() as c:
+        return c.execute("SELECT COUNT(*) FROM applications WHERE status='applied' AND mode='yourself' AND finished>=?", (_day_start(),)).fetchone()[0]
 
 
 @app.get("/api/status", dependencies=[Depends(auth)])
@@ -41,8 +51,8 @@ def status():
     t = targets()
     today, week, by_status = _counts()
     nav = t.get("navigator") or {}
-    return {"today": today, "week": week, "cap": t["caps"]["per_day"], "jobs": by_status,
-            "pacing": t.get("pacing_seconds", [60, 150]), "auto_submit_ats": t.get("auto_submit_ats", []),
+    return {"today": today, "you_today": _you_today(), "week": week, "cap": t["caps"]["per_day"], "jobs": by_status,
+            "pacing": t.get("pacing_seconds", [25, 45]), "auto_submit_ats": t.get("auto_submit_ats", []),
             "looks": {a: looks_for(a) for a in blended_ats()}, "blended_ats": blended_ats(), "park_limit": nav.get("park_limit", 10),
             "keep_tabs": bool(nav.get("keep_tabs", False)), "schedule": t.get("schedule") or {},
             "support": {"claude_project": (t.get("support") or {}).get("claude_project", ""), "variant": resume_variant(),
@@ -520,7 +530,7 @@ def dashboard_data():
         have = {x["id"] for x in queue}
         queue = _ranked(queue + [x for x in _queue(c, "AND source='waterlooworks'", (), 1000) if x["id"] not in have])
     today, week, by_status = _counts()
-    return {"today": today, "week": week, "cap": targets()["caps"]["per_day"], "jobs": by_status, "questions": q, "needs": needs, "ready": ready, "queue": queue,
+    return {"today": today, "you_today": _you_today(), "week": week, "cap": targets()["caps"]["per_day"], "jobs": by_status, "questions": q, "needs": needs, "ready": ready, "queue": queue,
             "apps": apps, "activity": activity_out(), "blended_ats": blended_ats()}
 
 
@@ -557,8 +567,16 @@ def job_status(job_id: str, body: JobStatusIn):
     db.set_job(job_id, status=body.status)
     if body.status in ("applied", "skipped"):   # History reads the application row, not the job
         with db.conn() as c:
-            c.execute("UPDATE applications SET status=?, finished=? WHERE id="
-                      "(SELECT MAX(id) FROM applications WHERE job_id=?)", (body.status, db.now(), job_id))
+            last = c.execute("SELECT id, status FROM applications WHERE job_id=? ORDER BY id DESC LIMIT 1", (job_id,)).fetchone()
+            if body.status == "applied" and last and last["status"] == "applied":
+                pass                                  # already counted; keep its date
+            elif body.status == "applied" and not (last and last["status"] == "ready"):
+                # You applied yourself (Support, or finishing a job the agent got stuck on): its own
+                # dated row, counted apart from the agent's applications and its daily cap.
+                c.execute("INSERT INTO applications(job_id,started,finished,mode,status) VALUES(?,?,?,'yourself','applied')",
+                          (job_id, db.now(), db.now()))
+            elif last:                                # the agent filled it and you pressed Submit, or skipped
+                c.execute("UPDATE applications SET status=?, finished=? WHERE id=?", (body.status, db.now(), last["id"]))
     return {"ok": True}
 
 
@@ -734,6 +752,7 @@ def claude_prompt(body: AskIn):
 def support_sheet(variant: str = ""):
     from . import letters, support
     variant = variant if variant in tailor.VARIANTS else resume_variant()
+    support.project_context()     # keeps data/claude_project.md (your Claude project's instructions) current
     lets = [{"job_id": l["job_id"], "company": l.get("company"), "title": l.get("title"), "status": l.get("status"), "updated": l.get("updated"),
              "has_pdf": (DATA / "resumes" / l["job_id"] / "cover" / "resume.pdf").exists()} for l in letters.all_letters()[:12]]
     return {"variant": variant, "default_variant": resume_variant(), "basics": support.basics(variant), "entries": support.entries(variant),
@@ -750,13 +769,6 @@ def support_jobs(scope: str = "other"):
         rows = _queue(c, where, tuple(ats) if where else (), 300)
         total = c.execute(f"SELECT COUNT(*) FROM jobs WHERE status IN ('queued','new') {where}", tuple(ats) if where else ()).fetchone()[0]
     return {"jobs": rows, "total": total, "blended_ats": ats}
-
-
-@app.get("/api/support/project", dependencies=[Depends(auth)])
-def support_project():
-    """The text to paste into your Claude project (also saved as data/claude_project.md)."""
-    from . import support
-    return {"text": support.project_context(), "path": str(DATA / "claude_project.md")}
 
 
 @app.get("/api/support/prompt", dependencies=[Depends(auth)])
@@ -982,18 +994,24 @@ def blocks_delete(key: str):
 
 
 @app.get("/files/{job_id}/{kind}")
-def job_file(job_id: str, kind: str, t: str = ""):
+def job_file(job_id: str, kind: str, t: str = "", dl: int = 0):
     """Résumé / cover letter PDF sent with an application (opened from the History tab)."""
     if t != TOKEN or "/" in job_id or ".." in job_id or kind not in ("resume", "cover"):
         raise HTTPException(401)
+    name = None
     if kind == "cover":
         path = DATA / "resumes" / job_id / "cover" / "resume.pdf"
+        job = db.get_job(job_id) or {}
+        name = f"{re.sub(r'[^A-Za-z0-9]+', '_', job.get('company') or 'Company').strip('_')}_Cover_Letter.pdf"
     else:                     # the résumé that was sent with the latest attempt, else what would be sent now
         with db.conn() as c:
             r = c.execute("SELECT resume FROM applications WHERE job_id=? ORDER BY id DESC LIMIT 1", (job_id,)).fetchone()
         path = pathlib.Path(r["resume"]) if r and r["resume"] and pathlib.Path(r["resume"]).exists() else tailor.resume_for(job_id)
     if not path.exists():
         raise HTTPException(404)
+    if name:                  # cover letters save as Company_Cover_Letter.pdf; dl=1 downloads instead of opening
+        return FileResponse(path, media_type="application/pdf", filename=name if dl else None,
+                            headers=None if dl else {"Content-Disposition": f'inline; filename="{name}"'})
     return FileResponse(path, media_type="application/pdf")
 
 

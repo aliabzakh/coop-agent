@@ -488,6 +488,40 @@ def test_job_tables_share_one_order():
         db.DATA, server.DATA = real
 
 
+def test_i_applied_is_dated_and_counted_apart():
+    """"I applied" on a job you did yourself gets a dated History row counted as yours, not the
+    agent's (so it doesn't use up the daily cap); on a form the agent filled, it stays the agent's.
+    Jobs marked applied before this get dated by the backfill. Cover letters save under the company."""
+    import tempfile
+    from agent import server
+    tmp = pathlib.Path(tempfile.mkdtemp())
+    real = (db.DATA, server.DATA)
+    db.DATA = server.DATA = tmp
+    try:
+        with db.conn() as c:
+            for jid in ("y-sup", "y-ready", "y-old"):
+                c.execute("INSERT INTO jobs(id,company,title,url,ats,locations,terms,status,source,score,created,updated) "
+                          "VALUES(?,?,?,?,'icims','[]','[]',?,'simplify',1,1,?)", (jid, "Acme, Inc.", "Intern", f"https://x/{jid}",
+                                                                                 "applied" if jid == "y-old" else "queued", db.now() - 60))
+            c.execute("INSERT INTO applications(job_id,started,finished,mode,status) VALUES('y-ready',1,1,'blended','ready')")
+        db._migrated.clear()
+        with db.conn() as c:                                     # the backfill dates the old one by its click
+            assert c.execute("SELECT mode, status, finished FROM applications WHERE job_id='y-old'").fetchone()[:] == ("yourself", "applied", db.now() - 60)
+        server.job_status("y-sup", server.JobStatusIn(status="applied"))
+        server.job_status("y-sup", server.JobStatusIn(status="applied"))       # a second click doesn't count twice
+        server.job_status("y-ready", server.JobStatusIn(status="applied"))
+        rows = {r["job_id"]: r for r in server.history()["rows"]}
+        assert rows["y-sup"]["mode"] == "yourself" and rows["y-sup"]["finished"] and rows["y-ready"]["mode"] == "blended"
+        assert server.status()["today"] == 1 and server.status()["you_today"] == 2
+        (tmp / "resumes" / "y-sup" / "cover").mkdir(parents=True)
+        (tmp / "resumes" / "y-sup" / "cover" / "resume.pdf").write_bytes(b"%PDF-1.4")
+        r = server.job_file("y-sup", "cover", t=server.TOKEN, dl=1)
+        assert r.headers["content-disposition"] == 'attachment; filename="Acme_Inc_Cover_Letter.pdf"'
+    finally:
+        db.DATA, server.DATA = real
+        db._migrated.clear()
+
+
 def test_support_fill_and_2031():
     """Support's fill: rules only (no Claude even with written answers on), nothing queued; the
     2031 variant answers graduation questions with 2031."""
