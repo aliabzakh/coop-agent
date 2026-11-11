@@ -543,7 +543,9 @@
   }
   function errorsOnPage() {
     return deepAll("[aria-invalid='true'], [role='alert'], .error, [class*='error' i], [data-automation-id='inputAlert'], [data-automation-id='errorHeading'], [data-automation-id='errorMessage']")
-      .filter((e) => visible(e) && !e.closest("[data-ca-ignore]")).map(text).filter((t) => t && t.length < 200).slice(0, 8);
+      .filter((e) => visible(e) && !e.closest("[data-ca-ignore]")).map(text)
+      .filter((t) => t && t.length < 200 && !/^(?!.*(\b(fail|error|invalid|unable|not|too (large|big))|n't)).*\b(success(fully)?|uploaded|saved)\b/i.test(t))   // Workday's "resume.pdf successfully uploaded" is news, not an error
+      .slice(0, 8);
   }
   function codeInputs() {
     const boxes = [...document.querySelectorAll("input[id^='security-input'], input[maxlength='1']")].filter(visible);
@@ -677,7 +679,7 @@
         add(el, { kind: type || role, label: cleanLabel(optionLabel(el) || text(el)), group: group || undefined,
           checked: !!(el.checked || el.getAttribute("aria-checked") === "true"), required: isRequired(el, labelFor(el)) || undefined, error: err });
       } else if (type === "file") {
-        add(el, { kind: "file", label: cleanLabel(labelFor(el) || text(containerOf(el)).slice(0, 80)), value: el.files?.[0]?.name || "", required: isRequired(el, labelFor(el)) || undefined });
+        add(el, { kind: "file", label: cleanLabel(labelFor(el) || text(containerOf(el)).slice(0, 80)), value: el.files?.[0]?.name || shownFile(el), required: isRequired(el, labelFor(el)) || undefined });
       } else {
         const t = (text(el) || el.value || el.getAttribute("aria-label") || el.title || "").slice(0, 80);
         if (!t) continue;
@@ -987,6 +989,8 @@
   // A file slot that already shows a file the site kept (most ATSs move it into their own list
   // and empty the input), so it's never uploaded twice.
   const hasFile = (el) => !!el.files?.length || /[\w)-]\.(pdf|docx?)\b/i.test(text(containerOf(el)));
+  // Workday and others empty the <input type=file> once the upload lands and show the file's name beside it instead.
+  const shownFile = (el) => (text(containerOf(el)).match(/[^\s*:]*[\w)-]\.(pdf|docx?)\b/i)?.[0] || "").trim();
   const fieldFilled = (f) => f.type === "listbox" ? !BLANK_PICK.test(text(f.els[0]).trim())
     : f.type === "prompt" ? promptPills(f.els[0]).length > 0
     : f.type === "file" ? hasFile(f.els[0])

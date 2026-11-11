@@ -22,4 +22,8 @@ w.eval(fs.readFileSync(ROOT+'/extension/content.js','utf8'));
   const snap=w.__caTest.snapshot().elements.find(e=>e.label==='Team shirt size');
   if(!shirt||w.__caTest.valueOf(shirt)!=='Medium'||!w.__caTest.fieldFilled(shirt)||snap?.value!=='Medium'){ console.error('FAIL: react-select pick not read back', shirt&&w.__caTest.valueOf(shirt), snap?.value); process.exit(1); }
   console.log('\nok: react-select pick read back');
+  // Workday: an uploaded resume reads back as there, and its success notice is not an error (a real failure still is)
+  const wd=w.__caTest.snapshot().elements.find(e=>e.kind==='file'&&/5MB/.test(e.label)); const errs=w.__caTest.errorsOnPage();
+  if(!wd||!/Ali_Abzakh_Resume\.pdf/.test(wd.value)||errs.some(t=>/success/i.test(t))||!errs.some(t=>/failed/i.test(t))||!errs.some(t=>/not uploaded/i.test(t))){ console.error('FAIL: Workday upload read back', wd, errs); process.exit(1); }
+  console.log('ok: Workday uploaded resume read back, success notice not an error');
 })();
