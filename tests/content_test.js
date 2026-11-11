@@ -26,4 +26,8 @@ w.eval(fs.readFileSync(ROOT+'/extension/content.js','utf8'));
   const wd=w.__caTest.snapshot().elements.find(e=>e.kind==='file'&&/5MB/.test(e.label)); const errs=w.__caTest.errorsOnPage();
   if(!wd||!/Ali_Abzakh_Resume\.pdf/.test(wd.value)||errs.some(t=>/success/i.test(t))||!errs.some(t=>/failed/i.test(t))||!errs.some(t=>/not uploaded/i.test(t))){ console.error('FAIL: Workday upload read back', wd, errs); process.exit(1); }
   console.log('ok: Workday uploaded resume read back, success notice not an error');
+  // Ashby's autofill-from-resume puts the school email in "Email": the rules' own email replaces it
+  const am=Object.values(R).find(f=>f.els[0].id==='ashmail'), ash=plan.find(s=>s.key===am?.key); am.els[0].value='you@uwaterloo.ca';
+  if(!am||!ash||!w.__caTest.sitePreset(am,ash,0)||w.__caTest.sitePreset(am,{...ash,value:'you@uwaterloo.ca'},0)||w.__caTest.sitePreset(am,ash,2)){ console.error('FAIL: Ashby prefilled email not replaced', ash); process.exit(1); }
+  console.log('ok: site-prefilled school email is replaced by the rules\' email');
 })();

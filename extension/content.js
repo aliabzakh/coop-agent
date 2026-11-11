@@ -1031,6 +1031,16 @@
     } catch (_) { /* never worth stopping a job for */ }
   }
   const MAX_TRIES = 2;
+  // A value the site put there that isn't your answer, so the rules replace it: a Country dropdown preset
+  // to the site's own country (a US employer's Workday says "United States of America"), set once to yours
+  // so the address under it fits; or an email Ashby's "autofill from resume" lifted from the résumé (your
+  // school address) where the form wants the one the rules chose.
+  function sitePreset(f, step, tried) {
+    const now = norm(valueOf(f)), mine = norm(String(step.value ?? ""));
+    if (!now || !mine || now.includes(mine)) return false;
+    if ((f.type === "listbox" || f.type === "select") && /^country(\s*\/\s*region)?$/i.test(f.label)) return !tried;
+    return step.action === "fill" && /@/.test(valueOf(f)) && /^[^@\s]+@[^@\s]+$/.test(String(step.value)) && tried < MAX_TRIES;
+  }
   // The rules only ever fill what's empty: a value already there (yours, the site's, or an earlier
   // pass's) is left alone, so a form never flips between values. Each field is tried at most
   // twice per job (once, plus once more if the page wiped it), and each file slot gets one upload.
@@ -1056,11 +1066,7 @@
       if (!f) continue;
       if (step.action === "ask") { mark(f, "#e0a040"); continue; }
       const id = fieldId(f);
-      // A Country dropdown the site preset to its own country (a US employer's Workday says "United
-      // States of America") isn't your answer: it's set once to yours, so the address under it fits.
-      const now = norm(valueOf(f)), mine = norm(String(step.value ?? ""));
-      const sitePreset = (f.type === "listbox" || f.type === "select") && /^country(\s*\/\s*region)?$/i.test(f.label) && !ctx.tried[id] && mine && now && !now.includes(mine);
-      if (step.action === "upload" ? hasFile(f.els[0]) || ctx.tried[id] : (fieldFilled(f) && !sitePreset) || (ctx.tried[id] || 0) >= MAX_TRIES) {
+      if (step.action === "upload" ? hasFile(f.els[0]) || ctx.tried[id] : (fieldFilled(f) && !sitePreset(f, step, ctx.tried[id] || 0)) || (ctx.tried[id] || 0) >= MAX_TRIES) {
         step.filled = step.filled ?? null;      // left as it was
         continue;
       }
@@ -1350,5 +1356,5 @@
   });
 
   // test hook
-  window.__caTest = { valueOf, remember, accountPage, accountStep, codeBoxes, pickPrompt, pickListbox, promptPills, canAdvance, advance, ensureEntries, fieldFilled, sectionOf, run, captchaBoxOnForm, submitButton, nextButton, errorsOnPage, readyByRules, pageState, isTrap, visibleChallenge, captchaSolved, signinWall, onInterstitial, fit, deepAll, collect, apply: (s, j, n) => apply(s, j, n), best, REG: () => REG, snapshot, doAction, NAV: () => NAV, fillByRules };
+  window.__caTest = { valueOf, sitePreset, remember, accountPage, accountStep, codeBoxes, pickPrompt, pickListbox, promptPills, canAdvance, advance, ensureEntries, fieldFilled, sectionOf, run, captchaBoxOnForm, submitButton, nextButton, errorsOnPage, readyByRules, pageState, isTrap, visibleChallenge, captchaSolved, signinWall, onInterstitial, fit, deepAll, collect, apply: (s, j, n) => apply(s, j, n), best, REG: () => REG, snapshot, doAction, NAV: () => NAV, fillByRules };
 })();
