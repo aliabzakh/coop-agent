@@ -75,7 +75,8 @@
 
   // ------------------------------------------------------------------ labels
   function cleanLabel(s) {
-    return String(s || "").replace(/\s*[*✱]\s*/g, " ").replace(/\(required\)|\(optional\)/gi, "").replace(/\s+/g, " ").trim().slice(0, 300);
+    return String(s || "").replace(/[\u200b-\u200f\u2060-\u2064\ufeff\u00ad]/g, "")      // zero-width characters (Epic Games' labels are full of them)
+      .replace(/\s*[*✱]\s*/g, " ").replace(/\(required\)|\(optional\)/gi, "").replace(/\s+/g, " ").trim().replace(/\s*:$/, "").slice(0, 300);
   }
   function containerOf(el) {
     return el.closest(".application-question, [class*='question' i], [data-qa*='question'], [data-automation-id^='formField'], fieldset, .field, .form-group, .form-field")
