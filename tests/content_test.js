@@ -38,4 +38,7 @@ w.eval(fs.readFileSync(ROOT+'/extension/content.js','utf8'));
   gone.window.__caNoLayout=true; gone.window.CSS=w.CSS; gone.window.chrome=w.chrome; gone.window.eval(fs.readFileSync(ROOT+'/extension/content.js','utf8'));
   if(!gone.window.__caTest.postingClosed()){ console.error('FAIL: "Job not found" not read as a closed posting'); process.exit(1); }
   console.log('ok: a taken-down posting is recognised');
+  if(w.__caTest.best(['Academy of Art University','Arizona State University'],'University of Waterloo')){ console.error('FAIL: a school picked on "University of"'); process.exit(1); }
+  if(w.__caTest.best(['Academy of Art University','University of Waterloo'],'University of Waterloo')!=='University of Waterloo'){ console.error('FAIL: the right school not picked'); process.exit(1); }
+  console.log('ok: "University of Waterloo" is never "Academy of Art University"');
 })();

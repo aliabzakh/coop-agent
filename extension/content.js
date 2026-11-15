@@ -399,13 +399,21 @@
     el.dispatchEvent(new Event("change", { bubbles: true }));
     el.dispatchEvent(new FocusEvent("blur", { bubbles: true }));
   }
+  // Word overlap only counts the words that say something ("University of Waterloo" is not
+  // "Academy of Art University"), and must cover most of them; a year must match exactly.
+  const FILLER = new Set(["of", "the", "and", "a", "an", "in", "at", "for", "to", "on", "or", "university", "college", "school", "institute", "inc", "i", "am", "my"]);
   function best(options, want, get = (x) => x) {
     const w = norm(want);
     if (!w) return null;
+    const years = w.match(/\b(19|20)\d\d\b/g) || [];
+    const key = w.split(" ").filter((x) => x && !FILLER.has(x));
     const scored = options.map((o) => {
       const t = norm(get(o));
+      if (years.some((y) => !t.includes(y)) && /\b(19|20)\d\d\b/.test(t)) return [0, o];
+      const tw = t.split(" ");
+      const hit = key.filter((x) => tw.includes(x)).length;
       const s = t === w ? 100 : t.startsWith(w) || w.startsWith(t) && t.length > 1 ? 80 : t.includes(w) || (t.length > 3 && w.includes(t)) ? 60
-        : w.split(" ").filter((x) => x && t.split(" ").includes(x)).length * 10;
+        : key.length && hit / key.length >= 0.6 ? 20 + hit * 10 : 0;
       return [s, o];
     }).sort((a, b) => b[0] - a[0]);
     return scored[0] && scored[0][0] >= 20 ? scored[0][1] : null;
