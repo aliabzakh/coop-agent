@@ -393,6 +393,9 @@
     return deepAll("input[type=file]").length ? n + 5 : n;   // the frame with a résumé upload wins
   };
   window.__caClickApply = () => {
+    // Ashby (and boards embedding it) split a posting into "Overview" and "Application" tabs
+    const tab = deepAll("[role=tab], a, button").find((x) => visible(x) && /^\s*application\s*$/i.test(text(x)) && x.getAttribute("aria-selected") !== "true");
+    if (tab) { tab.click(); return true; }
     const b = deepAll("a, button, [role=button]").find((x) => visible(x) && /^\s*(apply|apply now|apply (for|to) (this )?(job|position|role)( online)?|apply online|start (your )?application|i'?m interested)\s*$/i.test(text(x)));
     if (b) b.click();
     return !!b;
