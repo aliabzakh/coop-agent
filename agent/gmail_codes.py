@@ -138,14 +138,21 @@ def wait_for_link(since, site_host, timeout=25):
     if not svc:
         return None
     days = max(1, int((time.time() - since) // 86400) + 1)     # an account made days ago and never confirmed
-    q = f'newer_than:{days}d (verify OR verification OR activate OR confirm OR "your account" OR welcome OR registration)'
+    words = '(verify OR verification OR activate OR confirm OR "your account" OR welcome OR registration)'
+    # The site's own name first (Workday's emails name the employer: "cmu", "jabil"), so a busy inbox
+    # doesn't push the email out of the results; then any such email.
+    name = re.sub(r"[^a-z0-9-]", "", site_host.split(".")[0].lower())
+    queries = ([f"newer_than:{days}d {name} {words}"] if len(name) >= 3 else []) + [f"newer_than:{days}d {words}"]
     end = time.time() + timeout
     while time.time() < end:
         found = []
-        for frm, subj, raw, ts in _messages(svc, q, since, raw=True):
-            link = verify_link(raw, site_host)
-            if link:
-                found.append((ts, link))
+        for q in queries:
+            for frm, subj, raw, ts in _messages(svc, q, since, raw=True):
+                link = verify_link(raw, site_host)
+                if link:
+                    found.append((ts, link))
+            if found:
+                break
         if found:
             return max(found)[1]
         time.sleep(6)
