@@ -357,6 +357,11 @@
       else if (el.type === "checkbox") f.type = "checkbox";
       else f.type = ["email", "tel", "url", "number", "date", "file"].includes(el.type) ? el.type : "text";
       if (f.type === "file" && !f.label) f.label = text(containerOf(el)).slice(0, 80);
+      // Greenhouse's newer boards label both upload slots "Attach"; their ids say which is which
+      if (f.type === "file" && !/resume|cv|cover/i.test(f.label)) {
+        const which = /cover/i.test(f.hint || "") ? "Cover Letter" : /resume|\bcv\b/i.test(f.hint || "") ? "Resume/CV" : "";
+        if (which) f.label = `${which}: ${f.label}`.slice(0, 120);
+      }
       if (f.type === "file" && !/resume|cv|cover/i.test(f.label) && /resume|\bcv\b|cover letter/i.test(f.section || "")) f.label = `${f.section}: ${f.label}`.slice(0, 120);
       fields.push(f);
     }
@@ -407,11 +412,19 @@
   }
   function mark(f, color) { const el = f.els[0]?.closest(".select__control") || f.els[0]; if (el?.style) el.style.outline = `2px solid ${color}`; }
 
+  // An answer the list spells another way: "08" is "August"; "Yes" to "I confirm" / "Acknowledged".
+  const MONTHS = ["january", "february", "march", "april", "may", "june", "july", "august", "september", "october", "november", "december"];
+  function sameMeaning(opts, value) {
+    const v = String(value ?? "").trim();
+    if (/^\d{1,2}$/.test(v) && +v >= 1 && +v <= 12) return opts.find((o) => norm(text(o)).startsWith(MONTHS[+v - 1].slice(0, 3))) || null;
+    if (/^yes$/i.test(v)) return opts.length <= 3 ? opts.find((o) => /^(yes|i (confirm|agree|accept|acknowledge|understand|certify|have read)|confirm|agree|accept|acknowledged?|understood)/i.test(text(o)) && !/\bnot\b|n't/i.test(text(o))) || null : null;
+    return null;
+  }
   const DECLINE_OPT = /decline|not (wish|want) to|prefer not|don.?t wish|choose not|rather not|not to (answer|disclose|self)|not (declared|disclosed|specified)|undeclared/i;
   async function selectCombo(el, value) {
     await openCombo(el);
     await sleep(250);
-    const pickIn = (opts) => (/^decline$/i.test(String(value)) ? opts.find((o) => DECLINE_OPT.test(text(o))) : null) || best(opts, value, text);
+    const pickIn = (opts) => (/^decline$/i.test(String(value)) ? opts.find((o) => DECLINE_OPT.test(text(o))) : null) || best(opts, value, text) || sameMeaning(opts, value);
     let pick = pickIn(listOptions(el));
     if (!pick && /^decline$/i.test(String(value))) { el.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true })); return false; }
     if (!pick) {      // a typeahead: type like a person would (no blur, which closes the list) and wait for the suggestions
@@ -489,7 +502,7 @@
         if (f.type === "listbox") return pickListbox(el, step.value);
         if (f.type === "prompt") return pickPrompt(el, [step.value, ...(step.alts || [])]);
         if (f.type === "select") {
-          const o = best([...el.options], step.value, text);
+          const o = best([...el.options], step.value, text) || sameMeaning([...el.options].filter((x) => x.value), step.value);
           if (!o) return false;
           setNative(el, o.value);
           return true;
@@ -1153,13 +1166,16 @@
 
   // A one-page form the rules filled completely needs no look from Claude: every required field
   // holds a value, nothing failed, no errors, and Submit is the only way on (no "Next").
+  // A pick that didn't take only matters on a required field that's still empty: an optional
+  // "Gender" with no decline option is simply left blank.
+  const failedRequired = (plan) => (plan || []).some((st) => st.filled === false && (!REG[st.key] || (REG[st.key].required && !fieldFilled(REG[st.key]))));
   async function readyByRules(plan, ctx = {}) {
     const n = (await collect({ withOptions: false })).length;
     const sub = submitButton();
     // A review page has no fields: it counts only after the rules walked the earlier pages, and only with a real "Submit".
     if (!n && !(ctx.auto > 0 && sub && SUBMIT_TEXT.test(btnText(sub)))) return false;
     if (!sub || nextButton() || errorsOnPage().length || signinWall() || (visibleChallenge() && !captchaBoxOnForm())) return false;
-    if ((plan || []).some((st) => st.filled === false)) return false;
+    if (failedRequired(plan)) return false;
     return Object.values(REG).every((f) => !f.required || fieldFilled(f));
   }
   // A page of a multi-page form (Workday's six steps) that the rules filled completely: every
@@ -1169,7 +1185,7 @@
     if (!(await collect({ withOptions: false })).length) return false;
     const next = nextButton();
     if (!next || isFinalSubmit(next) || SUBMIT_TEXT.test(btnText(next)) || errorsOnPage().length || accountPage() || (visibleChallenge() && !captchaBoxOnForm())) return false;
-    if ((plan || []).some((st) => st.filled === false)) return false;
+    if (failedRequired(plan)) return false;
     return Object.values(REG).every((f) => !f.required || fieldFilled(f));
   }
   const stepNow = () => text(document.querySelector("[data-automation-id='progressBarActiveStep'], [aria-current='step']"));
