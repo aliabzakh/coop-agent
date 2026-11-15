@@ -568,6 +568,7 @@ def test_choose_keeps_the_year():
     assert choose("Spring 2030", ["Spring 2027", "Spring 2028", "Fall 2028"]) is None
     assert choose("April 2030", ["April 2030", "May 2030"]) == "April 2030"
     assert choose("Summer 2027", ["Summer 2027 (May-Aug)", "Fall 2027"]) == "Summer 2027 (May-Aug)"
+    assert choose("University of Waterloo", ["Academy of Art University", "Arizona State University"]) is None
 
 
 def test_greenhouse_wording_and_entries():

@@ -23,6 +23,9 @@ def _n(s):
     return re.sub(r"\s+", " ", re.sub(r"[^a-z0-9+#' ]", " ", str(s).lower())).strip()
 
 
+FILLER = {"of", "the", "and", "a", "an", "in", "at", "for", "to", "on", "or", "university", "college", "school", "institute", "inc", "i", "am", "my"}
+
+
 def choose(value, options):
     """Pick the option that means `value`. Returns the exact option text or None."""
     if not options:
@@ -45,9 +48,13 @@ def choose(value, options):
     for o in opts:
         if _n(o).startswith(v) or (len(_n(o)) > 3 and _n(o) in v) or (len(v) > 3 and v in _n(o)):
             return o
-    vw = set(v.split())
+    # word overlap: only words that say something, covering most of them ("University of Waterloo"
+    # is not "Academy of Art University")
+    vw = set(v.split()) - FILLER
+    if not vw:
+        return None
     best = max(opts, key=lambda o: len(vw & set(_n(o).split())), default=None)
-    if best and len(vw & set(_n(best).split())) >= max(1, len(vw) // 2):
+    if best and len(vw & set(_n(best).split())) / len(vw) >= 0.6:
         return best
     return None
 
