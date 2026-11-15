@@ -160,7 +160,8 @@ def rules(p):
         (L(r"\b(resume|résumé|cv)\b") , lambda f, j: "__RESUME__" if f["type"] == "file" else ("__RESUME_TEXT__" if f["type"] == "textarea" else None)),
         (L(r"(sms|text message|whatsapp|marketing|newsletter|talent (community|network)|job alerts|future (job )?opportunit)"),
          lambda f, j: yn(p["consent"]["marketing_or_sms_opt_in"])),
-        (L(r"privacy|certify|acknowledge|attest|i agree|do you agree|\bterms (of|and|&)|consent|accurate and complete|true and (correct|complete)|code of conduct|california residents"), ack),
+        (L(r"privacy|certify|acknowledge|attest|i agree|do you agree|\bterms (of|and|&)|consent|accurate and complete|true and (correct|complete)|code of conduct|california residents"
+           r"|^i hereby|authori[sz]e .{0,40}\b(to )?(contact|obtain|verify)|release .{0,40}liabilit"), ack),
         (L(r"preferred (first )?name|nickname"), lambda f, j: p["name"]["preferred"]),
         (L(r"^(legal )?first[ _-]?name|given name|^first\b"), lambda f, j: p["name"]["first"]),
         (L(r"last[ _-]?name|surname|family name"), lambda f, j: p["name"]["last"]),
@@ -200,14 +201,16 @@ def rules(p):
         (L(r"^country"), lambda f, j: choose("canada", f.get("options")) or loc["country"]),
         # "Will you require sponsorship?" first; then "Are you authorized to work ... (without sponsorship)?",
         # which must be answered from `authorized`, not from `needs_sponsorship`.
-        (L(r"\b(requir|need)\w*\b.{0,60}(sponsor|visa)|sponsorship (now|in the future)|future.{0,30}sponsor"), sponsor),
+        (L(r"\b(requir|need)\w*\b.{0,60}(sponsor|visa)|sponsorship (now|in the future)|future.{0,30}sponsor"
+           r"|(file|commence|submit)\b.{0,40}\b(petition|immigration (case|status|benefit))|employment.?based immigration"), sponsor),
         (L(r"authori[sz]ed to work|legally (eligible|permitted|able|allowed) to work|right to work|eligible to work|work eligib|(have|hold) (legal )?work authori[sz]ation|authori[sz]ation to work"), auth),
         (L(r"sponsor|visa|immigration (support|assistance)|work permit|work authori[sz]ation status"), sponsor),
         # before the education rules: "...limits one or more of your major life activities, including ... learning"
         (L(r"disabilit"), lambda f, j: p["eeo"]["disability"]),
         (L(r"(year|level) of study|academic (year|standing)|class standing|current (year|level)|year in school"), year_of_study),
         (L(r"high school diploma|\bged\b"), lambda f, j: "Yes"),            # in university, so yes
-        (L(r"(?<!under)graduat|completion date|degree (end|completion)|expected (end|finish)"), grad_value),
+        (L(r"(?<!under)graduat|completion date|degree (end|completion)|expected (end|finish)"
+           r"|(year|when)\b.{0,30}\b(complete|finish|earn|receive)\b.{0,25}\b(undergrad|degree|bachelor|studies)"), grad_value),
         # "What degree level are you currently pursuing?" asks for the degree, not yes/no
         (L(r"(what|which) (level of )?degree|degree (level|type)|level of degree"), education_level),
         (L(r"currently (enrolled|a student|attending|pursuing)|are you a (current )?student|enrolled in an? (accredited )?(undergraduate|bachelor|degree)"),
@@ -229,12 +232,18 @@ def rules(p):
         (L(r"start date|available to start|earliest.*start|when can you start"), lambda f, j: "2027-05-04" if f["type"] == "date" else wt["start_date"]),
         (L(r"end date|internship end|available until"), lambda f, j: "2027-08-28" if f["type"] == "date" else wt["end_date"]),
         (L(r"duration|how long|length of (the )?internship|how many (weeks|months)"), lambda f, j: wt["duration"]),
+        # "The hourly pay rate for this role is $22. Are you okay with this pay rate?"
+        (L(r"(okay|ok|comfortable|fine|agree|good) with (this|the) (hourly )?(pay|rate|salary|compensation|wage)|pay rate.{0,60}(acceptable|okay)"),
+         lambda f, j: "Yes"),
+        # "What type of opportunity are you looking for?" -> the internship / co-op option
+        (L(r"(type|kind)s? of (opportunit|role|position|employment|job)|employment type|position type"),
+         lambda f, j: (choose("internship", f.get("options")) or choose("intern", f.get("options")) or choose("co-op", f.get("options"))) if f.get("options") else None),
         (L(r"salary|compensation|pay expectation|desired (pay|rate)"), lambda f, j: pref["salary_expectation"] if f["type"] in ("text", "textarea") else None),
         (L(r"more than one language|bilingual|multilingual"),
          lambda f, j: yn(sum("fluent" in x.lower() for x in p.get("spoken_languages", [])) > 1)),
         (L(r"(spoken )?languages? (do you )?speak|spoken languages"), lambda f, j: ", ".join(p.get("spoken_languages", []))),
         (L(r"were you referred|referred by an employee|employee referral\?"), lambda f, j: "No"),
-        (L(r"referr(er|ed by)|referral name|who referred"), lambda f, j: None),
+        (L(r"referr(er|ed by)|referral name|who referred"), lambda f, j: "N/A" if f.get("required") and f["type"] in ("text", "textarea") else None),
         (L(r"how did you (first )?(hear|find|learn|discover|come across)|where did you (first )?(hear|find|see|learn)|source of (application|referral)|^source"), hear),
         (L(r"gender|sex\b"), lambda f, j: p["eeo"]["gender"]),
         (L(r"hispanic|latin"), lambda f, j: p["eeo"]["hispanic_latino"]),
