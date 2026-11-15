@@ -120,6 +120,9 @@ claude:
     workday: 3
   look_tries_fix: true    # false = a look only records the problem; true = it also tries a fix (same call, same cost)
   written_answers: false  # true = Claude writes open-ended answers ("Why us?") while filling; false = they wait for you
+  factual_answers: true   # true = questions no rule covers that have a factual answer (a choice, a date, a yes/no) are answered by
+                          #   Claude from your profile and résumé only, one call per form; what isn't there still waits for you
+
   self_answer: false      # true = Claude also works through the question bank in the background every 15 min
 
 support:

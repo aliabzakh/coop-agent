@@ -321,10 +321,22 @@ def profile_for(variant=None):
     return p
 
 
-def build_plan(fields, job, page_text="", variant=None, use_llm=None):
+OPEN_ENDED = re.compile(r"\bwhy\b|describe|tell us|explain|elaborate|share (a|an|your|with)|what (excites|interests|motivates|draws|inspires)|favou?rite|"
+                        r"cover letter|anything else|additional information|in your own words|walk us through|how would you|what makes you|"
+                        r"a time (when|you)|project you|proud", re.I)
+
+
+def open_ended(f):
+    """A question you answer in your own words: those stay with you unless claude.written_answers is on."""
+    return f["type"] == "textarea" or bool(OPEN_ENDED.search(f.get("label") or ""))
+
+
+def build_plan(fields, job, page_text="", variant=None, use_llm=None, support=False):
     """use_llm: may Claude write answers no rule covers? Default: targets.yaml -> claude.written_answers.
     Without it those questions are left for you (Needs you, or the Support page)."""
     p = profile_for(variant)
+    if use_llm is False:
+        support = True          # an explicit "no Claude" (Support's button, tests): not even factual answers
     use_llm = claude_settings()["written_answers"] if use_llm is None else use_llm
     table = rules(p)
     fixed = [(re.compile(k, re.I), v) for k, v in (p.get("fixed_answers") or {}).items()]
@@ -407,13 +419,20 @@ def build_plan(fields, job, page_text="", variant=None, use_llm=None):
             if s.get("value") == gh and not re.search(r"github", f["label"], re.I) and not f.get("required"):
                 s.update(action="ask", value=None, source="left blank: the form has its own GitHub field")
 
-    if todo and use_llm and llm.available():
-        try:
-            plan += model_answers(todo, job, page_text, p)
-        except Exception as e:
-            plan += [{"key": f["key"], "action": "ask", "source": f"model error: {e!r}"[:200]} for f in todo]
-    else:
-        plan += [{"key": f["key"], "action": "ask", "source": "needs you: no rule or saved answer"} for f in todo]
+    # Claude answers what no rule covers: everything when it may write (claude.written_answers), else
+    # only questions with a factual answer (claude.factual_answers); open-ended ones wait for you.
+    facts = claude_settings().get("factual_answers", True) if use_llm is False and not support else False
+    ask_q = todo
+    if todo and (use_llm or facts) and llm.available():
+        mine = [f for f in todo if f.get("required") or f["type"] not in ("text", "textarea")]
+        mine = mine if use_llm else [f for f in mine if not open_ended(f)]
+        ask_q = [f for f in todo if f not in mine]
+        if mine:
+            try:
+                plan += model_answers(mine, job, page_text, p, written=bool(use_llm))
+            except Exception as e:
+                plan += [{"key": f["key"], "action": "ask", "source": f"model error: {e!r}"[:200]} for f in mine]
+    plan += [{"key": f["key"], "action": "ask", "source": "needs you: no rule or saved answer"} for f in ask_q]
 
     # optional fields we couldn't answer are simply left blank
     by_key = {f["key"]: f for f in fields}
@@ -439,7 +458,7 @@ RECORD_RULE = (
     "dates of citizenship): those still need the candidate.\n")
 
 
-def model_answers(fields, job, page_text, p):
+def model_answers(fields, job, page_text, p, written=True):
     spec = [{"key": f["key"], "question": f["label"], "type": f["type"], "required": bool(f.get("required")),
              "options": f.get("options") or None} for f in fields]
     system = (
@@ -447,11 +466,13 @@ def model_answers(fields, job, page_text, p):
         "1. Use only facts in the PROFILE and RÉSUMÉ. Never invent experience, numbers, dates, grades, "
         "skills, people or preferences.\n"
         "2. If a question asks for a fact about the candidate that is not given, return {\"ask\": true}.\n"
-        + RECORD_RULE +
-        "3. Open-ended questions (why this company, describe a project, what interests you) may be written "
-        "in the candidate's voice, 50-140 words, plain and specific, built only from given facts and the job "
-        "description. No clichés, no exaggeration.\n"
-        "4. For questions with options, value must be copied exactly from the options.\n"
+        + RECORD_RULE
+        + ("3. Open-ended questions (why this company, describe a project, what interests you) may be written "
+           "in the candidate's voice, 50-140 words, plain and specific, built only from given facts and the job "
+           "description. No clichés, no exaggeration.\n" if written else
+           "3. Do not write answers in the candidate's own words: an open-ended question (why, describe, explain) "
+           "returns {\"ask\": true}. Answer only what the profile and résumé settle (a choice, yes/no, a date, a name, a number).\n")
+        + "4. For questions with options, value must be copied exactly from the options.\n"
         "5. Optional questions that don't matter: return {\"skip\": true}.\n\n"
         # profile + résumé sit in the system prompt so they're cached from one form to the next
         f"PROFILE (YAML):\n{yaml.safe_dump({k: v for k, v in p.items() if k != 'fixed_answers'}, sort_keys=False)}\n"
