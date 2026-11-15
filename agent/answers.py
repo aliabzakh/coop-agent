@@ -206,6 +206,7 @@ def rules(p):
         (L(r"(phone|tel\w*) ext|^\W*ext(ension)?\W*$"), lambda f, j: None),      # not "...(including transfer, amendment, extension)" in a sponsorship question      # you have no extension: leave it empty
         (L(r"phone|mobile|cell"), lambda f, j: c["phone"]),
         (L(r"linkedin"), lambda f, j: c["linkedin"]),
+        (L(r"^(what is )?(your )?current (job )?(title|role|position)\b"), lambda f, j: f"{e['major']} Student" if f["type"] in ("text", "textarea") else None),
         # "Current company" / "What is your current/most recent employer?": the first job in your work history
         (L(r"^(current|most recent|present) (company|employer)|^(what|who|name of)\b.{0,25}(current|most recent)\s*(/\s*(most recent|current))?\s*(employer|company)\b"),
          lambda f, j: (p.get("experience") or [{}])[0].get("company")),
@@ -231,6 +232,8 @@ def rules(p):
         (L(r"^\W*((home|current|your) )?(state|province|region|territory)( or (province|state|territory|region)| ?/ ?(province|region|state|territory))?( of residence)?\W*$|^(which|what) (state|province)"), lambda f, j: choose(loc["province"], f.get("options")) or loc["province"]),
         (L(r"citizenship|citizen of|nationality"), citizenship),
         (L(r"^country"), lambda f, j: choose("canada", f.get("options")) or loc["country"]),
+        # "Will you require CPT / OPT authorization from your school?" (before the sponsorship rules, which it would match): that's for F-1 students in the US
+        (L(r"^(?!.*(sponsor|visa|h-?1b)).*\b(cpt|opt)\b"), lambda f, j: "No"),     # a sponsorship question that lists "F-1/OPT/CPT" as examples stays one
         # "Will you require sponsorship?" first; then "Are you authorized to work ... (without sponsorship)?",
         # which must be answered from `authorized`, not from `needs_sponsorship`.
         (L(r"\b(requir|need)\w*\b.{0,60}(sponsor|visa)|sponsorship (now|in the future)|future.{0,30}sponsor"
@@ -242,8 +245,6 @@ def rules(p):
         # "Please describe any need for a reasonable accommodation": none
         (L(r"reasonable accommodation|accommodations? (during|for) (the|this) (hiring|interview|application)"),
          lambda f, j: "None needed" if f["type"] in ("text", "textarea") else (choose("no", f.get("options")) if f.get("options") else None)),
-        # "Will you require CPT / OPT authorization from your school?": that's for F-1 students in the US
-        (L(r"\b(cpt|opt)\b"), lambda f, j: "No"),
         # before the education rules: "...limits one or more of your major life activities, including ... learning"
         (L(r"disabilit"), lambda f, j: p["eeo"]["disability"]),
         (L(r"(year|level) of study|academic (year|standing)|class standing|current (year|level)|year in school"), year_of_study),
@@ -457,9 +458,11 @@ def build_plan(fields, job, page_text="", variant=None, use_llm=None, support=Fa
                 continue
         if not re.search(r"^(if (you )?(selected |chose |answered )?[\"']?other|please specify|other \(please specify\)|if other)", f["label"], re.I):
             continue
-        if st and re.search(r"hear|find|learn|source|job board", prev["label"], re.I) and re.search(r"\bother\b", str(st.get("value")), re.I):
-            plan.append({"key": f["key"], "action": "fill", "value": "Online internship list (GitHub)", "source": "profile"})
-            todo.remove(f)
+        if st and re.search(r"hear|find|learn|source|job board", prev["label"], re.I):
+            other = re.search(r"\bother\b", str(st.get("value")), re.I)
+            if other or f["type"] in ("text", "textarea"):
+                plan.append({"key": f["key"], "action": "fill", "value": "Online internship list (GitHub)" if other else "N/A", "source": "profile"})
+                todo.remove(f)
 
     # GitHub stands in for "website / portfolio" only when the form has no GitHub field of its own;
     # otherwise an optional website field is left blank instead of repeating the same link.

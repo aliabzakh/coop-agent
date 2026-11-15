@@ -585,6 +585,8 @@ def test_greenhouse_wording_and_entries():
         L = [("Do you currently have legal US work authorization?", "select", ["Yes", "No"], None, "No"),
              ("Are you currently enrolled in an accredited university, or recent graduate as of May 2026?", "select", ["Yes", "No"], None, "Yes"),
              ("Will you require CPT Authorization from your school to work as an intern?", "select", ["Yes", "No"], None, "No"),
+             ("Will you require CPT (Curricular Practical Training) work authorization from your school?", "select", ["Yes", "No"], None, "No"),
+             ("Will you now or in the future require visa sponsorship? (EX: current F-1/OPT/CPT student, H-1B)", "select", ["Yes", "No"], None, "Yes"),
              ("This is an onsite position at our State College office. Are you able to relocate?", "select", ["Yes", "No"], None, "Yes"),
              ("Are you projected to graduate between May 2026 and December 2029?", "select", ["Yes", "No"], None, "No"),
              ("What year did you complete your undergrad? (If no degree, please write N/A)", "select", ["2029", "2030"], None, "2030"),
