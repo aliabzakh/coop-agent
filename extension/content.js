@@ -87,6 +87,13 @@
     if (by) { const t = by.split(/\s+/).map((id) => text(root.getElementById?.(id) || document.getElementById(id))).join(" "); if (t) return t; }
     if (el.id) { const l = root.querySelector(`label[for="${CSS.escape(el.id)}"]`); if (l && text(l)) return text(l); }
     const wrap = el.closest("label"); if (wrap && text(wrap) && el.type !== "radio") return text(wrap);
+    // a label right before the box's own wrapper (Ashby's Education History: "School", "Start Date"),
+    // before the label of the whole question further up
+    for (let a = el, n = 0; a && n < 3; a = a.parentElement, n++) {
+      const prev = a.previousElementSibling;
+      if (prev && prev.tagName === "LABEL" && text(prev) && !prev.querySelector("input, select, textarea")) return text(prev);
+      if (prev) break;
+    }
     const c = containerOf(el);
     if (c) {
       const l = [...c.querySelectorAll("legend, label, [class*='label' i], [class*='title' i], h3, h4")].find((x) => !x.querySelector("input, select, textarea") && text(x));
@@ -320,8 +327,8 @@
     return "";
   }
   // The field's own stable name (Workday: "workExperience-4--jobTitle"); random ids are left out.
-  const hintOf = (el) => [el.id, el.name, el.getAttribute("data-automation-id")]
-    .filter((x) => x && !/^[a-z0-9]{4,6}$|^input-\d+$|^[0-9a-f-]{20,}$/i.test(x)).join(" ").slice(0, 160);
+  const hintOf = (el) => [el.id || el.name ? "" : el.parentElement?.closest("[id]")?.id, el.id, el.name, el.getAttribute("data-automation-id")]
+    .filter((x) => x && !/^[a-z0-9]{4,6}$|^input-\d+$|^[0-9a-f-]{20,}$|^(root|app|__next|main)$/i.test(x)).join(" ").slice(0, 160);
 
   async function collect({ withOptions = true } = {}) {
     REG = {};
@@ -339,7 +346,8 @@
       let label = labelFor(el);
       if (isBtn && (!cleanLabel(label) || /utilityMenu|languageSelector/i.test((el.getAttribute("data-automation-id") || "") + el.id))) continue;
       // "From" + month / year / day boxes: say which part this one is
-      const part = (/dateSection(Month|Day|Year)/i.exec((el.getAttribute("data-automation-id") || "") + " " + el.id) || /^(month|day|year)$/i.exec((el.getAttribute("aria-label") || "").trim()) || [])[1];
+      const part = (/dateSection(Month|Day|Year)/i.exec((el.getAttribute("data-automation-id") || "") + " " + el.id) || /^(month|day|year)$/i.exec((el.getAttribute("aria-label") || "").trim())
+        || (el.tagName === "SELECT" && /^(month|day|year)\b/i.exec(text(el.options[0]))) || [])[1];
       if (part && !new RegExp(part, "i").test(label)) label = `${label} ${part[0].toUpperCase()}${part.slice(1).toLowerCase()}`.trim();
       const where = { hint: hintOf(el) || undefined, section: sectionOf(el) || undefined };
       if (el.type === "radio" || (el.type === "checkbox" && el.name && rootOf(el).querySelectorAll(`input[type=checkbox][name="${CSS.escape(el.name)}"]`).length > 1)) {

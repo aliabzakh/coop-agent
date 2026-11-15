@@ -81,7 +81,7 @@ def _kind(f):
         return "edu"
     if re.search(r"work.?(experience|history)|employment|jobhistory", hint, re.I) or WORK.search(sec):
         return "work"
-    if re.search(r"\beducation|educationhistory|school", hint, re.I) or EDU.search(sec):
+    if re.search(r"\beducation|education_?history|school", hint, re.I) or EDU.search(sec):
         return "edu"
     return None
 
