@@ -625,6 +625,11 @@
   }
   // "Thank you for your interest in X" is also how many job descriptions end: the words only count
   // once the form is gone (a real confirmation replaces it).
+  // A posting taken down: "Job not found" (Ashby), Greenhouse's redirect to the board with ?error=true,
+  // "no longer accepting applications". Nothing to fill, and nothing for you to do either.
+  const CLOSED = /job (was )?not found|(job|position|posting|role|requisition|page) (you('re| are) looking for )?(is |has been |was )?(no longer (available|open|active|accepting)|closed|filled|expired|removed|not found)|no longer (accepting|taking) applications|(this|the) (job|position|posting|role) (has )?(closed|expired)|not accepting applications/i;
+  const postingClosed = () => deepAll("input:not([type=hidden]), textarea, select").filter((e) => visible(e) && !isTrap(e) && !isGhost(e) && e.type !== "search").length < 2
+    && (CLOSED.test(pageText().slice(0, 4000)) || (/[?&]error=true\b/.test(location.search) && /greenhouse/.test(location.hostname)));
   const confirmed = () => /confirmation|thank/i.test(location.pathname)
     || (CONFIRM.test(pageText()) && deepAll("input:not([type=hidden]), textarea, select").filter((e) => visible(e) && !isTrap(e) && !isGhost(e)).length < 3);
 
@@ -1233,6 +1238,7 @@
     while (!verdict) {
       if (orphaned) return;
       if (confirmed()) return done("applied", "confirmation shown", ctx.plan);
+      if (first && postingClosed()) return done("skipped", "posting closed: " + (pageText().match(CLOSED)?.[0] || "the site took it down"), ctx.plan);
       // Signing in, making an account and emailed codes are done by rule, never by Claude.
       const step = await accountStep(job, ctx).catch((e) => ({ needs_you: "the account step failed: " + String(e.message || e).slice(0, 120), wall: "signin", account: true }));
       if (step && step.needs_you) { verdict = { status: "needs_you", reason: step.needs_you, wall: step.wall, account: step.account }; break; }
@@ -1434,5 +1440,5 @@
   });
 
   // test hook
-  window.__caTest = { confirmed: () => confirmed(), valueOf, sitePreset, remember, accountPage, accountStep, codeBoxes, pickPrompt, pickListbox, promptPills, canAdvance, advance, ensureEntries, fieldFilled, sectionOf, run, captchaBoxOnForm, submitButton, nextButton, errorsOnPage, readyByRules, pageState, isTrap, visibleChallenge, captchaSolved, signinWall, onInterstitial, fit, deepAll, collect, apply: (s, j, n) => apply(s, j, n), best, REG: () => REG, snapshot, doAction, NAV: () => NAV, fillByRules };
+  window.__caTest = { postingClosed: () => postingClosed(), confirmed: () => confirmed(), valueOf, sitePreset, remember, accountPage, accountStep, codeBoxes, pickPrompt, pickListbox, promptPills, canAdvance, advance, ensureEntries, fieldFilled, sectionOf, run, captchaBoxOnForm, submitButton, nextButton, errorsOnPage, readyByRules, pageState, isTrap, visibleChallenge, captchaSolved, signinWall, onInterstitial, fit, deepAll, collect, apply: (s, j, n) => apply(s, j, n), best, REG: () => REG, snapshot, doAction, NAV: () => NAV, fillByRules };
 })();

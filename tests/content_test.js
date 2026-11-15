@@ -33,4 +33,9 @@ w.eval(fs.readFileSync(ROOT+'/extension/content.js','utf8'));
   // "Thank you for your interest" at the end of a job description is no confirmation while the form is there
   if(w.__caTest.confirmed()){ console.error('FAIL: job-description thanks read as a confirmation'); process.exit(1); }
   console.log('ok: a thank-you line beside the form is not a confirmation');
+  if(w.__caTest.postingClosed()){ console.error('FAIL: an open form read as a closed posting'); process.exit(1); }
+  const gone=new JSDOM('<h1>Job not found</h1><p>The job you requested was not found.</p><a href="/x">View all open positions</a>',{runScripts:'outside-only'});
+  gone.window.__caNoLayout=true; gone.window.CSS=w.CSS; gone.window.chrome=w.chrome; gone.window.eval(fs.readFileSync(ROOT+'/extension/content.js','utf8'));
+  if(!gone.window.__caTest.postingClosed()){ console.error('FAIL: "Job not found" not read as a closed posting'); process.exit(1); }
+  console.log('ok: a taken-down posting is recognised');
 })();
