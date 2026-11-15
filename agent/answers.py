@@ -44,7 +44,8 @@ def choose(value, options):
         if _n(o) == v:
             return o
     if v in ("yes", "no"):
-        return next((o for o in opts if _n(o).split(" ")[0] in (v, v + ",")), None)
+        return next((o for o in opts if _n(o).split(" ")[0] in (v, v + ",")), None) or \
+            (next((o for o in opts if re.match(r"(never|none|not (applicable|currently)|n a$|i (do not|don.?t) (have|hold))", _n(o))), None) if v == "no" else None)
     for o in opts:
         if _n(o).startswith(v) or (len(_n(o)) > 3 and _n(o) in v) or (len(v) > 3 and v in _n(o)):
             return o
@@ -206,7 +207,7 @@ def rules(p):
         (L(r"phone|mobile|cell"), lambda f, j: c["phone"]),
         (L(r"linkedin"), lambda f, j: c["linkedin"]),
         # "Current company" / "What is your current/most recent employer?": the first job in your work history
-        (L(r"^(current|most recent|present) (company|employer)|(current|most recent)\s*(/\s*(most recent|current))?\s*(employer|company)\b"),
+        (L(r"^(current|most recent|present) (company|employer)|^(what|who|name of)\b.{0,25}(current|most recent)\s*(/\s*(most recent|current))?\s*(employer|company)\b"),
          lambda f, j: (p.get("experience") or [{}])[0].get("company")),
         (L(r"github"), lambda f, j: c["github"]),
         (L(r"website|portfolio|personal (site|url)|other (link|url)|^url"), lambda f, j: c.get("website") or c["github"]),
@@ -236,6 +237,11 @@ def rules(p):
            r"|(file|commence|submit)\b.{0,40}\b(petition|immigration (case|status|benefit))|employment.?based immigration"), sponsor),
         (L(r"authori[sz]ed to work|legally (eligible|permitted|able|allowed) to work|right to work|eligible to work|work eligib|(have|hold)\b.{0,20}\bwork authori[sz]ation|authori[sz]ation to work"), auth),
         (L(r"sponsor|visa|immigration (support|assistance)|work permit|work authori[sz]ation status"), sponsor),
+        # "This is an 8-month co-op term. Are you able to commit to the full 8-month duration?" Your terms are 4 months.
+        (L(r"\b(8|eight|12|twelve)[- ]?month|full[- ]year (co-?op|internship)"), lambda f, j: "No" if re.search(r"\b(able|commit|available|can you)\b", f["label"], re.I) else None),
+        # "Please describe any need for a reasonable accommodation": none
+        (L(r"reasonable accommodation|accommodations? (during|for) (the|this) (hiring|interview|application)"),
+         lambda f, j: "None needed" if f["type"] in ("text", "textarea") else (choose("no", f.get("options")) if f.get("options") else None)),
         # "Will you require CPT / OPT authorization from your school?": that's for F-1 students in the US
         (L(r"\b(cpt|opt)\b"), lambda f, j: "No"),
         # before the education rules: "...limits one or more of your major life activities, including ... learning"
@@ -404,6 +410,10 @@ def build_plan(fields, job, page_text="", variant=None, use_llm=None, support=Fa
                 and not any(x is not f and x.get("type") == "file" and re.search(r"resume|cv", x.get("label") or "", re.I) for x in fields) \
                 and not any(s.get("value") == "__RESUME__" for s in plan):   # only the first one; the next is usually the cover letter
             step = _finish(f, "__RESUME__", "profile: generic file field")
+        # ...and a required second one on a Greenhouse board (Resume/CV, then Cover Letter) is the cover letter
+        elif step is None and f["type"] == "file" and f.get("required") and re.fullmatch(r"(attach|upload|(choose|select) (a )?file|attach(ment)?s?)\W*", label, re.I) \
+                and any(s.get("value") == "__RESUME__" for s in plan) and not any(s.get("value") == "__COVER__" for s in plan):
+            step = _finish(f, "__COVER__", "profile: second file slot (cover letter)")
         if step:
             plan.append(step)
         else:
