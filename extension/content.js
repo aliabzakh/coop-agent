@@ -461,7 +461,10 @@
       for (let i = 0; i < 8 && !pick; i++) {
         await sleep(400);
         const opts = listOptions(el);
-        pick = pickIn(opts) || (opts.length === 1 ? opts[0] : null);
+        // a lone result counts only if it shares a word that says something ("Waterloo, ON, Canada" for
+        // "Waterloo, Ontario, Canada"; never "University of Washington" for "University of Waterloo")
+        const lone = opts.length === 1 && norm(String(value)).split(" ").some((w) => w.length > 2 && !FILLER.has(w) && norm(text(opts[0])).split(" ").includes(w));
+        pick = pickIn(opts) || (lone ? opts[0] : null);
       }
     }
     if (!pick) { el.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true })); return false; }
@@ -497,6 +500,16 @@
     return !!el.value.trim();
   }
 
+  // A dropdown answer, then the plan's other spellings ("Other" when your school isn't in a US-only list)
+  async function comboWithAlts(el, step) {
+    for (const v of [step.value, ...(step.alts || [])]) {
+      if (v == null || v === "") continue;
+      if (await selectCombo(el, v)) return true;
+      typeQuiet(el, "");
+    }
+    return false;
+  }
+
   async function upload(el, job, kind, name) {
     if (kind === "resume" && job.variant) kind = "resume_" + job.variant;     // Support: the résumé you picked
     const r = await send({ type: "file", job_id: job.id, kind });
@@ -521,7 +534,7 @@
       case "fill":
         if (f.type === "prompt") return pickPrompt(el, [step.value, ...(step.alts || [])]);
         if (f.type === "listbox") return pickListbox(el, step.value);
-        if (f.type === "combobox") return selectCombo(el, step.value);
+        if (f.type === "combobox") return comboWithAlts(el, step);
         if (suggests(el)) return typeahead(el, fit(el, step.value));
         setNative(el, fit(el, step.value));
         return true;
@@ -541,7 +554,7 @@
           return ok;
         }
         if (f.type === "buttons") { const b = best(f.els, step.value, text); if (b && !btnOn(b)) { realClick(b); await sleep(250); } return !!b; }
-        if (f.type === "combobox") return selectCombo(el, step.value);
+        if (f.type === "combobox") return comboWithAlts(el, step);
         return false;
       case "check":
         if (el.checked !== !!step.value) el.click();
