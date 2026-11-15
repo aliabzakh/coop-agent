@@ -164,11 +164,19 @@
     const root = (lb && document.getElementById(lb)) || document;
     return deepAll("[role='option'], .select__option, [id*='-option-']", root).filter((o) => visible(o) && !inPills(o));
   }
+  // Older react-selects open on a mousedown; Greenhouse's newer boards only on a full press (pointer
+  // events and the click), checked live: a lone synthetic mousedown or ArrowDown leaves them shut.
   async function openCombo(el) {
     el.focus();
     const ctl = el.closest(".select__control, [class*='control' i]") || el;
-    ctl.dispatchEvent(new MouseEvent("mousedown", { bubbles: true }));
+    ctl.dispatchEvent(new MouseEvent("mousedown", { bubbles: true, cancelable: true, button: 0, view: window }));
     el.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowDown", code: "ArrowDown", keyCode: 40, bubbles: true }));
+    await sleep(150);
+    if (el.getAttribute("aria-expanded") === "false") {
+      for (const t of ["pointerdown", "mousedown", "pointerup", "mouseup", "click"])
+        ctl.dispatchEvent(new (t.startsWith("pointer") && window.PointerEvent ? PointerEvent : MouseEvent)(t, { bubbles: true, cancelable: true, button: 0, view: window, pointerType: "mouse", isPrimary: true }));
+      await sleep(150);
+    }
   }
 
   // ------------------------------------------------------------------ Workday-style widgets
@@ -399,10 +407,13 @@
   }
   function mark(f, color) { const el = f.els[0]?.closest(".select__control") || f.els[0]; if (el?.style) el.style.outline = `2px solid ${color}`; }
 
+  const DECLINE_OPT = /decline|not (wish|want) to|prefer not|don.?t wish|choose not|rather not|not to (answer|disclose|self)/i;
   async function selectCombo(el, value) {
     await openCombo(el);
     await sleep(250);
-    let pick = best(listOptions(el), value, text);
+    const pickIn = (opts) => (/^decline$/i.test(String(value)) ? opts.find((o) => DECLINE_OPT.test(text(o))) : null) || best(opts, value, text);
+    let pick = pickIn(listOptions(el));
+    if (!pick && /^decline$/i.test(String(value))) { el.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true })); return false; }
     if (!pick) {      // a typeahead: type like a person would (no blur, which closes the list) and wait for the suggestions
       el.focus();
       if (el.tagName === "INPUT") typeQuiet(el, String(value)); else setNative(el, value);
@@ -410,7 +421,7 @@
       for (let i = 0; i < 8 && !pick; i++) {
         await sleep(400);
         const opts = listOptions(el);
-        pick = best(opts, value, text) || (opts.length === 1 ? opts[0] : null);
+        pick = pickIn(opts) || (opts.length === 1 ? opts[0] : null);
       }
     }
     if (!pick) { el.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true })); return false; }
