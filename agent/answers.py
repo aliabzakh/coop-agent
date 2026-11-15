@@ -31,6 +31,10 @@ def choose(value, options):
     if not v:                       # blank matches nothing (it used to match the first option)
         return None
     opts = [o for o in options if _n(o) and not re.match(r"^(select|choose|please select|--)", _n(o))]
+    # A year in the answer must be in the option too: "Spring 2030" is never "Spring 2028".
+    years = set(re.findall(r"\b(?:19|20)\d\d\b", v))
+    if years:
+        opts = [o for o in opts if years <= set(re.findall(r"\b(?:19|20)\d\d\b", _n(o))) or not re.search(r"\b(?:19|20)\d\d\b", _n(o)) and len(v.split()) > 2]
     if v == "decline":
         return next((o for o in opts if DECLINE.search(o)), None)
     for o in opts:

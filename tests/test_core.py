@@ -564,6 +564,12 @@ def test_support_fill_and_2031():
     assert not any("\\" in b for e in ents for b in e["bullets"])    # no LaTeX left in what you paste
 
 
+def test_choose_keeps_the_year():
+    assert choose("Spring 2030", ["Spring 2027", "Spring 2028", "Fall 2028"]) is None
+    assert choose("April 2030", ["April 2030", "May 2030"]) == "April 2030"
+    assert choose("Summer 2027", ["Summer 2027 (May-Aug)", "Fall 2027"]) == "Summer 2027 (May-Aug)"
+
+
 def test_greenhouse_wording_and_entries():
     from agent import llm
     real = llm.available
