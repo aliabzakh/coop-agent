@@ -248,6 +248,9 @@ def rules(p):
            r"|(year|when)\b.{0,30}\b(complete|finish|earn|receive)\b.{0,25}\b(undergrad|degree|bachelor|studies)"), grad_value),
         # "What degree level are you currently pursuing?" asks for the degree, not yes/no
         (L(r"(what|which) (level of )?degree|degree (level|type)|level of degree"), education_level),
+        # "Which campus event or career fair did you attend? (Select 'Not applicable' if none)"
+        (L(r"career fair|campus event|info(rmation)? session|recruiting event"),
+         lambda f, j: (choose("not applicable", f.get("options")) or choose("none", f.get("options")) or choose("n/a", f.get("options"))) if f.get("options") else None),
         # the school's name, not a yes/no question that mentions one ("...our State College office. Are you able to relocate?")
         (L(r"^(?!(.*[.?!]\s+)?(are|do|can|will|would|have|did|is) you\b).*(school|university|college|institution)"), lambda f, j: choose(e["school"], f.get("options")) or e["school"]),
         (L(r"discipline|\bmajor\b|field of study|program of study|area of study|concentration"),
@@ -424,11 +427,16 @@ def build_plan(fields, job, page_text="", variant=None, use_llm=None, support=Fa
     order = [f["key"] for f in fields]
     planned = {s["key"]: s for s in plan}
     for f in list(todo):
-        if not re.search(r"^(if (you )?(selected |chose |answered )?[\"']?other|please specify|other \(please specify\)|if other)", f["label"], re.I):
-            continue
         i = order.index(f["key"])
         prev = next((by_key[k] for k in reversed(order[:i]) if by_key[k]["type"] != "file"), None)
         st = prev and planned.get(prev["key"])
+        # "If yes, please state their name..." right after a question answered No: nothing to add
+        if re.search(r"^\W*if (yes|so)\b", f["label"], re.I) and f["type"] in ("text", "textarea") and st and _n(st.get("value")) in ("no", "false", "none"):
+            plan.append({"key": f["key"], "action": "fill", "value": "N/A", "source": "profile: follows a No"})
+            todo.remove(f)
+            continue
+        if not re.search(r"^(if (you )?(selected |chose |answered )?[\"']?other|please specify|other \(please specify\)|if other)", f["label"], re.I):
+            continue
         if st and re.search(r"hear|find|learn|source|job board", prev["label"], re.I) and re.search(r"\bother\b", str(st.get("value")), re.I):
             plan.append({"key": f["key"], "action": "fill", "value": "Online internship list (GitHub)", "source": "profile"})
             todo.remove(f)
