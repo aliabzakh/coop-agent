@@ -184,7 +184,7 @@ def rules(p):
         (L(r"(sms|text message|whatsapp|marketing|newsletter|talent (community|network)|job alerts|future (job )?opportunit)"),
          lambda f, j: yn(p["consent"]["marketing_or_sms_opt_in"])),
         (L(r"privacy|certify|acknowledge|attest|i agree|do you agree|\bterms (of|and|&)|consent|accurate and complete|true and (correct|complete)|code of conduct|california residents"
-           r"|^i hereby|authori[sz]e .{0,40}\b(to )?(contact|obtain|verify)|release .{0,40}liabilit"), ack),
+           r"|^i hereby|^i (confirm|understand)\b|authori[sz]e .{0,40}\b(to )?(contact|obtain|verify)|release .{0,40}liabilit"), ack),
         (L(r"preferred (first )?name|nickname"), lambda f, j: p["name"]["preferred"]),
         (L(r"^(legal )?first[ _-]?name|given name|^first\b"), lambda f, j: p["name"]["first"]),
         (L(r"last[ _-]?name|surname|family name"), lambda f, j: p["name"]["last"]),
@@ -412,6 +412,19 @@ def build_plan(fields, job, page_text="", variant=None, use_llm=None, support=Fa
                 s["alts"] = ["Job Board", "Job Boards", "Other", "Online", "Internet", "Website"]
             elif re.search(PHONE_CC, f["label"], re.I):
                 s["alts"] = ["Canada (+1)", "Canada", "+1"]
+
+    # "If you selected other, please specify" right after a how-did-you-hear question we answered "Other"
+    order = [f["key"] for f in fields]
+    planned = {s["key"]: s for s in plan}
+    for f in list(todo):
+        if not re.search(r"^(if (you )?(selected |chose |answered )?[\"']?other|please specify|other \(please specify\)|if other)", f["label"], re.I):
+            continue
+        i = order.index(f["key"])
+        prev = next((by_key[k] for k in reversed(order[:i]) if by_key[k]["type"] != "file"), None)
+        st = prev and planned.get(prev["key"])
+        if st and re.search(r"hear|find|learn|source|job board", prev["label"], re.I) and re.search(r"\bother\b", str(st.get("value")), re.I):
+            plan.append({"key": f["key"], "action": "fill", "value": "Online internship list (GitHub)", "source": "profile"})
+            todo.remove(f)
 
     # GitHub stands in for "website / portfolio" only when the form has no GitHub field of its own;
     # otherwise an optional website field is left blank instead of repeating the same link.
