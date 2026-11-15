@@ -174,6 +174,9 @@ def rules(p):
         (L(r"(phone|tel\w*) ext|\bextension\b"), lambda f, j: None),      # you have no extension: leave it empty
         (L(r"phone|mobile|cell"), lambda f, j: c["phone"]),
         (L(r"linkedin"), lambda f, j: c["linkedin"]),
+        # "Current company" / "What is your current/most recent employer?": the first job in your work history
+        (L(r"^(current|most recent|present) (company|employer)|(current|most recent)\s*(/\s*(most recent|current))?\s*(employer|company)\b"),
+         lambda f, j: (p.get("experience") or [{}])[0].get("company")),
         (L(r"github"), lambda f, j: c["github"]),
         (L(r"website|portfolio|personal (site|url)|other (link|url)|^url"), lambda f, j: c.get("website") or c["github"]),
         (L(r"twitter|\bx\b handle|instagram|facebook"), lambda f, j: None),
@@ -249,6 +252,8 @@ def _finish(field, value, source):
     if value in ("__RESUME__", "__COVER__"):
         return {"key": field["key"], "action": "upload", "value": value, "source": source}
     if value is None or value == "":
+        return None
+    if t == "file":                # a file slot only ever takes a file (a portfolio link is no upload)
         return None
     # "listbox" is a button that opens a list (Workday's dropdowns); "prompt" is a search box that
     # offers matches as you type (Workday's school / source pickers): its options aren't known up front.
