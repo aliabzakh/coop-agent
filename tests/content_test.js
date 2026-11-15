@@ -41,6 +41,8 @@ w.eval(fs.readFileSync(ROOT+'/extension/content.js','utf8'));
   if(w.__caTest.best(['Academy of Art University','Arizona State University'],'University of Waterloo')){ console.error('FAIL: a school picked on "University of"'); process.exit(1); }
   if(w.__caTest.best(['Academy of Art University','University of Waterloo'],'University of Waterloo')!=='University of Waterloo'){ console.error('FAIL: the right school not picked'); process.exit(1); }
   console.log('ok: "University of Waterloo" is never "Academy of Art University"');
+  if(!fields.some(f=>f.type==='checkbox'&&f.label==='Are you open to relocating to Los Angeles?')){ console.error('FAIL: a tick-box group read as its first option', fields.filter(f=>f.type==='checkbox').map(f=>f.label)); process.exit(1); }
+  console.log('ok: a tick-box group is labelled by its question, not "Yes"');
   const sb=w.__caTest.submitButton(); if(!sb||sb.id==='topapply'){ console.error('FAIL: the page-top "Apply" taken for Submit', sb&&sb.outerHTML); process.exit(1); }
   console.log('ok: Submit is the form\'s own button, not the "Apply" at the top');
 })();

@@ -340,7 +340,9 @@
         const gk = el.type + ":" + (el.name || label);
         if (!groups[gk]) {
           const c = containerOf(el.closest("fieldset") || el);
-          const q = el.closest("fieldset")?.querySelector("legend") || [...(c?.querySelectorAll("legend, label, [class*='label' i], [class*='title' i]") || [])].find((x) => !x.querySelector("input"));
+          // the question, not the first option's own label ("Yes"): skip labels that belong to a tick box or radio
+          const isOptionLabel = (x) => { const t = x.htmlFor && rootOf(el).getElementById?.(x.htmlFor); return !!t && ["radio", "checkbox"].includes(t.type); };
+          const q = el.closest("fieldset")?.querySelector("legend") || [...(c?.querySelectorAll("legend, label, [class*='label' i], [class*='title' i]") || [])].find((x) => !x.querySelector("input") && !isOptionLabel(x) && !x.closest("label")?.querySelector("input"));
           groups[gk] = { key: "ca" + i++, type: el.type, label: cleanLabel(text(q) || label), required: isRequired(el, text(q) || label), options: [], els: [], ...where };
           fields.push(groups[gk]);
         }
