@@ -192,7 +192,7 @@ def rules(p):
         (L(r"(sms|text message|whatsapp|marketing|newsletter|talent (community|network)|job alerts|future (job )?opportunit)"),
          lambda f, j: yn(p["consent"]["marketing_or_sms_opt_in"])),
         (L(r"privacy|certify|acknowledge|attest|i agree|do you agree|\bterms (of|and|&)|consent|accurate and complete|true and (correct|complete)|code of conduct|california residents"
-           r"|^i hereby|^i (confirm|understand)\b|authori[sz]e .{0,40}\b(to )?(contact|obtain|verify)|release .{0,40}liabilit"), ack),
+           r"|^i hereby|^i (confirm|understand)\b|e-?verify|authori[sz]e .{0,40}\b(to )?(contact|obtain|verify)|release .{0,40}liabilit"), ack),
         (L(r"preferred (first )?name|nickname"), lambda f, j: p["name"]["preferred"]),
         (L(r"^(legal )?first[ _-]?name|given name|^first\b"), lambda f, j: p["name"]["first"]),
         (L(r"last[ _-]?name|surname|family name"), lambda f, j: p["name"]["last"]),
@@ -433,6 +433,13 @@ def build_plan(fields, job, page_text="", variant=None, use_llm=None, support=Fa
             elif re.search(PHONE_CC, f["label"], re.I):
                 s["alts"] = ["Canada (+1)", "Canada", "+1"]
 
+    # A required list with a single real option ("Type: Home"): that option is the only answer there is
+    for f in list(todo):
+        real = [o for o in f.get("options") or [] if _n(o) and not re.match(r"^(select|choose|please select|--)", _n(o))]
+        if f.get("required") and f["type"] in ("select", "listbox", "combobox") and len(real) == 1:
+            plan.append({"key": f["key"], "action": "select", "value": real[0], "source": "the only option"})
+            todo.remove(f)
+
     # "If you selected other, please specify" right after a how-did-you-hear question we answered "Other"
     order = [f["key"] for f in fields]
     planned = {s["key"]: s for s in plan}
@@ -441,10 +448,13 @@ def build_plan(fields, job, page_text="", variant=None, use_llm=None, support=Fa
         prev = next((by_key[k] for k in reversed(order[:i]) if by_key[k]["type"] != "file"), None)
         st = prev and planned.get(prev["key"])
         # "If yes, please state their name..." right after a question answered No: nothing to add
-        if re.search(r"^\W*if (yes|so)\b", f["label"], re.I) and f["type"] in ("text", "textarea") and st and _n(st.get("value")) in ("no", "false", "none"):
-            plan.append({"key": f["key"], "action": "fill", "value": "N/A", "source": "profile: follows a No"})
-            todo.remove(f)
-            continue
+        if re.search(r"^\W*if (yes|so)\b", f["label"], re.I) and st and _n(st.get("value")) in ("no", "false", "none"):
+            na = "N/A" if f["type"] in ("text", "textarea") else next((o for o in f.get("options") or [] if re.match(r"^(n ?a|not applicable|none)$", _n(o))), None)
+            if na:
+                plan.append(_finish(f, na, "profile: follows a No") if f["type"] not in ("text", "textarea") else
+                            {"key": f["key"], "action": "fill", "value": na, "source": "profile: follows a No"})
+                todo.remove(f)
+                continue
         if not re.search(r"^(if (you )?(selected |chose |answered )?[\"']?other|please specify|other \(please specify\)|if other)", f["label"], re.I):
             continue
         if st and re.search(r"hear|find|learn|source|job board", prev["label"], re.I) and re.search(r"\bother\b", str(st.get("value")), re.I):
