@@ -259,7 +259,8 @@ def rules(p):
         (L(r"career fair|campus event|info(rmation)? session|recruiting event"),
          lambda f, j: (choose("not applicable", f.get("options")) or choose("none", f.get("options")) or choose("n/a", f.get("options"))) if f.get("options") else None),
         # the school's name, not a yes/no question that mentions one ("...our State College office. Are you able to relocate?")
-        (L(r"^(?!(.*[.?!]\s+)?(are|do|can|will|would|have|did|is) you\b).*(school|university|college|institution)"), lambda f, j: choose(e["school"], f.get("options")) or e["school"]),
+        (L(r"^(?!(.*[.?!]\s+)?(are|do|can|will|would|have|did|is) you\b).*(school|university|college|institution)"), lambda f, j: choose(e["school"], f.get("options"))
+         or (choose("other", f.get("options")) if f.get("options") else None) or e["school"]),     # a US-only list: "Other", then the name below
         (L(r"discipline|\bmajor\b|field of study|program of study|area of study|concentration"),
          lambda f, j: choose(e["major"], f.get("options")) or choose("computer science", f.get("options")) or e["major"]),
         (L(r"(highest|level of) (level of )?(education|degree)|degree status|education level"), education_level),
@@ -458,6 +459,20 @@ def build_plan(fields, job, page_text="", variant=None, use_llm=None, support=Fa
                 continue
         if not re.search(r"^(if (you )?(selected |chose |answered )?[\"']?other|please specify|other \(please specify\)|if other)", f["label"], re.I):
             continue
+        # "Other" picked on a list that didn't have your answer (a US-only list of colleges): your answer goes here
+        if prev and st and re.fullmatch(r"other\W*", _n(st.get("value")) or "") and f["type"] in ("text", "textarea"):
+            free = None
+            for rx, fn in table:
+                if rx.search(prev["label"]):
+                    try:
+                        free = fn({**prev, "options": [], "type": "text"}, job)
+                    except Exception:
+                        free = None
+                    break
+            if free and not re.fullmatch(r"other\W*", _n(free)):
+                plan.append({"key": f["key"], "action": "fill", "value": str(free), "source": "profile: the answer the list lacked"})
+                todo.remove(f)
+                continue
         # the source question may sit a field or two before it ("How did you hear?", a consent box, then this)
         src = next((by_key[k] for k in reversed(order[max(0, i - 3):i]) if re.search(r"hear|find|learn|source|job board", by_key[k]["label"], re.I)), None)
         if src:
