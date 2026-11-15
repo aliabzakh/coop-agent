@@ -137,7 +137,8 @@ def wait_for_link(since, site_host, timeout=25):
     svc = _service()
     if not svc:
         return None
-    q = 'newer_than:1d (verify OR verification OR activate OR confirm OR "your account" OR welcome OR registration)'
+    days = max(1, int((time.time() - since) // 86400) + 1)     # an account made days ago and never confirmed
+    q = f'newer_than:{days}d (verify OR verification OR activate OR confirm OR "your account" OR welcome OR registration)'
     end = time.time() + timeout
     while time.time() < end:
         found = []

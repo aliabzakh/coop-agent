@@ -946,6 +946,7 @@
     if (kind === "create") a.creates++; else a.signins++;
     await save();
     const since = Math.floor(Date.now() / 1000) - 15;
+    const verifyBefore = ACCT_VERIFY.test(pageText().slice(0, 3000));   // a page that already talked about verifying says nothing new
     await jitter(400, 900);
     realClick(btn);
     for (let i = 0; i < 16; i++) {                                    // what did the site say?
@@ -953,7 +954,14 @@
       const gone = !pwFields().length;
       const msg = acctMessages();
       if (kind === "create" && ACCT_EXISTS.test(msg)) { a.exists = true; a.last = "the email already has an account"; await save(); return "moved"; }   // try signing in next
-      if (ACCT_VERIFY.test(msg) || (gone && formFields() < 3 && ACCT_VERIFY.test(pageText().slice(0, 3000)))) return verifyAccount(job, ctx, since);
+      // Workday goes back to its sign-in form with "verify your account from the email we sent": the
+      // password box is still there, so the notice counts wherever it shows.
+      if (ACCT_VERIFY.test(msg) || (i >= 1 && !verifyBefore && ACCT_VERIFY.test(pageText().slice(0, 3000)))
+        || (gone && formFields() < 3 && ACCT_VERIFY.test(pageText().slice(0, 3000)))) return verifyAccount(job, ctx, since);
+      if (kind === "signin" && !gone && i >= 1 && /verif|activat|confirm (your )?(e-?mail|account)/i.test(msg) && !a.reverified) {
+        a.reverified = true;          // made earlier, never confirmed: the link is still in Gmail
+        return verifyAccount(job, ctx, since - 3 * 86400);
+      }
       if (!gone && i >= 2 && ACCT_BAD.test(msg)) {
         a.last = msg.slice(0, 120);
         if (kind === "signin") {
