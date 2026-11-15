@@ -407,7 +407,7 @@
   }
   function mark(f, color) { const el = f.els[0]?.closest(".select__control") || f.els[0]; if (el?.style) el.style.outline = `2px solid ${color}`; }
 
-  const DECLINE_OPT = /decline|not (wish|want) to|prefer not|don.?t wish|choose not|rather not|not to (answer|disclose|self)/i;
+  const DECLINE_OPT = /decline|not (wish|want) to|prefer not|don.?t wish|choose not|rather not|not to (answer|disclose|self)|not (declared|disclosed|specified)|undeclared/i;
   async function selectCombo(el, value) {
     await openCombo(el);
     await sleep(250);
@@ -1432,7 +1432,9 @@
       // one run per page: a page that finishes loading right after a hand-back would otherwise start twice
       if (Date.now() - (window.__caRunAt || 0) < 5000) return reply({ started: false });
       window.__caRunAt = Date.now();
-      run(msg.job, msg.mode, msg.ctx || {}); reply({ started: true });
+      // A crash in the filler used to leave the job "running" until the worker's 20-minute timeout.
+      run(msg.job, msg.mode, msg.ctx || {}).catch((e) => { if (!orphaned) park("needs_you", "the filler hit an error: " + String(e?.message || e).slice(0, 160), []); });
+      reply({ started: true });
     }
     if (msg.type === "after_submit") { afterSubmit(msg.job, [], Math.floor(Date.now() / 1000) - 120, msg.waitMs || 45e3); reply({}); }
     if (msg.type === "status") { overlay(msg.text); reply({}); }
