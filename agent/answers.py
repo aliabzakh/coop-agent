@@ -15,7 +15,7 @@ from .score import countries
 
 # A phone country-code box: "Country Code", "Country / Territory Phone Code" (Workday), "Dialing code"...
 PHONE_CC = r"country(\s*/\s*(territory|region))? (phone )?code|phone (country )?code|phone country|dial(ling)? code"
-DECLINE = re.compile(r"decline|not (wish|want) to|prefer not|don.?t wish|choose not|rather not|not to (answer|disclose|self)|no answer", re.I)
+DECLINE = re.compile(r"decline|not (wish|want) to|prefer not|don.?t wish|choose not|rather not|not to (answer|disclose|self)|no answer|not (declared|disclosed|specified)|undeclared", re.I)
 
 
 # ---------------------------------------------------------------- option matching
@@ -191,7 +191,7 @@ def rules(p):
         (L(r"e-?mail"), lambda f, j: c["email"]),
         (L(r"phone (type|device)|device type"), lambda f, j: choose("mobile", f.get("options")) or "Mobile"),
         (L(PHONE_CC), lambda f, j: choose("canada", f.get("options")) or "+1"),
-        (L(r"(phone|tel\w*) ext|\bextension\b"), lambda f, j: None),      # you have no extension: leave it empty
+        (L(r"(phone|tel\w*) ext|^\W*ext(ension)?\W*$"), lambda f, j: None),      # not "...(including transfer, amendment, extension)" in a sponsorship question      # you have no extension: leave it empty
         (L(r"phone|mobile|cell"), lambda f, j: c["phone"]),
         (L(r"linkedin"), lambda f, j: c["linkedin"]),
         # "Current company" / "What is your current/most recent employer?": the first job in your work history
@@ -215,6 +215,7 @@ def rules(p):
         (L(r"current (location|city)|^location|where are you (currently )?(located|based)|where do you (currently )?(reside|live)|city.*(state|province|country)"),
          lambda f, j: f"{loc['city']}, {loc['province']}, {loc['country']}"),
         (L(r"^city"), lambda f, j: loc["city"]),
+        (L(r"(state|province) (that |where |in which )?you (permanently |currently )?(reside|live)"), lambda f, j: loc["province"]),
         (L(r"^\W*((home|current|your) )?(state|province|region|territory)( or (province|state|territory|region)| ?/ ?(province|region|state|territory))?( of residence)?\W*$|^(which|what) (state|province)"), lambda f, j: choose(loc["province"], f.get("options")) or loc["province"]),
         (L(r"citizenship|citizen of|nationality"), citizenship),
         (L(r"^country"), lambda f, j: choose("canada", f.get("options")) or loc["country"]),
@@ -258,6 +259,8 @@ def rules(p):
          lambda f, j: choose("summer 2027", f.get("options")) or choose("summer", f.get("options")) or f"{wt['next_term']} ({wt['start_date']} - {wt['end_date']})"),
         (L(r"start date(?! (month|year|day)\b)|available to start|availability to start|earliest.*start|when can you start"), lambda f, j: "2027-05-04" if f["type"] == "date" else wt["start_date"]),
         (L(r"end date(?! (month|year|day)\b)|internship end|available until"), lambda f, j: "2027-08-28" if f["type"] == "date" else wt["end_date"]),
+        # "Are you available to work up to 29 hours/week from May 17, 2027 to August 13th, 2027?": inside your work term
+        (L(r"\bavailab\w*\b.{0,80}\b(may|june|july|aug\w*|summer)\b.{0,30}\b2027\b"), lambda f, j: "Yes" if "Summer 2027" in wt["next_term"] else None),
         (L(r"duration|how long|length of (the )?internship|how many (weeks|months)"), lambda f, j: wt["duration"]),
         # "The hourly pay rate for this role is $22. Are you okay with this pay rate?"
         (L(r"(okay|ok|comfortable|fine|agree|good) with (this|the) (hourly )?(pay|rate|salary|compensation|wage)|pay rate.{0,60}(acceptable|okay)"),
@@ -271,7 +274,7 @@ def rules(p):
         (L(r"(spoken )?languages? (do you )?speak|spoken languages"), lambda f, j: ", ".join(p.get("spoken_languages", []))),
         (L(r"were you referred|referred by an employee|employee referral\?"), lambda f, j: "No"),
         (L(r"referr(er|ed by)|referral name|who referred"), lambda f, j: "N/A" if f.get("required") and f["type"] in ("text", "textarea") else None),
-        (L(r"how did you (first )?(hear|find|learn|discover|come across)|where did you (first )?(hear|find|see|learn)|source of (application|referral)|^source"), hear),
+        (L(r"how did you (first )?(hear|find|learn|discover|come across)|where did you (first )?(hear|find|see|learn)|source of (application|referral)|^source|which job board|job board (brought|did you)"), hear),
         (L(r"gender|sex\b"), lambda f, j: p["eeo"]["gender"]),
         (L(r"hispanic|latin"), lambda f, j: p["eeo"]["hispanic_latino"]),
         (L(r"race|ethnic"), lambda f, j: p["eeo"]["race_ethnicity"]),
