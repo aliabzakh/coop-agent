@@ -243,7 +243,7 @@ def rules(p):
         (L(r"(what|which) (level of )?degree|degree (level|type)|level of degree"), education_level),
         # the school's name, not a yes/no question that mentions one ("...our State College office. Are you able to relocate?")
         (L(r"^(?!(.*[.?!]\s+)?(are|do|can|will|would|have|did|is) you\b).*(school|university|college|institution)"), lambda f, j: choose(e["school"], f.get("options")) or e["school"]),
-        (L(r"discipline|major|field of study|program of study|area of study|concentration"),
+        (L(r"discipline|\bmajor\b|field of study|program of study|area of study|concentration"),
          lambda f, j: choose(e["major"], f.get("options")) or choose("computer science", f.get("options")) or e["major"]),
         (L(r"(highest|level of) (level of )?(education|degree)|degree status|education level"), education_level),
         (L(r"degree"), lambda f, j: choose("bachelor", f.get("options")) or e["degree"] if f.get("options") else e["degree"]),
