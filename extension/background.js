@@ -101,6 +101,15 @@ async function tick() {
   }
   const s = await api("/api/status", { tries: 1 }).catch(() => null);
   if (!s) { await setState({ nextAt: Date.now() + 45e3 }); return activity("Local server not reachable — is `python -m agent serve` running?"); }
+  // The extension's files changed on disk (a fix was made): reload between jobs so the fix is used.
+  // The version it was loaded with is noted the first time it hears from the server after a (re)load.
+  const { extLoaded } = await chrome.storage.local.get({ extLoaded: "" });
+  if (s.ext_version && !extLoaded) await chrome.storage.local.set({ extLoaded: s.ext_version });
+  else if (s.ext_version && extLoaded !== s.ext_version && !Object.values(st.parked).some((p) => p.reopen || p.resumeRequested)) {
+    await chrome.storage.local.set({ extLoaded: "" });
+    activity("Reloading to pick up a fix");
+    return chrome.runtime.reload();
+  }
   const handedBack = Object.entries(st.parked).filter(([, p]) => p.resumeRequested).sort((a, b) => a[1].resumeRequested - b[1].resumeRequested)[0];
   if (handedBack) return resumeParked(+handedBack[0], s);
   if (s.waterlooworks === "daily" && Date.now() - ((await cfg()).wwLast || 0) > 20 * 3600e3) importWaterlooWorks().catch(() => {});
@@ -691,6 +700,7 @@ chrome.alarms.onAlarm.addListener((a) => a.name === "tick" && tick());
 // banner back and are watched for your Submit again.
 chrome.runtime.onInstalled.addListener(async ({ reason }) => {
   syncSupport();
+  await chrome.storage.local.set({ extLoaded: "" });      // noted again on the next tick
   if (reason !== "update") return;      // "update" also covers reloading the unpacked extension
   const st = await getState();
   for (const id of Object.keys(st.parked)) {

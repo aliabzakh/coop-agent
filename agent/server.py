@@ -57,7 +57,17 @@ def status():
             "keep_tabs": bool(nav.get("keep_tabs", False)), "schedule": t.get("schedule") or {},
             "support": {"claude_project": (t.get("support") or {}).get("claude_project", ""), "variant": resume_variant(),
                         "upload_name": tailor.upload_name()},
-            "waterlooworks": str((t.get("sources") or {}).get("waterlooworks", "manual")).lower()}
+            "waterlooworks": str((t.get("sources") or {}).get("waterlooworks", "manual")).lower(),
+            "ext_version": _ext_version()}
+
+
+def _ext_version():
+    """Changes whenever a file of the extension changes (a fix from the nightly fixer, an update):
+    the extension reloads itself between jobs when it sees a new one."""
+    ext = ROOT / "extension"
+    import hashlib       # not hash(): that changes every time the server starts
+    sig = "|".join(f"{f.name}:{f.stat().st_mtime_ns}:{f.stat().st_size}" for f in sorted(ext.iterdir()) if f.is_file())
+    return hashlib.sha1(sig.encode()).hexdigest()[:12]
 
 
 @app.get("/api/next", dependencies=[Depends(auth)])
