@@ -104,6 +104,23 @@
     const r = el.getBoundingClientRect();    // parked off-screen or shrunk to nothing, but still "visible"
     return r.right < 0 || r.bottom + scrollY < 0 || r.left > 20000 || (r.width <= 2 && r.height <= 2);
   }
+  // A box people never see or type in that a site keeps only for its own checks: Greenhouse puts an
+  // invisible "requiredInput" (aria-hidden, tabindex -1, opacity 0) under every dropdown, and it used
+  // to be read as a second copy of the question and filled with the answer as text.
+  function isGhost(el) {
+    if (el.tagName !== "INPUT" || ["radio", "checkbox", "file"].includes(el.type)) return false;
+    if (/requiredInput/i.test(el.className || "")) return true;
+    if (el.tabIndex >= 0 || isCombo(el)) return false;
+    return el.getAttribute("aria-hidden") === "true" || (!window.__caNoLayout && parseFloat(getComputedStyle(el).opacity) === 0);
+  }
+  // A Yes / No pair of buttons (Ashby) answering one question; Ashby keeps a hidden tick box beside them.
+  const YESNO = /^(yes|no)$/i;
+  const btnOn = (b) => b.getAttribute("aria-pressed") === "true" || b.getAttribute("aria-checked") === "true" || b.getAttribute("aria-selected") === "true"
+    || /(^|[\s_-])(selected|active|checked|pressed)([\s_-]|$)/i.test(b.className || "");
+  function yesNoPair(box) {
+    const btns = [...box.querySelectorAll(":scope > button, :scope > [role='button']")].filter((b) => YESNO.test(text(b)));
+    return btns.length === 2 && !box.querySelector("input:not([type=hidden]):not([type=checkbox]), textarea, select") ? btns : null;
+  }
   function isRequired(el, label) {
     return el.required || el.getAttribute("aria-required") === "true" || /[*✱]/.test(label) ||
       !!containerOf(el)?.querySelector("[class*='required' i], abbr[title*='required' i]");
@@ -127,7 +144,9 @@
     const SHOWN = ".select__single-value, [class*='singleValue' i], [class*='single-value' i], [class*='multiValue' i], [class*='multi-value' i], [data-automation-id='selectedItem'], [data-automation-id='promptOption']";
     for (const c of [el.closest(".select__control, [data-automation-id*='multiselect' i]"), el.closest("[class*='control' i]"),
       el.closest("[class*='container' i]:not([class*='input-container' i])"), containerOf(el)]) {
-      const t = text(c?.querySelector(SHOWN));
+      // a wrapper around several dropdowns (Greenhouse's phone "+1" next to "Location (City)") says nothing about this one
+      if (!c || [...c.querySelectorAll("[role=combobox], .select__input")].filter((x) => x !== el).length) continue;
+      const t = text(c.querySelector(SHOWN));
       if (t) return t;
     }
     return "";
@@ -300,7 +319,9 @@
       if (!isBtn && SKIP_INPUT.test(el.type || "")) continue;
       if (el.closest("[data-ca-ignore], nav, header, footer")) continue;
       if (el.type !== "file" && !visible(el) && !(el.type === "radio" || el.type === "checkbox")) continue;
-      if (isTrap(el)) continue;
+      if (isTrap(el) || isGhost(el)) continue;
+      if (el.type === "checkbox" && el.parentElement && yesNoPair(el.parentElement)) continue;    // read as its Yes / No buttons below
+      if (el.type === "file" && /autofill|auto-fill/i.test(el.closest("[class*='autofill' i]") ? "autofill" : labelFor(el))) continue;   // Ashby's "Autofill from resume" re-renders the form and wipes what was typed
       let label = labelFor(el);
       if (isBtn && (!cleanLabel(label) || /utilityMenu|languageSelector/i.test((el.getAttribute("data-automation-id") || "") + el.id))) continue;
       // "From" + month / year / day boxes: say which part this one is
@@ -331,14 +352,16 @@
       if (f.type === "file" && !/resume|cv|cover/i.test(f.label) && /resume|\bcv\b|cover letter/i.test(f.section || "")) f.label = `${f.section}: ${f.label}`.slice(0, 120);
       fields.push(f);
     }
-    // yes/no button pairs (Ashby)
-    for (const c of document.querySelectorAll("[class*='question' i], [class*='field' i], fieldset")) {
-      const btns = [...c.querySelectorAll(":scope button, :scope [role='button']")].filter((b) => /^(yes|no)$/i.test(text(b)));
-      if (btns.length === 2 && !c.querySelector("input:not([type=hidden]), textarea, select") && !btns[0].dataset.caKey) {
-        const l = c.querySelector("label, [class*='title' i], [class*='label' i], legend");
-        btns.forEach((b) => (b.dataset.caKey = "ca" + i));
-        fields.push({ key: "ca" + i++, type: "buttons", label: cleanLabel(text(l)), required: /[*✱]/.test(text(l)), options: btns.map(text), els: btns });
-      }
+    // yes/no button pairs (Ashby): the buttons' own box, labelled by the question above it
+    const pairs = new Set([...document.querySelectorAll("button, [role='button']")].filter((b) => YESNO.test(text(b)) && visible(b)).map((b) => b.parentElement));
+    for (const box of pairs) {
+      const btns = box && yesNoPair(box);
+      if (!btns) continue;
+      const c = box.closest("[class*='fieldEntry' i], [class*='question' i], [class*='field' i], fieldset") || box.parentElement;
+      const l = [...c.querySelectorAll("label, legend, [class*='title' i], [class*='label' i], [class*='heading' i]")].find((x) => !box.contains(x) && text(x));
+      const label = text(l);
+      fields.push({ key: "ca" + i++, type: "buttons", label: cleanLabel(label), required: /[*✱]/.test(label) || /required/i.test(l?.className || "") || !!box.querySelector("[required]"),
+        options: btns.map(text), els: btns, section: sectionOf(box) || undefined });
     }
     for (const f of fields) REG[f.key] = f;
     return fields.filter((f) => f.label || f.type === "file").map(({ els, ...rest }) => rest);
@@ -439,7 +462,7 @@
           for (const w of want) { const r = best(f.els, w, optionLabel); if (r && !r.checked) { r.click(); ok = true; } else if (r) ok = true; }
           return ok;
         }
-        if (f.type === "buttons") { const b = best(f.els, step.value, text); b?.click(); return !!b; }
+        if (f.type === "buttons") { const b = best(f.els, step.value, text); if (b && !btnOn(b)) { realClick(b); await sleep(250); } return !!b; }
         if (f.type === "combobox") return selectCombo(el, step.value);
         return false;
       case "check":
@@ -664,7 +687,7 @@
       }
       if (type === "hidden" || type === "password") { if (type === "password" && visible(el)) add(el, { kind: "password", label: cleanLabel(labelFor(el)) }); continue; }
       if (type !== "file" && !visible(el) && !((type === "radio" || type === "checkbox") && visible(el.closest("label") || el.parentElement))) continue;
-      if (["INPUT", "TEXTAREA"].includes(tag) && !["radio", "checkbox"].includes(type) && isTrap(el)) continue;   // Claude never sees a honeypot
+      if (["INPUT", "TEXTAREA"].includes(tag) && !["radio", "checkbox"].includes(type) && (isTrap(el) || isGhost(el))) continue;   // Claude never sees a honeypot
       const err = el.getAttribute("aria-invalid") === "true" ? (text(containerOf(el)?.querySelector("[class*='error' i], [role=alert]")) || "invalid") : undefined;
       if (tag === "SELECT") {
         add(el, { kind: "select", label: cleanLabel(labelFor(el)), value: text(el.options[el.selectedIndex]) || "", required: isRequired(el, labelFor(el)) || undefined,
@@ -992,6 +1015,7 @@
   // Workday and others empty the <input type=file> once the upload lands and show the file's name beside it instead.
   const shownFile = (el) => (text(containerOf(el)).match(/[^\s*:]*[\w)-]\.(pdf|docx?)\b/i)?.[0] || "").trim();
   const fieldFilled = (f) => f.type === "listbox" ? !BLANK_PICK.test(text(f.els[0]).trim())
+    : f.type === "buttons" ? f.els.some(btnOn)
     : f.type === "prompt" ? promptPills(f.els[0]).length > 0
     : f.type === "file" ? hasFile(f.els[0])
     : f.els.some(hasValue);
@@ -1006,7 +1030,8 @@
       case "radio": { const r = f.els.find((e) => e.checked); return r ? cleanLabel(optionLabel(r)) : ""; }
       case "checkbox": return f.options ? f.els.filter((e) => e.checked).map((e) => cleanLabel(optionLabel(e))).join("; ") : el.checked ? "Yes" : "";
       case "combobox": return comboValue(el);
-      case "buttons": case "file": return "";
+      case "buttons": { const b = f.els.find(btnOn); return b ? text(b) : ""; }
+      case "file": return "";
       default: return (el.value || "").trim();
     }
   }
@@ -1185,8 +1210,20 @@
         await send({ type: "ctx", patch: { pageTurns: ctx.pageTurns, pageLabels: labels } });
         try {
           await ensureEntries(ctx);
-          const r = await fillByRules(job, ctx);
+          let r = await fillByRules(job, ctx);
           if (r.skip) return done("skipped", r.skip);
+          // Some forms re-render after a file lands or a pick is made and drop what was typed before
+          // (Ashby, Greenhouse): fill what the page cleared once more (each field is tried twice at most).
+          if ((r.plan || []).some((st) => st.filled === true)) {
+            await sleep(1500);
+            await collect({ withOptions: false });
+            const wiped = r.plan.filter((st) => st.filled === true && st.action !== "upload" && REG[st.key] && !fieldFilled(REG[st.key]));
+            if (wiped.length && !orphaned) {
+              status(`The page cleared ${wiped.length} answer${wiped.length === 1 ? "" : "s"}: filling again`);
+              const again = await fillByRules(job, ctx);
+              if (!again.skip && again.plan) r = { ...again, asks: r.asks };
+            }
+          }
           lastPlan = r.plan || [];
           ctx.plan = [...ctx.plan, ...lastPlan];
           ctx.asks += r.asks || 0;
