@@ -89,7 +89,26 @@ def rules(p):
             return "Canadian citizen; no sponsorship needed in Canada."
         return yn(a["needs_sponsorship"])
 
+    def grad_window(label):
+        """'graduate between May 2026 and December 2029?' / 'by June 2030' -> does your graduation fall in it?"""
+        mons = "jan feb mar apr may jun jul aug sep oct nov dec".split()
+        dates = [(int(y), (mons.index(m[:3].lower()) + 1) if m else (12 if k else 1))
+                 for k, (m, y) in enumerate(re.findall(r"\b(?:(jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*\.?,?\s+)?((?:19|20)\d\d)\b", label, re.I))]
+        mine = (int(e["graduation_year"]), mons.index(str(e["graduation_month"])[:3].lower()) + 1)
+        if len(dates) >= 2 and re.search(r"between|from .{0,20} (to|through|until)|-", label, re.I):
+            return dates[0] <= mine <= dates[1]
+        if len(dates) == 1 and re.search(r"\b(by|before|no later than)\b", label, re.I):
+            return mine <= (dates[0][0], dates[0][1] if re.search(r"(jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)", label, re.I) else 12)
+        if len(dates) == 1 and re.search(r"\b(after|no earlier than)\b", label, re.I):
+            return mine >= dates[0]
+        return None
+
     def grad_value(f, job):
+        opts = f.get("options") or []
+        if (not opts or (choose("yes", opts) and choose("no", opts))) and re.search(r"\b(are|will|do) you\b", f["label"], re.I):
+            inside = grad_window(f["label"])            # a yes/no question about a window of dates
+            if inside is not None:
+                return choose(yn(inside), opts) if opts else yn(inside)
         if f["type"] == "date":
             return f"{e['graduation_year']}-04-30"
         if re.search(r"high school", f["label"], re.I):
@@ -196,26 +215,29 @@ def rules(p):
         (L(r"current (location|city)|^location|where are you (currently )?(located|based)|where do you (currently )?(reside|live)|city.*(state|province|country)"),
          lambda f, j: f"{loc['city']}, {loc['province']}, {loc['country']}"),
         (L(r"^city"), lambda f, j: loc["city"]),
-        (L(r"\bstate\b|province|region"), lambda f, j: choose(loc["province"], f.get("options")) or loc["province"]),
+        (L(r"^\W*((home|current|your) )?(state|province|region|territory)( or (province|state|territory|region)| ?/ ?(province|region|state|territory))?( of residence)?\W*$|^(which|what) (state|province)"), lambda f, j: choose(loc["province"], f.get("options")) or loc["province"]),
         (L(r"citizenship|citizen of|nationality"), citizenship),
         (L(r"^country"), lambda f, j: choose("canada", f.get("options")) or loc["country"]),
         # "Will you require sponsorship?" first; then "Are you authorized to work ... (without sponsorship)?",
         # which must be answered from `authorized`, not from `needs_sponsorship`.
         (L(r"\b(requir|need)\w*\b.{0,60}(sponsor|visa)|sponsorship (now|in the future)|future.{0,30}sponsor"
            r"|(file|commence|submit)\b.{0,40}\b(petition|immigration (case|status|benefit))|employment.?based immigration"), sponsor),
-        (L(r"authori[sz]ed to work|legally (eligible|permitted|able|allowed) to work|right to work|eligible to work|work eligib|(have|hold) (legal )?work authori[sz]ation|authori[sz]ation to work"), auth),
+        (L(r"authori[sz]ed to work|legally (eligible|permitted|able|allowed) to work|right to work|eligible to work|work eligib|(have|hold)\b.{0,20}\bwork authori[sz]ation|authori[sz]ation to work"), auth),
         (L(r"sponsor|visa|immigration (support|assistance)|work permit|work authori[sz]ation status"), sponsor),
+        # "Will you require CPT / OPT authorization from your school?": that's for F-1 students in the US
+        (L(r"\b(cpt|opt)\b"), lambda f, j: "No"),
         # before the education rules: "...limits one or more of your major life activities, including ... learning"
         (L(r"disabilit"), lambda f, j: p["eeo"]["disability"]),
         (L(r"(year|level) of study|academic (year|standing)|class standing|current (year|level)|year in school"), year_of_study),
         (L(r"high school diploma|\bged\b"), lambda f, j: "Yes"),            # in university, so yes
+        (L(r"^(?!(what|which)\b).*(currently (enrolled|a student|attending|pursuing))|are you a (current )?student|enrolled in an? (accredited )?(undergraduate|bachelor|degree)"),
+         lambda f, j: yn(e["currently_enrolled"])),
         (L(r"(?<!under)graduat|completion date|degree (end|completion)|expected (end|finish)"
            r"|(year|when)\b.{0,30}\b(complete|finish|earn|receive)\b.{0,25}\b(undergrad|degree|bachelor|studies)"), grad_value),
         # "What degree level are you currently pursuing?" asks for the degree, not yes/no
         (L(r"(what|which) (level of )?degree|degree (level|type)|level of degree"), education_level),
-        (L(r"currently (enrolled|a student|attending|pursuing)|are you a (current )?student|enrolled in an? (accredited )?(undergraduate|bachelor|degree)"),
-         lambda f, j: yn(e["currently_enrolled"])),
-        (L(r"(school|university|college|institution)"), lambda f, j: choose(e["school"], f.get("options")) or e["school"]),
+        # the school's name, not a yes/no question that mentions one ("...our State College office. Are you able to relocate?")
+        (L(r"^(?!(.*[.?!]\s+)?(are|do|can|will|would|have|did|is) you\b).*(school|university|college|institution)"), lambda f, j: choose(e["school"], f.get("options")) or e["school"]),
         (L(r"discipline|major|field of study|program of study|area of study|concentration"),
          lambda f, j: choose(e["major"], f.get("options")) or choose("computer science", f.get("options")) or e["major"]),
         (L(r"(highest|level of) (level of )?(education|degree)|degree status|education level"), education_level),
@@ -223,14 +245,19 @@ def rules(p):
         (L(r"\bgpa\b|grade point"), lambda f, j: e.get("gpa") or None),
         (L(r"\b18\b|age of majority|legal age"), lambda f, j: None if p.get("over_18") is None else yn(p["over_18"])),
         (L(r"relocat"), lambda f, j: yn(pref["willing_to_relocate"])),
+        # "Can you work out of McLean, VA for the duration of the internship?"
+        (L(r"(can|able to|willing to) (you )?(work|be based|commute) (out of|from|in|at) (?!.{0,10}(united states|u\.?s\.?a?\b|canada|the country))"),
+         lambda f, j: yn(pref["willing_to_relocate"] and pref["onsite_ok"])),
+        (L(r"security clearance|clearance (status|level)"),
+         lambda f, j: (choose("none", f.get("options")) or choose("no", f.get("options")) or choose("not applicable", f.get("options"))) if f.get("options") else "None"),
         (L(r"on-?site|in[- ]office|in[- ]person|hybrid|commut|work from (the|our) office"), lambda f, j: yn(pref["onsite_ok"] and pref["hybrid_ok"])),
         (L(r"full[- ]time (internship|role|basis|schedule)|40 hours|5 days(/| a | per )week|entire duration"), lambda f, j: "Yes"),
         (L(r"prior (internship|co-?op)|previously completed an? (internship|co-?op)|(internship|co-?op) experience\?"),
          lambda f, j: "Yes"),   # Northwind Credit Union, summer 2025
         (L(r"(which|what) (term|season)|term.* (applying|available)|internship term|co-?op term|work term|(intern(ship)?|co-?op) season|season are you|internship dates|target (internship|start)"),
          lambda f, j: choose("summer 2027", f.get("options")) or choose("summer", f.get("options")) or f"{wt['next_term']} ({wt['start_date']} - {wt['end_date']})"),
-        (L(r"start date|available to start|earliest.*start|when can you start"), lambda f, j: "2027-05-04" if f["type"] == "date" else wt["start_date"]),
-        (L(r"end date|internship end|available until"), lambda f, j: "2027-08-28" if f["type"] == "date" else wt["end_date"]),
+        (L(r"start date(?! (month|year|day)\b)|available to start|availability to start|earliest.*start|when can you start"), lambda f, j: "2027-05-04" if f["type"] == "date" else wt["start_date"]),
+        (L(r"end date(?! (month|year|day)\b)|internship end|available until"), lambda f, j: "2027-08-28" if f["type"] == "date" else wt["end_date"]),
         (L(r"duration|how long|length of (the )?internship|how many (weeks|months)"), lambda f, j: wt["duration"]),
         # "The hourly pay rate for this role is $22. Are you okay with this pay rate?"
         (L(r"(okay|ok|comfortable|fine|agree|good) with (this|the) (hourly )?(pay|rate|salary|compensation|wage)|pay rate.{0,60}(acceptable|okay)"),

@@ -564,6 +564,29 @@ def test_support_fill_and_2031():
     assert not any("\\" in b for e in ents for b in e["bullets"])    # no LaTeX left in what you paste
 
 
+def test_greenhouse_wording_and_entries():
+    from agent import llm
+    real = llm.available
+    llm.available = lambda: False
+    try:
+        L = [("Do you currently have legal US work authorization?", "select", ["Yes", "No"], None, "No"),
+             ("Are you currently enrolled in an accredited university, or recent graduate as of May 2026?", "select", ["Yes", "No"], None, "Yes"),
+             ("Will you require CPT Authorization from your school to work as an intern?", "select", ["Yes", "No"], None, "No"),
+             ("This is an onsite position at our State College office. Are you able to relocate?", "select", ["Yes", "No"], None, "Yes"),
+             ("Are you projected to graduate between May 2026 and December 2029?", "select", ["Yes", "No"], None, "No"),
+             ("What year did you complete your undergrad? (If no degree, please write N/A)", "select", ["2029", "2030"], None, "2030"),
+             ("Province or Territory", "select", ["Alberta", "Ontario"], None, "Ontario"),
+             ("Start date year", "number", [], "start-year--0", "2026"),
+             ("End date year", "number", [], "end-year--0", "2030"),
+             ("Company name", "text", [], "company-name-0", "Northwind Credit Union")]
+        fields = [{"key": f"k{i}", "label": l, "type": t, "options": o, "required": True, "hint": h} for i, (l, t, o, h, _) in enumerate(L)]
+        got = {s["key"]: s.get("value") for s in build_plan(fields, {"id": "t", "title": "Intern", "company": "X", "locations": ["New York, NY"]}, use_llm=False)}
+        for i, (l, *_, want) in enumerate(L):
+            assert got.get(f"k{i}") == want, (l, got.get(f"k{i}"), want)
+    finally:
+        llm.available = real
+
+
 if __name__ == "__main__":
     for name, fn in list(globals().items()):
         if name.startswith("test_"):
