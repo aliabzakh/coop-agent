@@ -458,6 +458,10 @@ def build_plan(fields, job, page_text="", variant=None, use_llm=None, support=Fa
                 continue
         if not re.search(r"^(if (you )?(selected |chose |answered )?[\"']?other|please specify|other \(please specify\)|if other)", f["label"], re.I):
             continue
+        # the source question may sit a field or two before it ("How did you hear?", a consent box, then this)
+        src = next((by_key[k] for k in reversed(order[max(0, i - 3):i]) if re.search(r"hear|find|learn|source|job board", by_key[k]["label"], re.I)), None)
+        if src:
+            prev, st = src, planned.get(src["key"])
         if st and re.search(r"hear|find|learn|source|job board", prev["label"], re.I):
             other = re.search(r"\bother\b", str(st.get("value")), re.I)
             if other or f["type"] in ("text", "textarea"):
