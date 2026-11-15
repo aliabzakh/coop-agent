@@ -31,6 +31,7 @@ categories:
 title_exclude:                              # regex, case-insensitive
   - "\\bph\\.?d\\b"
   - "master'?s|\\bmba\\b|\\bms\\b"
+  - "(?<!under)\\bgrad(uate)? (student )?(intern|internship|co-?op)|post-?doc|doctoral"   # graduate-student roles (descriptions are checked too)
   - "senior|staff|principal|lead\\b"
   - "new grad|full[- ]?time"
   - "fall 202[67]|winter 202[67]|\\bwinter\\b|\\bfall (term|session|co-?op|intern)"

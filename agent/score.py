@@ -82,6 +82,28 @@ CITIZEN_ONLY = re.compile(
     r"(u\.?s\.? (citizen|person)s? (only|is required|are required|status (is )?required))|"
     r"(must be (a )?u\.?s\.? (citizen|person))|\bitar\b|active (security )?clearance|green card holders? only", re.I)   # \b: "military" (every EEO statement) holds "itar"
 DEGREE_ONLY = re.compile(r"(currently (enrolled|pursuing)( in)? an? (ph\.?d|master'?s|graduate)( degree)?( program)?)", re.I)
+# Master's / PhD-only postings, from their description. "PhD preferred" is not; any mention of a
+# bachelor's or undergraduates nearby means undergrads may apply.
+_GRAD = r"(ph\.?\s?d\.?|doctora\w*|master'?s|m\.?s\.?|msc|m\.?eng|graduate|post-?graduate)"
+GRAD_ONLY = re.compile(
+    rf"(pursuing|enrolled in|working (toward|towards)|candidates? for|completing|currently in)\s+(an?\s+|your\s+)?{_GRAD}(\s*(/|or|and)\s*{_GRAD})*\s+(degree|program|programme|student|studies)"
+    rf"|\b{_GRAD}(\s*(/|or|and)\s*{_GRAD})*\s+(students?|candidates?)\s+only"
+    rf"|\b(current|enrolled|seeking|looking for)\s+{_GRAD}(\s*(/|or|and)\s*{_GRAD})*\s+(level\s+)?students\b"
+    rf"|(open|available|limited|restricted)\s+(only\s+)?to\s+(current\s+)?{_GRAD}(\s*(/|or|and)\s*{_GRAD})*\s+(level\s+)?(students|candidates)"
+    rf"|\b{_GRAD}(\s*(/|or|and)\s*{_GRAD})*\s+(degree\s+)?(is\s+)?(required|must)"
+    rf"|(must|should)\s+be\s+(a\s+|currently\s+)?(enrolled\s+in\s+a\s+)?{_GRAD}(\s*(/|or)\s*{_GRAD})*\s+(student|candidate)",
+    re.I)
+UNDERGRAD_OK = re.compile(r"bachelor|undergrad|\bb\.?s\.?c?\b|\bb\.?eng|\bba\b|\bbs/ms\b|all (degree )?levels|any level|sophomore|junior|senior year", re.I)
+
+
+def grad_only(text):
+    """'Master's / PhD students only' (or the like) with no word that undergraduates may apply too."""
+    for m in GRAD_ONLY.finditer(text or ""):
+        if re.fullmatch(r"graduate", m.group(0).split()[-2] if len(m.group(0).split()) > 1 else "", re.I) and re.search(r"(new|recent)\s+graduate", text[max(0, m.start() - 12):m.end()], re.I):
+            continue          # "recent graduates" are not graduate students
+        if not UNDERGRAD_OK.search(text[max(0, m.start() - 250):m.end() + 250]):
+            return m.group(0)
+    return None
 
 
 LANGS = {
@@ -176,8 +198,8 @@ def page_blockers(text, job_countries):
     if "United States" in job_countries and CITIZEN_ONLY.search(text):
         return "requires US citizenship / US-person status"
     m = DEGREE_ONLY.search(text)
-    if m and not re.search(r"bachelor|undergrad", text[max(0, m.start() - 200):m.end() + 200], re.I):
-        return "graduate students only"
+    if (m and not re.search(r"bachelor|undergrad", text[max(0, m.start() - 200):m.end() + 200], re.I)) or grad_only(text):
+        return "Master's / PhD students only"
     return None
 
 
@@ -224,6 +246,8 @@ def evaluate(job, t):
     lang = language_blocker(f"{title}\n{job.get('jd') or ''}")
     if lang:
         return False, 0, [lang]
+    if grad_only(job.get("jd") or ""):
+        return False, 0, ["Master's / PhD students only"]
     cs = countries(job.get("locations"))
     allowed = set(t.get("countries", [])) | set(t.get("review_countries") or []) | {"Remote"}
     if cs and not (cs & allowed):

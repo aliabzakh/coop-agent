@@ -78,6 +78,12 @@ def test_filters():
     assert page_blockers("Candidates must be a U.S. citizen.", {"United States"})
     assert page_blockers("This role is subject to ITAR.", {"United States"})
     assert not page_blockers("We do not discriminate on the basis of veteran or military status.", {"United States"})
+    assert page_blockers("Required: currently enrolled in a Doctorate Degree program in Computer Science.", {"United States"})
+    assert page_blockers("We are looking for current MS/PhD students.", {"Canada"})
+    assert not page_blockers("Currently pursuing a Bachelor's, Master's or PhD degree in CS. PhD preferred.", {"Canada"})
+    for title, keep in (("Software Engineer Graduate Intern", False), ("Undergraduate Software Intern", True), ("Postdoctoral Fellow", False)):
+        k, *_ = evaluate({"title": title, "terms": ["Summer 2027"], "locations": ["Toronto, ON"], "category": "Software Engineering", "company": "X"}, t)
+        assert k == keep, title
 
 
 def test_recency():
