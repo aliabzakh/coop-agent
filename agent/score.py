@@ -80,7 +80,7 @@ def needs_review(job, t):
 
 CITIZEN_ONLY = re.compile(
     r"(u\.?s\.? (citizen|person)s? (only|is required|are required|status (is )?required))|"
-    r"(must be (a )?u\.?s\.? (citizen|person))|itar|active (security )?clearance|green card holders? only", re.I)
+    r"(must be (a )?u\.?s\.? (citizen|person))|\bitar\b|active (security )?clearance|green card holders? only", re.I)   # \b: "military" (every EEO statement) holds "itar"
 DEGREE_ONLY = re.compile(r"(currently (enrolled|pursuing)( in)? an? (ph\.?d|master'?s|graduate)( degree)?( program)?)", re.I)
 
 

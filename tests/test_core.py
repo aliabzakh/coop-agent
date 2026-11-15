@@ -76,6 +76,8 @@ def test_filters():
     keep, score, _ = evaluate({"title": "Computer Vision Intern", "terms": ["Summer 2027"], "locations": ["Waterloo, ON"], "category": "AI/ML/Data", "company": "X", "url": "https://jobs.lever.co/x/1"}, t)
     assert keep and score > 15
     assert page_blockers("Candidates must be a U.S. citizen.", {"United States"})
+    assert page_blockers("This role is subject to ITAR.", {"United States"})
+    assert not page_blockers("We do not discriminate on the basis of veteran or military status.", {"United States"})
 
 
 def test_recency():
