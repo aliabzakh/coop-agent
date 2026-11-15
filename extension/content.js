@@ -1019,9 +1019,9 @@
     await send({ type: "park", kind, note, plan, wall, screenshot: await screenshot() });
   }
 
-  async function afterSubmit(job, plan, since, waitForHumanMs = 45e3) {
+  async function afterSubmit(job, plan, since, waitForHumanMs = 45e3, warned = false) {
     const end = Date.now() + waitForHumanMs;
-    let codeTries = 0, warned = false;
+    let codeTries = 0;
     while (Date.now() < end && !orphaned) {
       await pageSleep(1000);
       if (confirmed()) { status("Submitted — confirmation shown"); return done("applied", "confirmation shown", plan); }
@@ -1041,7 +1041,7 @@
       if (visibleChallenge() && !captchaSolved() && !warned) {
         warned = true;
         await send({ type: "phase", phase: "needs_you", note: "A CAPTCHA appeared. Solve it and submit; the agent will log it." });
-        return afterSubmit(job, plan, since, 10 * 60e3);
+        return afterSubmit(job, plan, since, 10 * 60e3, true);      // warned once: not again every second
       }
     }
     if (orphaned) return;
