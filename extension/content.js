@@ -374,6 +374,13 @@
       else if (el.type === "checkbox") f.type = "checkbox";
       else f.type = ["email", "tel", "url", "number", "date", "file"].includes(el.type) ? el.type : "text";
       if (f.type === "file" && !f.label) f.label = text(containerOf(el)).slice(0, 80);
+      // An upload whose only label is its button ("Attach"): the question is the text just before its group
+      if (f.type === "file" && /^(attach|upload|browse|choose file|select file)?$/i.test(f.label)) {
+        for (let a = el.parentElement, n = 0; a && n < 6; a = a.parentElement, n++) {
+          const t = text(a.previousElementSibling);
+          if (t && t.length < 300 && !/^(attach|upload|dropbox|google drive|enter manually)/i.test(t)) { f.label = cleanLabel(t); break; }
+        }
+      }
       // Greenhouse's newer boards label both upload slots "Attach"; their ids say which is which
       if (f.type === "file" && !/resume|cv|cover/i.test(f.label)) {
         const which = /cover/i.test(f.hint || "") ? "Cover Letter" : /resume|\bcv\b/i.test(f.hint || "") ? "Resume/CV" : "";
