@@ -159,10 +159,16 @@
     el.blur();
     return opts;
   }
+  // This dropdown's own options: its list (aria-controls), else what opened inside its own box, else
+  // any open list on the page except the phone country-code picker's ("Afghanistan +93", ...).
   function listOptions(el) {
     const lb = el.getAttribute("aria-controls") || el.getAttribute("aria-owns");
-    const root = (lb && document.getElementById(lb)) || document;
-    return deepAll("[role='option'], .select__option, [id*='-option-']", root).filter((o) => visible(o) && !inPills(o));
+    const sel = "[role='option'], .select__option, [id*='-option-']";
+    const mine = (root) => deepAll(sel, root).filter((o) => visible(o) && !inPills(o) && !o.closest(".iti, .iti__country-list, [class*='country-list' i]"));
+    if (lb && document.getElementById(lb)) return mine(document.getElementById(lb));
+    const box = el.closest(".select-shell, .select__container, [class*='select-container' i]") || el.closest("[class*='container' i]:not([class*='input-container' i])");
+    const near = box ? mine(box) : [];
+    return near.length ? near : mine(document);
   }
   // Older react-selects open on a mousedown; Greenhouse's newer boards only on a full press (pointer
   // events and the click), checked live: a lone synthetic mousedown or ArrowDown leaves them shut.
