@@ -189,7 +189,7 @@ def rules(p):
          lambda f, j: "No" if loc["country"] != "United States" and not f.get("options") or any(_n(o) == "no" for o in f.get("options") or []) else None),
         (L(r"(which|what) country.{0,30}(based|reside|live|located|applying from|currently)|country.{0,20}(of residence|you (are )?(currently )?(based|reside|live)|applying from)|country/region"),
          lambda f, j: choose("canada", f.get("options")) or loc["country"]),
-        (L(r"current (location|city)|^location|where are you (currently )?(located|based)|city.*(state|province|country)"),
+        (L(r"current (location|city)|^location|where are you (currently )?(located|based)|where do you (currently )?(reside|live)|city.*(state|province|country)"),
          lambda f, j: f"{loc['city']}, {loc['province']}, {loc['country']}"),
         (L(r"^city"), lambda f, j: loc["city"]),
         (L(r"\bstate\b|province|region"), lambda f, j: choose(loc["province"], f.get("options")) or loc["province"]),
@@ -302,12 +302,10 @@ def build_plan(fields, job, page_text="", variant=None, use_llm=None):
                 step = _finish(f, v, "your work history" if in_entry[0] == "work" else "your education")
                 if step and alts:
                     step["alts"] = [a for a in alts if a]
-        if step is None and not in_entry:
-            mine = db.job_answer_get(job.get("id"), label)       # what this job's form held last time (yours, or Claude's)
-            if mine is not None:
-                step = _finish(f, mine, "answer for this job")
         # A job's own "Location" / "City" must never get where you live now.
         blocked = bool(in_entry and in_entry[0] == "work" and re.search(r"location|city|country|state|province|title|compan", label, re.I))
+        # Your profile goes before what this job's form held last time: a value read back from a page
+        # can be wrong (a neighbouring field's "+1" read as the City), and must not outlive a fix.
         if step is None and not blocked:
             for rx, fn in table:
                 if rx.search(label):
@@ -316,6 +314,10 @@ def build_plan(fields, job, page_text="", variant=None, use_llm=None):
                     except Exception:
                         step = None
                     break
+        if step is None and not in_entry:
+            mine = db.job_answer_get(job.get("id"), label)       # what this job's form held last time (yours, or Claude's)
+            if mine is not None:
+                step = _finish(f, mine, "answer for this job")
         if step is None:
             saved = db.bank_get(label)
             if saved is not None:
