@@ -427,6 +427,10 @@ def build_plan(fields, job, page_text="", variant=None, use_llm=None, support=Fa
         for s in plan:
             if s.get("value") == p["contact"]["phone"] and s["action"] == "fill":
                 s["value"] = re.sub(r"^\+?1[\s.-]*", "", p["contact"]["phone"]).strip()
+    for s in plan:      # a school list without yours (a US-only list): "Other" is the fallback
+        f = by_key[s["key"]]
+        if f["type"] in ("combobox", "listbox", "prompt") and s.get("value") == p["education"]["school"] and not s.get("alts"):
+            s["alts"] = ["Other"]
     for s in plan:      # search boxes get other spellings to try when the first finds nothing
         f = by_key[s["key"]]
         if f["type"] == "prompt" and not s.get("alts"):
@@ -473,7 +477,10 @@ def build_plan(fields, job, page_text="", variant=None, use_llm=None, support=Fa
         if not re.search(r"^(if (you )?(selected |chose |answered )?[\"']?other|please specify|other \(please specify\)|if other)", f["label"], re.I):
             continue
         # "Other" picked on a list that didn't have your answer (a US-only list of colleges): your answer goes here
-        if prev and st and re.fullmatch(r"other\W*", _n(st.get("value")) or "") and f["type"] in ("text", "textarea"):
+        # (also when the list was too long to read whole: picking "Other" is then the filler's fallback, and
+        # the name in this box does no harm if your own answer was found after all)
+        if prev and st and prev["type"] in ("select", "combobox", "listbox", "radio") and f["type"] in ("text", "textarea") \
+                and not re.search(r"hear|find|learn|source|job board", prev["label"], re.I):
             free = None
             for rx, fn in table:
                 if rx.search(prev["label"]):
