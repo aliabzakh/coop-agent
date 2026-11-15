@@ -435,6 +435,19 @@ def build_plan(fields, job, page_text="", variant=None, use_llm=None, support=Fa
             elif re.search(PHONE_CC, f["label"], re.I):
                 s["alts"] = ["Canada (+1)", "Canada", "+1"]
 
+    # An education block with a "Still student?" box (Ashby): tick it, and leave that block's end date
+    # empty; an end date next to "current" is rejected ("Education History: Invalid value").
+    still = [f for f in fields if f["type"] == "checkbox" and not f.get("options")
+             and re.search(r"still (a )?student|currently (attending|studying|enrolled)|i (currently )?(attend|study) here", f["label"], re.I)]
+    if still and p["education"].get("currently_enrolled"):
+        plan = [s for s in plan if s["key"] not in {f["key"] for f in still}]
+        todo = [f for f in todo if f not in still]
+        plan += [{"key": f["key"], "action": "check", "value": True, "source": "profile: still a student"} for f in still]
+        ends = {f["key"] for f in fields if re.search(r"^end( date)?\b|graduation (date|month|year)|enddate", f"{f['label']} {f.get('hint') or ''}", re.I)
+                and (entries.get(f["key"], ("",))[0] == "edu" or re.search(r"education", f.get("hint") or "", re.I))}
+        plan = [s for s in plan if s["key"] not in ends]
+        todo = [f for f in todo if f["key"] not in ends]
+
     # A required list with a single real option ("Type: Home"): that option is the only answer there is
     for f in list(todo):
         real = [o for o in f.get("options") or [] if _n(o) and not re.match(r"^(select|choose|please select|--)", _n(o))]
