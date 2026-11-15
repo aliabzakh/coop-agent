@@ -67,8 +67,18 @@ def counts(p=None):
 
 
 # ---------------------------------------------------------------- which entry is this field in?
+# Greenhouse's newer boards head these blocks with a plain <p> ("Education", "Employment"), but name
+# every field after its block: school--0, start-year--0 (education); company-name-0, start-date-year-0 (employment).
+GH_EDU = re.compile(r"^(school|degree|discipline|start-month|start-year|end-month|end-year)--\d+$")
+GH_WORK = re.compile(r"^(company-name|title|start-date-month|start-date-year|end-date-month|end-date-year|current-role)-\d+$")
+
+
 def _kind(f):
     hint, sec = f.get("hint") or "", f.get("section") or ""
+    if GH_WORK.match(hint):
+        return "work"
+    if GH_EDU.match(hint):
+        return "edu"
     if re.search(r"work.?(experience|history)|employment|jobhistory", hint, re.I) or WORK.search(sec):
         return "work"
     if re.search(r"\beducation|educationhistory|school", hint, re.I) or EDU.search(sec):
