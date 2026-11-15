@@ -30,4 +30,7 @@ w.eval(fs.readFileSync(ROOT+'/extension/content.js','utf8'));
   const am=Object.values(R).find(f=>f.els[0].id==='ashmail'), ash=plan.find(s=>s.key===am?.key); am.els[0].value='you@uwaterloo.ca';
   if(!am||!ash||!w.__caTest.sitePreset(am,ash,0)||w.__caTest.sitePreset(am,{...ash,value:'you@uwaterloo.ca'},0)||w.__caTest.sitePreset(am,ash,2)){ console.error('FAIL: Ashby prefilled email not replaced', ash); process.exit(1); }
   console.log('ok: site-prefilled school email is replaced by the rules\' email');
+  // "Thank you for your interest" at the end of a job description is no confirmation while the form is there
+  if(w.__caTest.confirmed()){ console.error('FAIL: job-description thanks read as a confirmation'); process.exit(1); }
+  console.log('ok: a thank-you line beside the form is not a confirmation');
 })();

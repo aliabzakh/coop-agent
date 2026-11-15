@@ -420,6 +420,32 @@
     return true;
   }
 
+  // A text box that offers places as you type and only keeps one picked from its list (Lever's
+  // "Current location" empties itself otherwise; Google Places boxes on company sites).
+  const SUGGEST_LIST = ".dropdown-results, [class*='autocomplete' i] ul, [class*='suggestion' i], .pac-container";
+  const suggests = (el) => el.tagName === "INPUT" && (el.getAttribute("aria-autocomplete") === "list" || /location-input/.test(el.className)
+    || (!!containerOf(el)?.querySelector(SUGGEST_LIST) && /location|city|address|where/i.test(labelFor(el) + " " + el.name)));
+  const suggestions = (el) => [...(containerOf(el)?.querySelectorAll(".dropdown-results > *, [role=option], [class*='suggestion' i] li, [class*='autocomplete' i] li") || []),
+    ...document.querySelectorAll(".pac-container .pac-item")].filter((o) => visible(o) && text(o));
+  async function typeahead(el, value) {
+    const parts = String(value).split(/\s*,\s*/).filter(Boolean);
+    const tries = [...new Set([String(value), parts.slice(0, 2).join(", "), parts[0]].filter(Boolean))];
+    for (const q of tries) {
+      el.focus();
+      typeQuiet(el, q);
+      el.dispatchEvent(new KeyboardEvent("keydown", { key: q.slice(-1), bubbles: true }));
+      el.dispatchEvent(new KeyboardEvent("keyup", { key: q.slice(-1), bubbles: true }));
+      for (let i = 0; i < 10; i++) {
+        await sleep(400);
+        const opts = suggestions(el);
+        const pick = best(opts, value, text) || best(opts, q, text) || (opts.length && norm(text(opts[0])).startsWith(norm(parts[0])) ? opts[0] : null);
+        if (pick) { realClick(pick); await sleep(500); return !!el.value.trim(); }
+      }
+    }
+    setNative(el, value);          // no list came up: leave the text, as a person would
+    return !!el.value.trim();
+  }
+
   async function upload(el, job, kind, name) {
     if (kind === "resume" && job.variant) kind = "resume_" + job.variant;     // Support: the résumé you picked
     const r = await send({ type: "file", job_id: job.id, kind });
@@ -445,6 +471,7 @@
         if (f.type === "prompt") return pickPrompt(el, [step.value, ...(step.alts || [])]);
         if (f.type === "listbox") return pickListbox(el, step.value);
         if (f.type === "combobox") return selectCombo(el, step.value);
+        if (suggests(el)) return typeahead(el, fit(el, step.value));
         setNative(el, fit(el, step.value));
         return true;
       case "select":
@@ -585,7 +612,10 @@
         && !/postal|zip|country|area|promo|referr|phone|dial|coupon/i.test(labelFor(i) + " " + i.name));
     return one && deepAll("input:not([type=hidden]), textarea, select").filter(visible).length <= 4 ? [one] : [];
   }
-  const confirmed = () => CONFIRM.test(pageText()) || /confirmation|thank/i.test(location.pathname);
+  // "Thank you for your interest in X" is also how many job descriptions end: the words only count
+  // once the form is gone (a real confirmation replaces it).
+  const confirmed = () => /confirmation|thank/i.test(location.pathname)
+    || (CONFIRM.test(pageText()) && deepAll("input:not([type=hidden]), textarea, select").filter((e) => visible(e) && !isTrap(e) && !isGhost(e)).length < 3);
 
   // ------------------------------------------------------------------ live status (a small banner on the page + the popup/dashboard)
   function overlay(msg) {
@@ -1393,5 +1423,5 @@
   });
 
   // test hook
-  window.__caTest = { valueOf, sitePreset, remember, accountPage, accountStep, codeBoxes, pickPrompt, pickListbox, promptPills, canAdvance, advance, ensureEntries, fieldFilled, sectionOf, run, captchaBoxOnForm, submitButton, nextButton, errorsOnPage, readyByRules, pageState, isTrap, visibleChallenge, captchaSolved, signinWall, onInterstitial, fit, deepAll, collect, apply: (s, j, n) => apply(s, j, n), best, REG: () => REG, snapshot, doAction, NAV: () => NAV, fillByRules };
+  window.__caTest = { confirmed: () => confirmed(), valueOf, sitePreset, remember, accountPage, accountStep, codeBoxes, pickPrompt, pickListbox, promptPills, canAdvance, advance, ensureEntries, fieldFilled, sectionOf, run, captchaBoxOnForm, submitButton, nextButton, errorsOnPage, readyByRules, pageState, isTrap, visibleChallenge, captchaSolved, signinWall, onInterstitial, fit, deepAll, collect, apply: (s, j, n) => apply(s, j, n), best, REG: () => REG, snapshot, doAction, NAV: () => NAV, fillByRules };
 })();
