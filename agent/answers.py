@@ -166,7 +166,8 @@ def rules(p):
         return choose("1st year", f.get("options")) or choose("first year", f.get("options")) or choose("freshman", f.get("options")) or "1st year (1A)"
 
     def hear(f, job):
-        for guess in (pref["how_did_you_hear"], "job board", "online", "internet", "website", "other"):
+        # Postings come from online lists and job boards, not the company's own site
+        for guess in (pref["how_did_you_hear"], "job board", "online", "internet", "other"):
             v = choose(guess, f.get("options"))
             if v:
                 return v
@@ -181,6 +182,14 @@ def rules(p):
         # single-option boxes: "I agree", "I have read and acknowledge...", "Accept"
         return next((o for o in opts if re.search(r"^(yes|i agree|agree|accept|i accept|i have read|i acknowledge|acknowledge|i understand|i certify|confirm)", o.strip(), re.I)
                      and not re.search(r"\bnot\b|do not|don.t", o, re.I)), None) or "Yes"
+
+    def current_employer(f):
+        """Most recent employer: the first job in your history. Current employer: only a job that hasn't ended
+        (a student design team isn't an employer), so as a full-time student there is none."""
+        jobs = p.get("experience") or []
+        if re.search(r"most recent|previous|last", f["label"], re.I) or not re.search(r"current|present", f["label"], re.I):
+            return jobs[0].get("company") if jobs else None
+        return "None (full-time student)" if f["type"] in ("text", "textarea") else None
 
     def file_field(f, job):
         return "__RESUME__"
@@ -209,13 +218,14 @@ def rules(p):
         (L(r"^(what is )?(your )?current (job )?(title|role|position)\b"), lambda f, j: f"{e['major']} Student" if f["type"] in ("text", "textarea") else None),
         # "Current company" / "What is your current/most recent employer?": the first job in your work history
         (L(r"^(current|most recent|present) (company|employer)|^(what|who|name of)\b.{0,25}(current|most recent)\s*(/\s*(most recent|current))?\s*(employer|company)\b"),
-         lambda f, j: (p.get("experience") or [{}])[0].get("company")),
+         lambda f, j: current_employer(f)),
         (L(r"github"), lambda f, j: c["github"]),
-        (L(r"website|portfolio|personal (site|url)|other (link|url)|^url"), lambda f, j: c.get("website") or c["github"]),
+        # a link field, not a question about your portfolio ("What project on your portfolio are you proudest of, and why?")
+        (L(r"^(?!.*\b(what|why|how|which|describe|tell|explain|share)\b).*(website|portfolio|personal (site|url)|other (link|url)|^url)"), lambda f, j: c.get("website") or c["github"]),
         (L(r"twitter|\bx\b handle|instagram|facebook"), lambda f, j: None),
         (L(r"postal|zip"), lambda f, j: loc.get("postal_code") or None),
         (L(r"address line ?2|apt|suite|unit\b"), lambda f, j: None),
-        (L(r"street|address line|^address|^(legal|home|mailing|permanent|current) address"),
+        (L(r"street|address line|^address|^((what is )?your )?((legal|home|mailing|permanent|current) )+address"),
          lambda f, j: loc.get("street_address") if re.search(r"street|line", f["label"], re.I) else
          f"{loc.get('street_address')}, {loc['city']}, {loc['province_code']} {loc.get('postal_code', '')}, {loc['country']}" if loc.get("street_address") else None),
         (L(r"\bcounty\b"), lambda f, j: loc.get("county") or None),
