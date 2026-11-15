@@ -614,9 +614,14 @@
   }
   const SUBMIT_TEXT = /^(submit( application)?|send application|apply|submit your application|finish|complete application)$/i;
   const NEXT_TEXT = /^(next|continue|save (and|&) continue|next step|proceed|review( application)?)\b/i;
+  // The form's own Submit: a button that says "submit" beats a bare "Apply" (Greenhouse's "Apply" at
+  // the top only scrolls down to the form), and one inside the form that holds the fields beats one outside.
   function submitButton() {
     const cands = deepAll("button, input[type=submit], [role=button]").filter(visible).filter((b) => !b.closest("[data-ca-ignore]"));
-    return cands.find((b) => SUBMIT_TEXT.test(text(b) || b.value || "") && !/linkedin|indeed|seek/i.test(text(b)))
+    const inForm = (b) => { const f = b.closest("form"); return !!f && deepAll("input:not([type=hidden]), textarea, select", f).length >= 2; };
+    const rank = (b) => (/submit|send/i.test(text(b) || b.value || "") ? 2 : 0) + (inForm(b) ? 1 : 0);
+    const named = cands.filter((b) => SUBMIT_TEXT.test(text(b) || b.value || "") && !/linkedin|indeed|seek/i.test(text(b)));
+    return named.sort((x, y) => rank(y) - rank(x))[0]
       || cands.find((b) => b.type === "submit" && !/search|linkedin|next|continue/i.test(text(b) || b.value || ""));
   }
   function nextButton() {
