@@ -116,7 +116,8 @@ async function tick() {
   const hold = await holdOff(s);        // not while you're at the keyboard, or outside your hours, if you asked for that
   if (hold) return activity(hold);
   const open = Object.keys(st.parked).length;
-  const waiting = s.keep_tabs ? open : Math.max(open, (s.jobs?.ready || 0) + (s.jobs?.needs_you || 0));
+  // waiting_you: Ready jobs and Stuck ones that need you at the page (one waiting only for its essays doesn't count)
+  const waiting = s.keep_tabs ? open : Math.max(open, s.waiting_you ?? ((s.jobs?.ready || 0) + (s.jobs?.needs_you || 0)));
   if (waiting >= (s.park_limit || 10)) return activity(`Paused: ${waiting} jobs are waiting for you (see the dashboard)`);
   if (Date.now() < st.nextAt) return activity(/^(Queue|Paused|Local server|Server error)/.test(st.activity) ? "" : "Pausing between jobs (keeps the pace human)");
   let res;

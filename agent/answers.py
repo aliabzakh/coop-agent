@@ -382,6 +382,29 @@ def open_ended(f):
     return f["type"] == "textarea" or bool(OPEN_ENDED.search(f.get("label") or ""))
 
 
+# Writing in your own words: such a question never goes to "Questions for you" (those are tick boxes,
+# choices and short facts); its job goes to Stuck as "needs essay". A text box asking for a short fact
+# ("Please list the state you reside in", "rank your preferred locations") isn't one.
+ESSAY = re.compile(OPEN_ENDED.pattern + r"|tell (me|us)\b|about yourself|career goals|hope to (develop|learn|gain|build|walk away)|"
+                   r"want to (get|gain|learn)\b.{0,20}\bout of|\bexamples?\b|\bmotivat|\binterest(s|ed)? you\b|\(\s*(max\.? )?\d+ (words|characters)", re.I)
+SHORT_FACT = re.compile(r"\b(state|province|city|country|address|e-?mail|phone|zip|postal|gpa|referr\w*|accommodation|rank|"
+                        r"name|title|employer|date|year|month|salary|compensation|pronoun|link|url)\b", re.I)
+
+
+CHOICE_TYPES = ("select", "radio", "combobox", "buttons", "checkbox", "listbox", "prompt", "file")
+
+
+def is_essay(label, field_type="text"):
+    label = label or ""
+    if field_type in CHOICE_TYPES:          # a list to pick from is a tick box, whatever it asks ("Describe your experience: ...")
+        return False
+    if re.search(r"accommodation|referr|^\W*if (yes|so|other|you selected)\b|please specify", label, re.I):
+        return False                        # a short follow-up, not writing
+    if ESSAY.search(label):
+        return True
+    return field_type == "textarea" and not SHORT_FACT.search(label)
+
+
 def build_plan(fields, job, page_text="", variant=None, use_llm=None, support=False):
     """use_llm: may Claude write answers no rule covers? Default: targets.yaml -> claude.written_answers.
     Without it those questions are left for you (Needs you, or the Support page)."""

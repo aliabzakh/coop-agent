@@ -206,3 +206,11 @@ def catalog_record(label, field_type, options, required, company, handled_by, an
                       "VALUES(?,?,?,?,1,?,?,?,?,?,?)",
                       (key, label[:300], field_type, _j.dumps((options or [])[:300]), int(bool(required)), _j.dumps([company] if company else []),
                        handled_by, answer, now(), now()))
+
+
+def close_stale_questions():
+    """Open questions on jobs that have moved on (applied, skipped, filtered, back in the queue) are closed:
+    a job that's tried again asks them again if they're still unanswered."""
+    with conn() as c:
+        return c.execute("UPDATE questions SET status='closed' WHERE status='open' AND job_id IN "
+                         "(SELECT id FROM jobs WHERE status NOT IN ('needs_you','in_progress','ready','failed'))").rowcount

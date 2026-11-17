@@ -46,6 +46,41 @@ def _you_today():
         return c.execute("SELECT COUNT(*) FROM applications WHERE status='applied' AND mode='yourself' AND finished>=?", (_day_start(),)).fetchone()[0]
 
 
+# ---------------------------------------------------------------- what's waiting for you
+ASKED_NOTE = re.compile(r"^\d+ question\(s\) waiting|^needs essay", re.I)
+
+
+def _open_by_job():
+    """Open questions per job, split into essays (writing: the job sits in Stuck as "needs essay") and
+    tick boxes (choices and short facts: "Questions for you")."""
+    db.close_stale_questions()
+    out = {}
+    with db.conn() as c:
+        for r in c.execute("SELECT q.*, j.company, j.title, j.url FROM questions q JOIN jobs j ON j.id=q.job_id "
+                           "WHERE q.status='open' ORDER BY q.created DESC"):
+            q = db.row(r)
+            q["essay"] = answers.is_essay(q.get("label"), q.get("field_type") or "text")
+            out.setdefault(q["job_id"], {"essays": [], "ticks": []})["essays" if q["essay"] else "ticks"].append(q)
+    return out
+
+
+def essay_note(essays, ticks, note=""):
+    """The Stuck card's note for a job that waits only on questions: "needs essay (2); 1 question for you"."""
+    if not essays or (note and not ASKED_NOTE.search(note)):
+        return note
+    return f"needs essay ({len(essays)})" + (f"; {len(ticks)} question{'s' if len(ticks) != 1 else ''} for you" if ticks else "")
+
+
+def _waiting_you(by_status):
+    """Jobs that hold the queue (navigator.park_limit): ready ones, and Stuck ones that need you at the
+    page. A job waiting only for its essays doesn't: its tab is closed and the essays are written apart."""
+    open_q = _open_by_job()
+    with db.conn() as c:
+        essay_only = sum(1 for r in c.execute("SELECT id, note FROM jobs WHERE status='needs_you'")
+                         if (o := open_q.get(r["id"])) and o["essays"] and not o["ticks"] and ASKED_NOTE.search(r["note"] or ""))
+    return (by_status.get("ready") or 0) + (by_status.get("needs_you") or 0) - essay_only
+
+
 @app.get("/api/status", dependencies=[Depends(auth)])
 def status():
     t = targets()
@@ -54,6 +89,7 @@ def status():
     return {"today": today, "you_today": _you_today(), "week": week, "cap": t["caps"]["per_day"], "jobs": by_status,
             "pacing": t.get("pacing_seconds", [25, 45]), "auto_submit_ats": t.get("auto_submit_ats", []),
             "looks": {a: looks_for(a) for a in blended_ats()}, "blended_ats": blended_ats(), "park_limit": nav.get("park_limit", 10),
+            "waiting_you": _waiting_you(by_status),
             "keep_tabs": bool(nav.get("keep_tabs", False)), "schedule": t.get("schedule") or {},
             "support": {"claude_project": (t.get("support") or {}).get("claude_project", ""), "variant": resume_variant(),
                         "upload_name": tailor.upload_name()},
@@ -301,7 +337,11 @@ def result(body: ResultIn):
         c.execute("INSERT INTO applications(job_id,started,finished,mode,status,plan,resume,screenshot,notes,trace) VALUES(?,?,?,?,?,?,?,?,?,?)",
                   (body.job_id, body.started or db.now(), db.now(), body.mode, body.status, json.dumps(body.plan),
                    str(tailor.resume_for(body.job_id)), shot, body.notes[:2000], json.dumps(body.trace)[:200000]))
-    db.set_job(body.job_id, status=body.status, note=body.notes[:500], priority=0,
+    note = body.notes[:500]
+    if body.status == "needs_you":
+        o = _open_by_job().get(body.job_id) or {"essays": [], "ticks": []}
+        note = essay_note(o["essays"], o["ticks"], note)
+    db.set_job(body.job_id, status=body.status, note=note, priority=0,
                **({"resume_url": body.url[:1000]} if body.url.startswith("http") else {}))
     return {"ok": True}
 
@@ -528,8 +568,6 @@ def _queue(c, where, args, limit):
 @app.get("/api/dashboard", dependencies=[Depends(auth)])
 def dashboard_data():
     with db.conn() as c:
-        q = [db.row(r) for r in c.execute(
-            "SELECT q.*, j.company, j.title, j.url FROM questions q JOIN jobs j ON j.id=q.job_id WHERE q.status='open' ORDER BY q.created DESC")]
         needs = [db.row(r) for r in c.execute("SELECT * FROM jobs WHERE status='needs_you' ORDER BY updated DESC LIMIT 100")]
         ready = [db.row(r) for r in c.execute("SELECT id,company,title,url,ats,locations,note,updated,resume_url FROM jobs WHERE status='ready' ORDER BY updated DESC LIMIT 100")]
         ats = blended_ats()       # what Blended will apply to; the rest are on the Support tab
@@ -539,6 +577,23 @@ def dashboard_data():
         # every WaterlooWorks posting shows, even below the top 100: there are few, and they have deadlines
         have = {x["id"] for x in queue}
         queue = _ranked(queue + [x for x in _queue(c, "AND source='waterlooworks'", (), 1000) if x["id"] not in have])
+    open_q = _open_by_job()
+    # "Questions for you": tick boxes only, one card for the same question on several forms
+    q, seen = [], {}
+    for o in open_q.values():
+        for t in o["ticks"]:
+            k = db.norm_key(t["label"])
+            if k in seen:
+                seen[k]["also"].append(t["id"])
+                seen[k]["companies"] = sorted({*seen[k]["companies"], t["company"]})
+            else:
+                seen[k] = {**t, "also": [], "companies": [t["company"]]}
+                q.append(seen[k])
+    q.sort(key=lambda t: -(t.get("created") or 0))
+    for x in needs:                 # Stuck: a job waiting for its essays says so, and lists them
+        o = open_q.get(x["id"]) or {"essays": [], "ticks": []}
+        x["essays"] = [{"id": e["id"], "label": e["label"]} for e in reversed(o["essays"])]
+        x["note"] = essay_note(o["essays"], o["ticks"], x.get("note") or "")
     today, week, by_status = _counts()
     return {"today": today, "you_today": _you_today(), "week": week, "cap": targets()["caps"]["per_day"], "jobs": by_status, "questions": q, "needs": needs, "ready": ready, "queue": queue,
             "apps": apps, "activity": activity_out(), "blended_ats": blended_ats()}
@@ -556,14 +611,32 @@ def answer(body: AnswerIn):
         q = c.execute("SELECT * FROM questions WHERE id=?", (body.id,)).fetchone()
         if not q:
             raise HTTPException(404)
-        c.execute("UPDATE questions SET answer=?, status='answered' WHERE id=?", (body.answer, body.id))
-        left = c.execute("SELECT COUNT(*) FROM questions WHERE job_id=? AND status='open'", (q["job_id"],)).fetchone()[0]
-    db.job_answer_put(q["job_id"], q["label"], body.answer)
-    if body.remember:
-        db.bank_put(q["label"], body.answer)   # saved answers are reused on every later form
-    if not left:
-        db.set_job(q["job_id"], status="queued", note="answers added, retrying")
-    return {"ok": True, "requeued": not left}
+        same = [q]
+        if body.remember and not answers.is_essay(q["label"], q["field_type"] or "text"):
+            # the same tick box on other forms waiting for you: one answer does them all (it's saved for every form anyway)
+            same += [r for r in c.execute("SELECT * FROM questions WHERE status='open' AND id<>?", (body.id,))
+                     if db.norm_key(r["label"]) == db.norm_key(q["label"])]
+        for r in same:
+            c.execute("UPDATE questions SET answer=?, status='answered' WHERE id=?", (body.answer, r["id"]))
+    if body.remember and not answers.is_essay(q["label"], q["field_type"] or "text"):
+        db.bank_put(q["label"], body.answer)   # saved answers are reused on every later form (not essays: they're per job)
+    requeued = []
+    for job_id in dict.fromkeys(r["job_id"] for r in same):
+        db.job_answer_put(job_id, q["label"], body.answer)
+        if _requeue_if_done(job_id):
+            requeued.append(job_id)
+    return {"ok": True, "requeued": q["job_id"] in requeued, "also": len(same) - 1}
+
+
+def _requeue_if_done(job_id, note="answers added, retrying"):
+    """A Stuck job whose last open question is answered goes back in the queue, ahead of the rest."""
+    with db.conn() as c:
+        left = c.execute("SELECT COUNT(*) FROM questions WHERE job_id=? AND status='open'", (job_id,)).fetchone()[0]
+        st = (c.execute("SELECT status FROM jobs WHERE id=?", (job_id,)).fetchone() or {"status": ""})["status"]
+    if left or st not in ("needs_you", "failed"):
+        return False
+    db.set_job(job_id, status="queued", note=note, priority=1)
+    return True
 
 
 class JobStatusIn(BaseModel):

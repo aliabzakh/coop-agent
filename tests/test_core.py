@@ -620,6 +620,49 @@ def test_resume_only_experience():
     assert "RÉSUMÉ-ONLY" in answers.record_rule() and "RÉSUMÉ-ONLY" not in answers.record_rule({})
 
 
+def test_essays_go_to_stuck_and_tick_boxes_group():
+    """Writing never reaches "Questions for you": the job is Stuck as "needs essay". The same tick box on
+    several forms is one card, and one answer does them all. Questions on jobs that moved on are closed."""
+    import tempfile
+    from agent import answers, server
+    tmp = pathlib.Path(tempfile.mkdtemp())
+    real = (db.DATA, server.DATA)
+    db.DATA = server.DATA = tmp
+    try:
+        assert answers.is_essay("Why do you want to work at Leland?", "textarea")
+        assert answers.is_essay("In your own words, what do you want to get out of the AddeU Internship Program? (150 words max)", "textarea")
+        assert answers.is_essay("Can you tell me a little bit about yourself?", "textarea")
+        assert not answers.is_essay("Please list the state that you permanently reside in", "textarea")
+        assert not answers.is_essay("Describe your experience implementing CV models", "combobox")     # a list to pick from
+        assert not answers.is_essay("If so, please explain", "text") and not answers.is_essay("Please describe any need for a reasonable accommodation", "text")
+        q = "Are you bound by any contract that could restrict your ability to carry out the job?"
+        with db.conn() as c:
+            for jid, st, note in (("a", "needs_you", "2 question(s) waiting for you in the dashboard; the rest is filled"),
+                                  ("b", "needs_you", "1 question(s) waiting for you in the dashboard; the rest is filled"),
+                                  ("c", "needs_you", "the rules couldn't finish this page; recorded for the nightly fixer"),
+                                  ("d", "applied", ""), ("r", "ready", "filled")):
+                c.execute("INSERT INTO jobs(id,company,title,url,ats,status,note,created,updated) VALUES(?,?,?,?,?,?,?,1,1)",
+                          (jid, "Co " + jid, "Intern", "https://x/" + jid, "greenhouse", st, note))
+            for jid, label, t in (("a", "Why us? (150 words max)", "textarea"), ("a", q, "combobox"), ("b", q, "combobox"),
+                                  ("c", "Why us?", "textarea"), ("d", q, "combobox")):
+                c.execute("INSERT INTO questions(job_id,label,field_type,options,status,created) VALUES(?,?,?,'[]','open',1)", (jid, label, t))
+        d = server.dashboard_data()
+        assert [x["label"] for x in d["questions"]] == [q] and len(d["questions"][0]["also"]) == 1       # one card; "d" was applied: closed
+        notes = {x["id"]: x["note"] for x in d["needs"]}
+        assert notes["a"] == "needs essay (1); 1 question for you" and notes["b"].startswith("1 question")
+        assert notes["c"].startswith("the rules couldn't")            # a page problem keeps its own note
+        assert [e["label"] for x in d["needs"] if x["id"] == "a" for e in x["essays"]] == ["Why us? (150 words max)"]
+        assert server.status()["waiting_you"] == 4                    # a, b, c and the ready one: a still has a tick box
+        server.answer(server.AnswerIn(id=d["questions"][0]["id"], answer="No"))
+        with db.conn() as c:
+            assert c.execute("SELECT COUNT(*) FROM questions WHERE status='open' AND label=?", (q,)).fetchone()[0] == 0
+        assert db.get_job("b")["status"] == "queued" and db.get_job("a")["status"] == "needs_you"     # a still needs its essay
+        assert server.status()["waiting_you"] == 2                    # c and the ready one; a waits only for its essay
+        assert {x["id"]: x["note"] for x in server.dashboard_data()["needs"]}["a"] == "needs essay (1)"
+    finally:
+        db.DATA, server.DATA = real
+
+
 if __name__ == "__main__":
     for name, fn in list(globals().items()):
         if name.startswith("test_"):

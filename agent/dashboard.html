@@ -47,6 +47,7 @@ input,select,textarea{font:inherit;font-size:13.5px;background:var(--bg);color:v
 input:focus,select:focus,textarea:focus{outline:2px solid color-mix(in srgb,var(--acc) 35%,transparent);border-color:var(--acc)}
 textarea{resize:vertical}
 .pill{display:inline-block;font-size:11px;border-radius:99px;padding:1px 8px;border:1px solid var(--line2);color:var(--mute);white-space:nowrap}
+.essays{margin:4px 0 2px;padding-left:18px;font-size:12.5px;color:var(--mute)}.essays li{margin:2px 0}
 .pill.applied{color:var(--ok);border-color:var(--ok)}.pill.needs_you{color:var(--warn);border-color:var(--warn)}.pill.failed{color:var(--bad);border-color:var(--bad)}.pill.ready{color:var(--ok);border-color:var(--ok)}
 .pill.fresh{background:var(--ok-bg);border-color:transparent;color:var(--ok)}
 .row{display:flex;gap:6px;flex-wrap:wrap;margin-top:8px;align-items:center}
@@ -141,7 +142,7 @@ td.sel,th.sel{width:30px;padding-right:0}td.sel input,th.sel input{width:auto}
 
   <div class="section" id="needsSec">
     <div class="section-head"><h2>Stuck <span class="count" id="ncount"></span></h2>
-      <div class="sub">Jobs the agent couldn't finish. Do what's needed in the tab, then Continue (it carries on from there), or finish them yourself.</div></div>
+      <div class="sub">Jobs the agent couldn't finish. Do what's needed in the tab, then Continue (it carries on from there), or finish them yourself. "Needs essay" jobs wait only for their written answers; they don't hold up the queue.</div></div>
     <div class="cards" id="needs"></div>
   </div>
 
@@ -319,7 +320,7 @@ async function loadToday(){
   qclear.hidden=!d.questions.length;
   questions.innerHTML=d.questions.length?d.questions.map(q=>{const opts=(q.options||[]).filter(o=>o&&!/^(select|choose)\b/i.test(o));qBodies["q"+q.id]={question_id:q.id};
       const input=opts.length?`<select id="a${q.id}"><option value="">Choose…</option>${opts.map(o=>`<option>${esc(o)}</option>`).join("")}</select>`:`<textarea id="a${q.id}" rows="2" placeholder="Your answer"></textarea>`;
-      return `<div class="qcard"><div><div class="q">${esc(q.label)}</div><div class="src mute">${jobLink(q)} · ${esc(q.title)} · ${ago(q.created)} ago</div>${q.claude_note?`<div class="mute" title="Claude looked at this one">✦ ${esc(q.claude_note)}</div>`:""}</div>
+      return `<div class="qcard"><div><div class="q">${esc(q.label)}</div><div class="src mute">${jobLink(q)} · ${esc(q.title)} · ${ago(q.created)} ago${(q.also||[]).length?` · <b>also on ${q.also.length} other form${q.also.length>1?"s":""}</b> (${esc((q.companies||[]).join(", "))}): one answer does all`:""}</div>${q.claude_note?`<div class="mute" title="Claude looked at this one">✦ ${esc(q.claude_note)}</div>`:""}</div>
         <div>${input}<div class="acts"><button class="primary" onclick="ans(${q.id})">Save</button><button class="claude" onclick="suggestFor(this,qBodies['q${q.id}'],'a${q.id}')" title="Claude looks up the company and drafts a short answer from your profile">✦ Suggest</button><button onclick="openClaude(qBodies['q${q.id}'])" title="Copies this question and the job, and opens your Claude project">Ask in Claude ↗</button><span class="spacer"></span><button class="ghost" onclick="delQuestion(${q.id})" title="Delete this question">Delete</button></div></div></div>`}).join("")
     :`<div class="card empty">No questions for you right now.</div>`;
 
@@ -328,6 +329,7 @@ async function loadToday(){
   needs.innerHTML=d.needs.map(x=>`<div class="jobcard warn">
       <div><div class="co">${jobLink(x)}</div><div class="ti">${esc(x.title)}</div></div>
       <div class="why" title="${esc(x.note)}">${esc(x.note||"")}</div>
+      ${(x.essays||[]).length?`<ol class="essays">${x.essays.map(e=>`<li>${esc(e.label)}</li>`).join("")}</ol>`:""}
       <div class="row"><button class="primary" onclick="openTab('${esc(x.id)}')" title="Opens the form in your window and fills it up to where it stopped">Open</button>${isParked(x.id)?`<button onclick="resumeJob('${esc(x.id)}')" title="You've done what it needed: the agent carries on from the page as it is, keeping what you filled">Continue</button>`:inBlended(x)?`<button onclick="setS('${x.id}','queued')" title="Let the agent try again in the background">Retry</button>`:""}<button onclick="setS('${x.id}','applied')">I applied</button><button class="claude" onclick="draftLetter('${esc(x.id)}',this)">Cover letter</button><span class="spacer"></span><button class="ghost" onclick="setS('${x.id}','skipped')">Skip</button><button class="ghost" onclick="blockCo('${esc(x.company)}')" title="Never apply to this company">Block</button><button class="ghost" onclick="delJobs(['${esc(x.id)}'])" title="Delete this job and everything about it">Delete</button></div></div>`).join("");
   drawQueue();
 }
