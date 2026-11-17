@@ -194,6 +194,13 @@ def rules(p):
     def file_field(f, job):
         return "__RESUME__"
 
+    def no_gpa(f):
+        """No university GPA yet: the list's "N/A" option, or that said in words (what you've answered before)."""
+        opts = f.get("options") or []
+        if opts:
+            return next((o for o in opts if re.match(r"^(n ?a|not applicable|none|no gpa|i (do not|don.?t) have)", _n(o))), None)
+        return "N/A - first-year student, no university GPA yet" if f["type"] in ("text", "textarea") else None
+
     # profile.yaml -> experience_policy: resume_only. You've worked nowhere and done nothing that isn't on
     # your résumé, so "Have you worked for X?", "published a paper?", "other employers during the term?" are No.
     only = p.get("experience_policy") == "resume_only"
@@ -217,6 +224,8 @@ def rules(p):
         # "Have you submitted a research paper about ML to a conference?", "Are you currently conducting research related to...?"
         (L(r"\b(submitted|published|authored|co-?authored)\b.{0,40}\b(paper|publication|journal|conference|article)s?\b"
            r"|\b(currently|presently) (conducting|doing|engaged in|involved in) research\b"), none_of_it),
+        # "Are you bound by any contract that could restrict your ability to carry out the job?" (no employer, so no contract)
+        (L(r"\bbound by (any|a|an)\b.{0,30}\b(contract|agreement|obligation)"), none_of_it),
         # "Do you plan to continue working for other employers during your contract?"
         (L(r"\b(work|working|employ\w*) (for|with) (any )?other (employers?|compan\w*)|\bother (employment|jobs?|work) (during|while)|\boutside employment\b"), none_of_it),
         (L(r"privacy|certify|acknowledge|attest|i agree|do you agree|\bterms (of|and|&)|consent|accurate and complete|true and (correct|complete)|code of conduct|california residents"
@@ -294,7 +303,7 @@ def rules(p):
          lambda f, j: choose(e["major"], f.get("options")) or choose("computer science", f.get("options")) or e["major"]),
         (L(r"(highest|level of) (level of )?(education|degree)|degree status|education level"), education_level),
         (L(r"degree"), lambda f, j: choose("bachelor", f.get("options")) or e["degree"] if f.get("options") else e["degree"]),
-        (L(r"\bgpa\b|grade point"), lambda f, j: e.get("gpa") or None),
+        (L(r"\bgpa\b|grade point"), lambda f, j: e.get("gpa") or no_gpa(f)),
         (L(r"\b18\b|age of majority|legal age"), lambda f, j: None if p.get("over_18") is None else yn(p["over_18"])),
         (L(r"relocat"), lambda f, j: yn(pref["willing_to_relocate"])),
         # "Can you work out of McLean, VA for the duration of the internship?"
@@ -571,7 +580,7 @@ def build_plan(fields, job, page_text="", variant=None, use_llm=None, support=Fa
     ask_q = todo
     if todo and (use_llm or facts) and llm.available():
         mine = [f for f in todo if f.get("required") or f["type"] not in ("text", "textarea")]
-        mine = mine if use_llm else [f for f in mine if not open_ended(f)]
+        mine = mine if use_llm else [f for f in mine if not is_essay(f.get("label"), f["type"])]
         ask_q = [f for f in todo if f not in mine]
         if mine:
             try:

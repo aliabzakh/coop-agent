@@ -71,7 +71,14 @@ def complete_json(system, user, model=MODEL_SMART, max_tokens=2000, **kw):
     note = "Reply with a single JSON object and nothing else."
     system = system + "\n" + note if isinstance(system, str) else [system[0] + "\n" + note, *system[1:]]
     text = complete(system, user, model, max_tokens, **kw)
-    m = re.search(r"\{.*\}", text[text.find("{"):] if "{" in text else text, re.S)
-    if not m:
+    # the first JSON object in the reply; anything after it (a second object, a note) is ignored
+    start = text.find("{")
+    if start < 0:
         raise ValueError(f"no JSON in model reply: {text[:200]}")
-    return json.loads(m.group(0))
+    try:
+        return json.JSONDecoder().raw_decode(text[start:])[0]
+    except json.JSONDecodeError:
+        m = re.search(r"\{.*\}", text[start:], re.S)
+        if not m:
+            raise ValueError(f"no JSON in model reply: {text[:200]}")
+        return json.loads(m.group(0))

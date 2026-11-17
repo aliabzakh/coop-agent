@@ -42,8 +42,10 @@ def test_emails():
 
 
 def test_never_guesses_unknown_facts():
-    step = plan_for("What is your current cumulative GPA?", "text", None)
+    step = plan_for("What year did you graduate from high school?", "text", None)
     assert step["action"] == "ask"
+    # no university GPA yet is a fact the profile does give (gpa: ""), said the way you've answered it before
+    assert plan_for("What is your current cumulative GPA?", "text", None)["value"] == "N/A - first-year student, no university GPA yet"
 
 
 def test_traps():
@@ -720,6 +722,27 @@ def test_support_submit_keeps_answers_and_marks_applied():
         assert other["job_id"].startswith("m-") and other["job_id"] != "ic"      # a page no job has: a job of its own
     finally:
         db.DATA, server.DATA = real
+
+
+def test_factual_pass_gets_choice_questions_and_parses_any_reply():
+    """A pick worded "Describe your experience ..." goes to Claude's factual pass (it's not writing); a reply
+    with something after its JSON still parses; no GPA yet is "N/A"; no employer means no binding contract."""
+    from agent import answers
+    assert plan_for("What is your current GPA?", "combobox", ["3.5-4.0", "3.0-3.49", "N/A"])["value"] == "N/A"
+    assert plan_for("What is your current GPA?", "text", None)["value"].startswith("N/A - first-year")
+    assert plan_for("Are you bound by any contract that could restrict your ability to carry out the job?", "combobox")["value"] == "No"
+    real = (llm.complete, llm.available, answers.claude_settings)
+    sent = []
+    llm.complete = lambda system, user, *a, **k: sent.append(user) or '{"answers": {"k": {"value": "I have not worked with 3D data", "source": "resume"}}}\n{"note": "extra"}'
+    llm.available = lambda: True
+    answers.claude_settings = lambda: {"written_answers": False, "factual_answers": True}
+    try:
+        f = [{"key": "k", "label": "Describe your understanding of 3D geometry concepts used in computer vision.", "type": "combobox",
+              "options": ["I have not worked with 3D data", "I have used depth cameras"], "required": True}]
+        step = build_plan(f, US_JOB)[0]
+        assert sent and step["value"] == "I have not worked with 3D data", step
+    finally:
+        llm.complete, llm.available, answers.claude_settings = real
 
 
 if __name__ == "__main__":
