@@ -23,17 +23,63 @@
     const ok = document.execCommand("copy"); t.remove(); return ok;
   }
 
+  // The page's essay boxes: visible text areas asking for writing (not an address, a name or a cover letter).
+  const SHORT = /\b(state|province|city|country|address|e-?mail|phone|zip|postal|gpa|referr\w*|accommodation|rank|name|title|employer|date|year|month|salary|compensation|pronoun|link|url|cover letter|resume|résumé)\b/i;
+  function fieldLabel(el) {
+    const by = (el.getAttribute("aria-labelledby") || "").split(/\s+/).filter(Boolean).map((id) => document.getElementById(id)?.textContent || "").join(" ").trim();
+    const own = by || (el.labels && el.labels[0] ? el.labels[0].textContent : "") || el.getAttribute("aria-label") || "";
+    if (own.trim()) return own.trim();
+    for (let p = el.parentElement, i = 0; p && i < 4; p = p.parentElement, i++) {
+      const t = (p.querySelector("label, legend, h3, h4, [class*=label], [class*=question]")?.textContent || "").trim();
+      if (t) return t;
+    }
+    return el.placeholder || "";
+  }
+  function essayBoxes() {
+    return [...document.querySelectorAll("textarea")]
+      .filter((t) => (window.__caNoLayout || t.getClientRects().length) && !t.disabled && !t.readOnly)
+      .map((el) => ({ el, label: fieldLabel(el).replace(/\s+/g, " ").replace(/\s*\*\s*$/, "").slice(0, 600) }))
+      .filter((x) => x.label && !SHORT.test(x.label));
+  }
+  let asked = [];          // the essay boxes the last "Ask Claude" message was about, in its order
+
   // What a Claude chat needs about this job; the project already holds your profile and résumé.
+  // With nothing selected, every essay box on the page goes in one message, answered as "=== 1 ===" sections.
   function claudePrompt() {
     const picked = String(window.getSelection() || "").trim().slice(0, 1500);
-    const posting = (document.body?.innerText || "").replace(/\n{3,}/g, "\n\n").trim().slice(0, 7000);
+    const posting = (document.body?.innerText || document.body?.textContent || "").replace(/\n{3,}/g, "\n\n").trim().slice(0, 7000);
+    asked = picked ? [] : essayBoxes();
+    const qs = asked.map((x, i) => `${i + 1}. ${x.label}`).join("\n\n");
     return [
       `I'm applying to this job: ${document.title} (${location.href})`,
-      picked ? `Question on the application form:\n"${picked}"` : "Help me with the open-ended questions on this application (I'll paste them next).",
-      "Answer in my voice using only facts from this project's instructions and files. Respect any word or character limit, and give the answer ready to paste, with no preamble.",
+      picked ? `Question on the application form:\n"${picked}"`
+        : asked.length ? `The application asks these ${asked.length} written question${asked.length > 1 ? "s" : ""}:\n\n${qs}`
+        : "Help me with the open-ended questions on this application (I'll paste them next).",
+      "Answer in my voice using only facts from this project's instructions and files (my experience is only what's on my résumé; never invent anything). Respect any word or character limit, and give the answer ready to paste, with no preamble.",
+      asked.length > 1 ? "Reply with every answer under its own marker line and nothing else, like this:\n=== 1 ===\n<answer to question 1>\n=== 2 ===\n<answer to question 2>" : "",
       `Text of the page, as copied:\n${posting}`,
-    ].join("\n\n");
+    ].filter(Boolean).join("\n\n");
   }
+
+  // Claude's reply -> the essay boxes it answers (marked orange: check them before you submit).
+  function fillReply(text, boxes = asked.length ? asked : essayBoxes()) {
+    const parts = String(text || "").split(/^\s*={2,}\s*(\d+)\s*={2,}\s*$/m), answers = {};
+    if (parts.length < 3) { if (boxes.length === 1 && text.trim()) answers[1] = text.trim(); }
+    else for (let i = 1; i < parts.length - 1; i += 2) answers[+parts[i]] = parts[i + 1].trim();
+    const set = Object.getOwnPropertyDescriptor(window.HTMLTextAreaElement.prototype, "value").set;
+    let n = 0;
+    boxes.forEach((x, i) => {
+      const a = answers[i + 1];
+      if (!a) return;
+      set.call(x.el, a);           // the native setter, so React-style forms see the change
+      x.el.dispatchEvent(new window.Event("input", { bubbles: true }));
+      x.el.dispatchEvent(new window.Event("change", { bubbles: true }));
+      x.el.style.outline = "2px solid #f0a020";
+      n++;
+    });
+    return n;
+  }
+  window.__caSupportEssays = { essayBoxes, claudePrompt, fillReply };      // for tests
 
   function build() {
     host = document.createElement("div");
@@ -53,6 +99,7 @@
       .seg{display:flex;gap:4px;margin-top:4px}.seg button{flex:1;padding:5px;border-radius:7px;border:1px solid #3a4560;background:none;color:#cdd3e0;cursor:pointer}
       .seg button.on{background:#fff;color:#1d2433;border-color:#fff;font-weight:600}
       .lab{color:#9aa3b8;font-size:11px;margin-top:10px}
+      textarea{width:100%;margin-top:6px;border-radius:8px;border:1px solid #3a4560;background:#11172a;color:#fff;padding:6px}
       .st{margin-top:10px;color:#cdd3e0;font-size:12px;min-height:16px}
       .x{display:block;margin-top:8px;background:none;border:0;color:#9aa3b8;cursor:pointer;font-size:11px;padding:0;text-decoration:underline}
     </style>
@@ -62,7 +109,9 @@
       <div class="seg"><button data-v="regular">2030</button><button data-v="2031">2031</button></div>
       <button class="b p" id="fill" title="Your profile, work history and saved answers only. No Claude; it never presses Next or Submit.">Fill easy fields</button>
       <button class="b" id="upload">Upload résumé here</button>
-      <button class="b" id="claude" title="Select a question on the page first: it goes along with the job's details">Ask Claude in my project ↗</button>
+      <button class="b" id="claude" title="Copies every essay question on this page (or the text you selected) and the job, for one chat in your Claude project">Ask Claude in my project ↗</button>
+      <div id="replyBox" hidden><textarea id="reply" rows="4" placeholder="Paste Claude's reply here"></textarea>
+        <button class="b" id="fillReply">Put the answers in the page</button></div>
       <button class="b" id="sheet">Reference sheet ↗</button>
       <div class="st" id="st"></div>
       <button class="x" id="hide" title="Don't show this button on this site again">hide on this site</button>
@@ -90,7 +139,14 @@
     $("claude").onclick = async () => {
       const ok = await copy(claudePrompt());
       await send({ type: "support_open", what: "claude" });
-      say(ok ? "Opened your Claude project. This job's details are on the clipboard: start a chat and paste (⌘V)." : "Opened your Claude project (copying failed: select the job text and copy it yourself).");
+      $("replyBox").hidden = !asked.length;
+      say(!ok ? "Opened your Claude project (copying failed: select the job text and copy it yourself)."
+        : asked.length ? `Opened your Claude project. The ${asked.length} essay question${asked.length > 1 ? "s" : ""} on this page and the job are on the clipboard: start a chat, paste (⌘V), then paste Claude's reply below.`
+        : "Opened your Claude project. This job's details are on the clipboard: start a chat and paste (⌘V).");
+    };
+    $("fillReply").onclick = () => {
+      const n = fillReply($("reply").value);
+      say(n ? `Put ${n} answer${n > 1 ? "s" : ""} in the page (outlined orange). Read them over before you submit.` : "No answers found: paste Claude's whole reply, with its === 1 === lines.");
     };
     $("sheet").onclick = () => send({ type: "support_open", what: "sheet" });
     $("hide").onclick = async () => {

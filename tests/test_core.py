@@ -663,6 +663,40 @@ def test_essays_go_to_stuck_and_tick_boxes_group():
         db.DATA, server.DATA = real
 
 
+def test_essays_through_the_claude_project():
+    """A job's essays go out as one message for your Claude project; the "=== 1 ===" reply is split back,
+    kept for that job (and the same question on the company's other jobs), never put in the bank."""
+    import tempfile
+    from agent import server, support
+    assert support.split_reply("=== 1 ===\nA.\n\n=== 2 ===\nB.\n", 2) == ["A.", "B."]
+    assert support.split_reply("Just one answer.", 1) == ["Just one answer."]
+    assert support.split_reply("=== 2 ===\nB.", 2) == ["", "B."]
+    tmp = pathlib.Path(tempfile.mkdtemp())
+    real = (db.DATA, server.DATA)
+    db.DATA = server.DATA = tmp
+    try:
+        with db.conn() as c:
+            for jid in ("x1", "x2"):
+                c.execute("INSERT INTO jobs(id,company,title,url,ats,status,note,jd,created,updated) VALUES(?,?,?,?,?,?,?,?,1,1)",
+                          (jid, "Addepar", "Intern " + jid, "https://x/" + jid, "greenhouse", "needs_you",
+                           "1 question(s) waiting for you in the dashboard; the rest is filled", "We build wealth software."))
+            for jid, label in (("x1", "Why Addepar? (150 words max)"), ("x1", "Tell us about a project you're proud of"), ("x2", "Why Addepar? (150 words max)")):
+                c.execute("INSERT INTO questions(job_id,label,field_type,options,status,created) VALUES(?,?,'textarea','[]','open',1)", (jid, label))
+        w = server.essays_waiting()
+        j = next(x for x in w["jobs"] if x["id"] == "x1")
+        assert [e["label"] for e in j["essays"]] == ["Why Addepar? (150 words max)", "Tell us about a project you're proud of"]
+        assert "1. Why Addepar? (150 words max)" in j["prompt"] and "=== 1 ===" in j["prompt"] and "wealth software" in j["prompt"]
+        out = server.essays_save(server.EssaysIn(job_id="x1", reply="=== 1 ===\nBecause portfolios.\n=== 2 ===\nSightline."))
+        assert out["saved"] == 3 and sorted(out["requeued"]) == ["x1", "x2"] and out["missing"] == 0     # x2's same question too
+        assert db.get_job("x2")["status"] == "queued" and db.get_job("x2")["priority"] == 1
+        with db.conn() as c:
+            kept = {(r["job_id"], r["answer"]) for r in c.execute("SELECT job_id, answer FROM job_answers")}
+            assert ("x2", "Because portfolios.") in kept and ("x1", "Sightline.") in kept
+            assert not c.execute("SELECT COUNT(*) FROM answer_bank").fetchone()[0]      # essays are never reused on other companies' forms
+    finally:
+        db.DATA, server.DATA = real
+
+
 if __name__ == "__main__":
     for name, fn in list(globals().items()):
         if name.startswith("test_"):

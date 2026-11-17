@@ -196,4 +196,32 @@ def prompt_for(job, question=""):
     ] if x)
 
 
+MARK = re.compile(r"^\s*={2,}\s*(\d+)\s*={2,}\s*$", re.M)
+
+
+def essays_prompt(job, questions):
+    """One chat message in your Claude project for every essay a job is waiting on. The reply comes
+    back as "=== 1 ===" sections, which the dashboard (or the Support panel) splits into the boxes."""
+    jd = re.sub(r"\n{3,}", "\n\n", (job or {}).get("jd") or "").strip()[:7000]
+    qs = "\n\n".join(f"{i}. {q}" for i, q in enumerate(questions, 1))
+    return "\n\n".join(x for x in [
+        f"I'm applying to {job.get('title') or 'this role'} at {job.get('company') or 'this company'} ({job.get('url', '')}).",
+        f"The application asks these {len(questions)} written question{'s' if len(questions) != 1 else ''}:\n\n{qs}",
+        "Write each answer in my voice, using only facts from this project's instructions and files (my experience is "
+        "only what's on my résumé; never invent anything). Facts about the company come from the posting below or a web "
+        "search; say nothing you can't back up. Respect each question's word or character limit; without one, 60-120 words.",
+        "Reply with every answer under its own marker line and nothing else, like this:\n=== 1 ===\n<answer to question 1>\n=== 2 ===\n<answer to question 2>",
+        f"Job posting:\n{jd}" if jd else "There's no saved posting text: look the role up if you need to.",
+    ] if x)
+
+
+def split_reply(text, n):
+    """Claude's reply -> [answer 1, answer 2, ...] (n long; "" where a marker is missing)."""
+    parts = MARK.split(text or "")
+    if len(parts) < 3:                      # no markers: a single answer is the whole reply
+        return [(text or "").strip()] + [""] * (n - 1) if n else []
+    got = {int(parts[i]): parts[i + 1].strip() for i in range(1, len(parts) - 1, 2)}
+    return [got.get(i, "") for i in range(1, n + 1)]
+
+
 VARIANT_LABELS = VARIANTS

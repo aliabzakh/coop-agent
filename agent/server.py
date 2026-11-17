@@ -57,7 +57,7 @@ def _open_by_job():
     out = {}
     with db.conn() as c:
         for r in c.execute("SELECT q.*, j.company, j.title, j.url FROM questions q JOIN jobs j ON j.id=q.job_id "
-                           "WHERE q.status='open' ORDER BY q.created DESC"):
+                           "WHERE q.status='open' ORDER BY q.created DESC, q.id DESC"):
             q = db.row(r)
             q["essay"] = answers.is_essay(q.get("label"), q.get("field_type") or "text")
             out.setdefault(q["job_id"], {"essays": [], "ticks": []})["essays" if q["essay"] else "ticks"].append(q)
@@ -852,6 +852,67 @@ def support_jobs(scope: str = "other"):
         rows = _queue(c, where, tuple(ats) if where else (), 300)
         total = c.execute(f"SELECT COUNT(*) FROM jobs WHERE status IN ('queued','new') {where}", tuple(ats) if where else ()).fetchone()[0]
     return {"jobs": rows, "total": total, "blended_ats": ats}
+
+
+# ---------------------------------------------------------------- essays (written in your Claude project, not by the API)
+@app.get("/api/essays", dependencies=[Depends(auth)])
+def essays_waiting():
+    """Stuck jobs waiting for written answers, with the chat message for your Claude project."""
+    from . import support
+    open_q = _open_by_job()
+    out = []
+    with db.conn() as c:
+        jobs = [db.row(r) for r in c.execute("SELECT id,company,title,url,ats,jd,note,updated FROM jobs WHERE status='needs_you' ORDER BY updated DESC")]
+    for j in jobs:
+        es = list(reversed((open_q.get(j["id"]) or {}).get("essays") or []))
+        if es:
+            out.append({**{k: j[k] for k in ("id", "company", "title", "url", "ats", "updated")},
+                        "essays": [{"id": e["id"], "label": e["label"]} for e in es],
+                        "prompt": support.essays_prompt(j, [e["label"] for e in es])})
+    return {"jobs": out, "project": (targets().get("support") or {}).get("claude_project", "")}
+
+
+class EssaysIn(BaseModel):
+    job_id: str
+    answers: dict = {}        # question id -> your answer
+    reply: str = ""           # or Claude's whole reply, "=== 1 ===" sections in the order the questions were given
+    share: bool = True        # the same question on this company's other jobs gets the same answer
+
+
+@app.post("/api/essays", dependencies=[Depends(auth)])
+def essays_save(body: EssaysIn):
+    """Save a job's written answers: kept for that job only (never in the bank for every form). A job
+    with nothing left open goes back in the queue, ahead of the rest."""
+    from . import support
+    job = db.get_job(body.job_id)
+    if not job:
+        raise HTTPException(404)
+    es = list(reversed((_open_by_job().get(body.job_id) or {}).get("essays") or []))
+    given = {int(k): str(v).strip() for k, v in (body.answers or {}).items() if str(v).strip()}
+    if body.reply.strip():
+        for e, a in zip(es, support.split_reply(body.reply, len(es))):
+            if a and e["id"] not in given:
+                given[e["id"]] = a
+    by_id = {e["id"]: e for e in es}
+    put = []                      # (job, question label, answer)
+    with db.conn() as c:
+        for qid, text in given.items():
+            e = by_id.get(qid)
+            if not e:
+                continue
+            same = [e]
+            if body.share:       # Addepar asks the same thing on all five of its jobs
+                same += [db.row(r) for r in c.execute(
+                    "SELECT q.* FROM questions q JOIN jobs j ON j.id=q.job_id WHERE q.status='open' AND q.id<>? AND lower(j.company)=lower(?)",
+                    (qid, job["company"])) if db.norm_key(r["label"]) == db.norm_key(e["label"])]
+            for r in same:
+                c.execute("UPDATE questions SET answer=?, status='answered' WHERE id=?", (text, r["id"]))
+                put.append((r["job_id"], r["label"], text))
+    for job_id, label, text in put:
+        db.job_answer_put(job_id, label, text)
+    requeued = [j for j in dict.fromkeys(j for j, _, _ in put) if _requeue_if_done(j, note="essays added, retrying")]
+    saved = len(put)
+    return {"saved": saved, "requeued": requeued, "missing": len([e for e in es if e["id"] not in given])}
 
 
 @app.get("/api/support/prompt", dependencies=[Depends(auth)])
