@@ -29,7 +29,7 @@ RULES = (
     "can reuse the answers. HARD RULES:\n"
     "1. Use only facts in the PROFILE, RÉSUMÉ and SAVED ANSWERS. Never invent experience, numbers, "
     "dates, grades, skills, people, preferences or availability.\n"
-    + answers.RECORD_RULE +
+    "{record}"
     "2. For every question pick one kind:\n"
     "   - \"answer\": the same answer is right on ANY company's form (contact details, education, "
     "work authorization, EEO, 'do you have certification X', 'how many internships', languages, "
@@ -77,7 +77,7 @@ def _system():
         saved = [(r["label"], r["answer"]) for r in c.execute(
             "SELECT label, answer FROM answer_bank WHERE COALESCE(source,'you')='you' ORDER BY key LIMIT 120")]
     # Stable part first (cached across calls); your saved answers, which change, in a block after it.
-    return [RULES + f"\n\nPROFILE (YAML):\n{yaml.safe_dump(p, sort_keys=False, allow_unicode=True)}"
+    return [RULES.replace("{record}", answers.record_rule(profile())) + f"\n\nPROFILE (YAML):\n{yaml.safe_dump(p, sort_keys=False, allow_unicode=True)}"
             + f"\n\nRÉSUMÉ:\n{answers.resume_text()[:6000]}",
             "SAVED ANSWERS (the candidate's own):\n" + "\n".join(f"- {l} -> {a}" for l, a in saved)]
 

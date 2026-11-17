@@ -602,6 +602,24 @@ def test_greenhouse_wording_and_entries():
         llm.available = real
 
 
+def test_resume_only_experience():
+    """profile.yaml -> experience_policy: resume_only: nowhere else worked, nothing else done."""
+    no = ["Have you previously been employed with Intermountain Health, SelectHealth?",
+          "As we are majority owned by Tencent, we would like to know if you have worked for Tencent or an affiliate.",
+          "Have you submitted a research paper about Machine Learning or AI to a conference or journal?",
+          "Are you currently conducting research related to the subject matter of this role?"]
+    for l in no:
+        assert plan_for(l)["value"] == "No", l
+    assert plan_for("Do you plan to continue working for other employers during your contract at Zoox?", "textarea", None)["value"] == "No"
+    assert plan_for("Have you previously been employed at Affirm?", "radio",
+                    ["I have previously been employed at Affirm", "I have not previously been employed at Affirm"])["value"] == "I have not previously been employed at Affirm"
+    # a skill, or experience by length, isn't this rule's: those still go to the record / to you
+    assert plan_for("Have you worked with Python?")["action"] == "ask"
+    assert plan_for("Have you worked at least 2 years in industry?")["action"] == "ask"
+    from agent import answers
+    assert "RÉSUMÉ-ONLY" in answers.record_rule() and "RÉSUMÉ-ONLY" not in answers.record_rule({})
+
+
 if __name__ == "__main__":
     for name, fn in list(globals().items()):
         if name.startswith("test_"):

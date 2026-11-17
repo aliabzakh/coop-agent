@@ -45,7 +45,7 @@ def choose(value, options):
             return o
     if v in ("yes", "no"):
         return next((o for o in opts if _n(o).split(" ")[0] in (v, v + ",")), None) or \
-            (next((o for o in opts if re.match(r"(never|none|not (applicable|currently)|n a$|i (do not|don.?t) (have|hold))", _n(o))), None) if v == "no" else None)
+            (next((o for o in opts if re.match(r"(never|none|not (applicable|currently)|n a$|i (do not|don.?t) (have|hold)|i have (not|never))", _n(o))), None) if v == "no" else None)
     for o in opts:
         if _n(o).startswith(v) or (len(_n(o)) > 3 and _n(o) in v) or (len(v) > 3 and v in _n(o)):
             return o
@@ -194,12 +194,31 @@ def rules(p):
     def file_field(f, job):
         return "__RESUME__"
 
+    # profile.yaml -> experience_policy: resume_only. You've worked nowhere and done nothing that isn't on
+    # your résumé, so "Have you worked for X?", "published a paper?", "other employers during the term?" are No.
+    only = p.get("experience_policy") == "resume_only"
+    mine = [_n(x.get("company")) for x in p.get("experience") or [] if x.get("company")]
+
+    def none_of_it(f, job):
+        if not only or any(m and m in _n(f["label"]) for m in mine):     # asks about a place you did work: not this rule's
+            return None
+        opts = f.get("options") or []
+        return (choose("no", opts) or choose("none", opts)) if opts else "No"
+
     L = lambda s: re.compile(s, re.I)
     return [
         (L(r"cover letter"), lambda f, j: "__COVER__"),
         (L(r"\b(resume|résumé|cv)\b") , lambda f, j: "__RESUME__" if f["type"] == "file" else ("__RESUME_TEXT__" if f["type"] == "textarea" else None)),
         (L(r"(sms|text message|whatsapp|marketing|newsletter|talent (community|network)|job alerts|future (job )?opportunit)"),
          lambda f, j: yn(p["consent"]["marketing_or_sms_opt_in"])),
+        # "Have you previously been employed with Intermountain Health?", "...know if you have worked for Tencent"
+        (L(r"^(?=.*\b(have|had|did|are|were|if) you\b)(?!^\W*if (yes|so)\b).*(\b(employed|been an? (employee|intern|contractor|co-?op))\b.{0,12}\b(for|at|by|with)\b"
+           r"|\b(worked|interned)\b.{0,6}\b(for|at|by)\b(?! (least|most)\b))"), none_of_it),
+        # "Have you submitted a research paper about ML to a conference?", "Are you currently conducting research related to...?"
+        (L(r"\b(submitted|published|authored|co-?authored)\b.{0,40}\b(paper|publication|journal|conference|article)s?\b"
+           r"|\b(currently|presently) (conducting|doing|engaged in|involved in) research\b"), none_of_it),
+        # "Do you plan to continue working for other employers during your contract?"
+        (L(r"\b(work|working|employ\w*) (for|with) (any )?other (employers?|compan\w*)|\bother (employment|jobs?|work) (during|while)|\boutside employment\b"), none_of_it),
         (L(r"privacy|certify|acknowledge|attest|i agree|do you agree|\bterms (of|and|&)|consent|accurate and complete|true and (correct|complete)|code of conduct|california residents"
            r"|^i hereby|^i (confirm|understand)\b|e-?verify|authori[sz]e .{0,40}\b(to )?(contact|obtain|verify)|release .{0,40}liabilit"), ack),
         (L(r"preferred (first )?name|nickname"), lambda f, j: p["name"]["preferred"]),
@@ -561,6 +580,21 @@ RECORD_RULE = (
     "facts outside that record (current offers, prior interviews, relatives, a GPA that isn't given, "
     "dates of citizenship): those still need the candidate.\n")
 
+# profile.yaml -> experience_policy: resume_only. Added to RECORD_RULE wherever Claude answers for you.
+RESUME_ONLY_RULE = (
+    "RÉSUMÉ-ONLY EXPERIENCE: the candidate has worked at no company, and has no experience, research, "
+    "publications, tools or projects, beyond what the résumé lists. So \"Have you worked / interned / been "
+    "employed at or with <company>?\" is No; \"Have you done / worked on / used X?\" where the résumé doesn't "
+    "show X is No, or the option meaning none / no experience (the lowest level); current employer: none "
+    "(full-time student); current job title: Student; \"submitted a paper\" / \"conducting research\": No; "
+    "\"will you work for other employers during the internship\": No. This does NOT cover preferences "
+    "(location, team, salary, travel) or other hiring processes (interviews, offers): those still need the candidate.\n")
+
+
+def record_rule(p=None):
+    p = p if p is not None else profile()
+    return RECORD_RULE + (RESUME_ONLY_RULE if p.get("experience_policy") == "resume_only" else "")
+
 
 def model_answers(fields, job, page_text, p, written=True):
     spec = [{"key": f["key"], "question": f["label"], "type": f["type"], "required": bool(f.get("required")),
@@ -570,7 +604,7 @@ def model_answers(fields, job, page_text, p, written=True):
         "1. Use only facts in the PROFILE and RÉSUMÉ. Never invent experience, numbers, dates, grades, "
         "skills, people or preferences.\n"
         "2. If a question asks for a fact about the candidate that is not given, return {\"ask\": true}.\n"
-        + RECORD_RULE
+        + record_rule(p)
         + ("3. Open-ended questions (why this company, describe a project, what interests you) may be written "
            "in the candidate's voice, 50-140 words, plain and specific, built only from given facts and the job "
            "description. No clichés, no exaggeration.\n" if written else
