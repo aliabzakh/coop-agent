@@ -81,6 +81,59 @@
   }
   window.__caSupportEssays = { essayBoxes, claudePrompt, fillReply };      // for tests
 
+  // ------------------------------------------------------------------ you press Submit
+  // What you typed is kept for this job (written answers, picks), the way Blended remembers a form,
+  // and when the confirmation shows (on this page, or the next one in this tab) the job is marked
+  // "applied yourself" in History. Passwords and contact basics are never sent.
+  const SKIP = /password|passcode|\bssn\b|social (security|insurance)|passport|credit card|date of birth|\bdob\b|^(legal |preferred )?(first|last|full|middle) ?name|^name$|e-?mail|phone|^(street|address|city|zip|postal)/i;
+  const CONFIRM = /thank(s| you) for (applying|your application|submitting)|application (has been |was )?(successfully )?(submitted|received)|we('ve| have) received your application|successfully submitted|application complete/i;
+  function typed() {
+    const out = [], seen = new Set();
+    for (const el of document.querySelectorAll("textarea, select, input")) {
+      const t = (el.type || "").toLowerCase();
+      if (["hidden", "password", "file", "submit", "button", "search", "email", "tel"].includes(t) || el.closest("#__ca_support")) continue;
+      if ((t === "radio" || t === "checkbox") && !el.checked) continue;
+      let label = fieldLabel(el), value = el.tagName === "SELECT" ? (el.selectedOptions[0]?.textContent || "") : el.value;
+      if (t === "radio" || t === "checkbox") {     // the question is the group's legend; the value is the option's own label
+        const group = el.closest("fieldset, [role=radiogroup], [role=group]");
+        value = (el.labels && el.labels[0] ? el.labels[0].textContent : "") || value;
+        label = (group?.querySelector("legend, [class*=label], [class*=question]")?.textContent || label);
+      }
+      label = String(label || "").replace(/\s+/g, " ").replace(/\s*\*\s*$/, "").trim().slice(0, 300);
+      value = String(value || "").trim();
+      if (!label || !value || /^(select|choose)\b/i.test(value) || SKIP.test(label) || seen.has(label + "|" + value)) continue;
+      seen.add(label + "|" + value);
+      out.push({ label, type: el.tagName === "TEXTAREA" ? "textarea" : el.tagName === "SELECT" ? "select" : t || "text", value: value.slice(0, 4000) });
+    }
+    return out;
+  }
+  const formGone = () => [...document.querySelectorAll("input:not([type=hidden]), textarea, select")]
+    .filter((e) => (window.__caNoLayout || e.getClientRects().length) && !e.closest("#__ca_support")).length < 3;
+  const confirmedHere = () => CONFIRM.test((document.body?.innerText || document.body?.textContent || "").slice(0, 6000)) && formGone();
+  let submittedAt = 0;
+  function onSubmit() {
+    if (!info?.show || Date.now() - submittedAt < 5000) return;
+    submittedAt = Date.now();
+    try { sessionStorage.setItem("__caSubmitted", JSON.stringify({ url: location.href, t: Date.now() })); } catch (_) { /* storage off */ }
+    send({ type: "support_submitted", url: location.href, fields: typed() });
+    let n = 0;                           // a form that shows its thank-you on the same page
+    const poll = setInterval(() => {
+      if (confirmedHere()) { clearInterval(poll); confirmed(location.href); }
+      else if (++n > 30) clearInterval(poll);
+    }, 2000);
+  }
+  function confirmed(url) {
+    try { sessionStorage.removeItem("__caSubmitted"); } catch (_) { /* storage off */ }
+    send({ type: "support_submitted", url, confirmed: true });
+    if (host) host.shadowRoot.getElementById("st").textContent = "Submitted: marked \"applied yourself\" in History.";
+  }
+  document.addEventListener("submit", onSubmit, true);
+  document.addEventListener("click", (e) => {
+    const b = e.target?.closest?.("button, input[type=submit], [role=button]");
+    if (b && !b.closest("#__ca_support") && /^\s*(submit|send)( (my |your )?application)?\s*$|^\s*apply( now)?\s*$/i.test(b.textContent || b.value || "")) onSubmit();
+  }, true);
+  window.__caSupportSubmit = { typed, confirmedHere, onSubmit };       // for tests
+
   function build() {
     host = document.createElement("div");
     host.id = "__ca_support";
@@ -160,6 +213,10 @@
   async function start() {
     info = await send({ type: "support_hello" });
     if (!info.show) return;
+    try {             // the page after a Submit you pressed (same tab): is it the confirmation?
+      const was = JSON.parse(sessionStorage.getItem("__caSubmitted") || "null");
+      if (was && Date.now() - was.t < 10 * 60e3) setTimeout(() => confirmedHere() && confirmed(was.url), 2500);
+    } catch (_) { /* storage off */ }
     for (let i = 0; i < 10 && !looksLikeJob(); i++) await new Promise((r) => setTimeout(r, 2000));   // pages that build their form late
     if (looksLikeJob() && !host) build();
   }

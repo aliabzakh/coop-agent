@@ -659,6 +659,9 @@ chrome.runtime.onMessage.addListener((msg, sender, reply) => {
         return reply({ show: c.mode === "support" && !agentTab && !supportHidden.includes(hostName), variant: supportVariant || s.variant || "regular" });
       }
       case "support_fill": case "support_upload": return reply(sender.tab ? await supportOnTab(sender.tab, msg.type, msg.variant) : { error: "no tab" });
+      // You pressed Submit on a job you're doing yourself (fields: what you typed), or its confirmation showed
+      case "support_submitted": return reply(await api("/api/support/submitted", { method: "POST",
+        body: { url: msg.url || sender.tab?.url || "", title: sender.tab?.title || "", fields: msg.fields || [], confirmed: !!msg.confirmed } }).catch((e) => ({ error: e.message })));
       case "support_open": {
         const c = await cfg(), s = await supportInfo();
         const url = msg.what === "claude" ? s.claude_project || "https://claude.ai/new" : c.server + "/#support";

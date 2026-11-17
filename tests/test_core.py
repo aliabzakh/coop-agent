@@ -697,6 +697,31 @@ def test_essays_through_the_claude_project():
         db.DATA, server.DATA = real
 
 
+def test_support_submit_keeps_answers_and_marks_applied():
+    """Support: Submit on the queue's own job keeps what you typed for it; the confirmation marks it applied yourself."""
+    import tempfile
+    from agent import server
+    tmp = pathlib.Path(tempfile.mkdtemp())
+    real = (db.DATA, server.DATA)
+    db.DATA = server.DATA = tmp
+    try:
+        with db.conn() as c:
+            c.execute("INSERT INTO jobs(id,company,title,url,ats,status,source,created,updated) VALUES('ic','Acme','Intern','https://acme.icims.com/jobs/77/intern','icims','queued','simplify',1,1)")
+        out = server.support_submitted(server.SupportSubmitIn(url="https://acme.icims.com/jobs/77/intern/job?mode=apply", fields=[
+            {"label": "Why Acme?", "type": "textarea", "value": "Because robots."}, {"label": "Willing to travel?", "type": "radio", "value": "Yes"}]))
+        assert out["job_id"] == "ic" and out["kept"] == 2 and db.get_job("ic")["status"] == "queued"
+        with db.conn() as c:
+            assert {r["answer"] for r in c.execute("SELECT answer FROM job_answers WHERE job_id='ic'")} == {"Because robots.", "Yes"}
+        server.support_submitted(server.SupportSubmitIn(url="https://acme.icims.com/jobs/77/intern/job?mode=apply", confirmed=True))
+        assert db.get_job("ic")["status"] == "applied"
+        with db.conn() as c:
+            assert c.execute("SELECT mode FROM applications WHERE job_id='ic'").fetchone()[0] == "yourself"
+        other = server.support_submitted(server.SupportSubmitIn(url="https://elsewhere.example.com/apply", title="Other job"))
+        assert other["job_id"].startswith("m-") and other["job_id"] != "ic"      # a page no job has: a job of its own
+    finally:
+        db.DATA, server.DATA = real
+
+
 if __name__ == "__main__":
     for name, fn in list(globals().items()):
         if name.startswith("test_"):

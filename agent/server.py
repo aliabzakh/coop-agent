@@ -915,6 +915,48 @@ def essays_save(body: EssaysIn):
     return {"saved": saved, "requeued": requeued, "missing": len([e for e in es if e["id"] not in given])}
 
 
+class SupportSubmitIn(BaseModel):
+    url: str
+    title: str = ""
+    fields: list = []         # what you typed, at the moment you pressed Submit
+    confirmed: bool = False   # the confirmation page showed
+
+
+def _job_for_url(url, title=""):
+    """The job a page you're applying on belongs to: the queue's job with that link (or the posting it
+    came from), else the one Support's fill made for the page, else a new one."""
+    from urllib.parse import urlparse
+    from .score import ats_of
+    bare = url.split("#")[0].split("?")[0].rstrip("/")
+    with db.conn() as c:
+        rows = [db.row(r) for r in c.execute(
+            "SELECT * FROM jobs WHERE length(COALESCE(url,''))>12 AND (url=? OR url=? OR ? LIKE rtrim(url,'/') || '/%') "
+            "ORDER BY (source='manual'), updated DESC LIMIT 5",
+            (url, bare, bare))]
+    if rows:
+        return rows[0]
+    jid = "m-" + __import__("hashlib").sha1(bare.encode()).hexdigest()[:12]
+    with db.conn() as c:
+        c.execute("INSERT OR IGNORE INTO jobs(id,company,title,url,ats,locations,terms,status,posted,source,created,updated) "
+                  "VALUES(?,?,?,?,?,'[]','[]','in_progress',?,'manual',?,?)",
+                  (jid, urlparse(url).hostname or "manual", title[:200] or jid, url, ats_of(url), db.now(), db.now(), db.now()))
+    return db.get_job(jid)
+
+
+@app.post("/api/support/submitted", dependencies=[Depends(auth)])
+def support_submitted(body: SupportSubmitIn):
+    """Support mode: you pressed Submit on a job you're doing yourself. What you typed is kept for that
+    job (as Blended keeps a form's values); when the confirmation shows, it's "applied yourself"."""
+    from . import learn
+    if not body.url.startswith("http"):
+        raise HTTPException(400, "no page address")
+    job = _job_for_url(body.url, body.title)
+    kept = learn.record(job, body.url.split("/")[2], body.fields).get("kept_for_job", 0) if body.fields else 0
+    if body.confirmed and job["status"] != "applied":
+        job_status(job["id"], JobStatusIn(status="applied"))
+    return {"job_id": job["id"], "company": job.get("company"), "kept": kept, "applied": body.confirmed}
+
+
 @app.get("/api/support/prompt", dependencies=[Depends(auth)])
 def support_prompt(job_id: str, question: str = ""):
     from . import support
