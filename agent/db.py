@@ -54,6 +54,10 @@ CREATE TABLE IF NOT EXISTS issues (
   source TEXT, summary TEXT, detail TEXT, screenshot TEXT, created INTEGER, fixed INTEGER DEFAULT 0
 );
 -- Tabs waiting for you (Ready to submit / Needs you), so they can be put back after Chrome restarts.
+-- Emails already read for rejections (agent/outcomes.py), so each is read once.
+CREATE TABLE IF NOT EXISTS mail_seen (
+  id TEXT PRIMARY KEY, at INTEGER, job_id TEXT, subject TEXT
+);
 CREATE TABLE IF NOT EXISTS tabs (
   job_id TEXT PRIMARY KEY, kind TEXT, note TEXT, url TEXT, since INTEGER, updated INTEGER, open INTEGER DEFAULT 1
 );
@@ -72,6 +76,12 @@ _COLUMNS = [
     ("jobs", "level", "TEXT"),                      # WaterlooWorks: Junior / Intermediate / Senior
     ("jobs", "resume_url", "TEXT"),                 # the page the form was on when its tab was closed ("Open" goes back there)
     ("jobs", "looks", "INTEGER DEFAULT 0"),         # Claude looks used on this job so far (capped by claude.looks)
+    ("mail_seen", "kind", "TEXT"),                  # rejection | other (a rejection with no job_id matched no job in History)
+    ("mail_seen", "sender", "TEXT"),
+    ("jobs", "outcome", "TEXT"),                    # after applying: rejected / ghosted / interviewed / offer ... (agent/outcomes.py)
+    ("jobs", "outcome_at", "INTEGER"),
+    ("jobs", "outcome_by", "TEXT"),                 # you | email
+    ("jobs", "outcome_note", "TEXT"),               # the email's subject, when it came from Gmail
 ]
 
 

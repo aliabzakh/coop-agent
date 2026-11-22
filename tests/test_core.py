@@ -786,6 +786,29 @@ def test_queue_is_current_score_and_capped():
         db.DATA, server.DATA, server.targets = real
 
 
+def test_rejection_emails_match_the_right_job():
+    from agent import outcomes as o
+    jobs = [{"id": "ai", "company": "Applied Intuition", "title": "Software Engineer Intern", "applied": 0, "outcome": ""},
+            {"id": "t1", "company": "Tesla, Inc.", "title": "Autopilot Intern", "applied": 0, "outcome": ""},
+            {"id": "t2", "company": "Tesla, Inc.", "title": "Battery Engineering Intern", "applied": 0, "outcome": ""},
+            {"id": "box", "company": "Box", "title": "SWE Intern", "applied": 0, "outcome": ""}]
+    rej = [("After careful consideration, unfortunately, we won’t be proceeding with your application", True),
+           ("we will not be advancing you in the process", True),
+           ("we've made the decision to move forward with some other candidates", True),
+           ("At this time we are considering other candidates for this opening.", True),
+           ("Thanks for applying! Your application has been received and we will reach out.", False),
+           ("Unfortunately, the link has expired.", False)]
+    for text, want in rej:
+        assert bool(o.REJECT.search(text)) == want, text
+    assert o.NOT_REJECT.search("Complete your Incomplete application")
+    # the title picks between two jobs at one company
+    assert o.match_job("Tesla <no-reply@tesla.com>", "Your application", "for the Battery Engineering Intern role. Unfortunately not", jobs)["id"] == "t2"
+    # a short everyday word in the body alone ("box", "applied") isn't a company
+    assert o.match_job("Recruiting <x@greenhouse.io>", "Update", "We applied our process; it was not a fit. inside the box", jobs) is None
+    assert o.match_job("Applied Intuition Recruiting <x@ashbyhq.com>", "Thanks", "...", jobs)["id"] == "ai"
+    assert o.company_names("Acme Robotics, Inc.") == ["acme robotics"]
+
+
 if __name__ == "__main__":
     for name, fn in list(globals().items()):
         if name.startswith("test_"):

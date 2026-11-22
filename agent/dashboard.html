@@ -104,6 +104,12 @@ td.sel,th.sel{width:30px;padding-right:0}td.sel input,th.sel input{width:auto}
 .entry li .cp{display:block;margin:0 -7px;font-size:13px;line-height:1.45}
 .drag{display:inline-flex;align-items:center;gap:8px;padding:10px 12px;border:1px dashed var(--line2);border-radius:10px;cursor:grab;background:var(--sunk);font-weight:600;color:var(--ink)}
 .drag:hover{text-decoration:none;border-color:var(--acc)}
+/* Funnel */
+.fun{padding:8px 4px}.fun svg{display:block;width:100%;height:auto}
+.fun .lk{transition:opacity .15s}.fun .lk:hover{opacity:.85!important}
+.bar label.inl{display:flex;align-items:center;gap:6px;font-size:12.5px;color:var(--mute);white-space:nowrap}.bar label.inl select{width:auto}
+.ostat{display:flex;gap:16px;flex-wrap:wrap;font-size:12.5px;color:var(--mute);margin:10px 2px 0}.ostat b{color:var(--ink);font-size:13.5px}
+select.outc{width:auto;max-width:200px;padding:3px 6px;font-size:12.5px;margin-top:6px}
 .seg{display:inline-flex;border:1px solid var(--line2);border-radius:8px;overflow:hidden}.seg button{border:0;border-radius:0;padding:5px 12px}.seg button.on{background:var(--ink);color:var(--bg)}
 </style>
 </head>
@@ -120,6 +126,7 @@ td.sel,th.sel{width:30px;padding-right:0}td.sel input,th.sel input{width:auto}
     <button data-tab="today" class="on">Today<span class="n" id="tn-today" hidden></span></button>
     <button data-tab="support">Support</button>
     <button data-tab="history">History</button>
+    <button data-tab="funnel">Funnel</button>
     <button data-tab="bank">Question bank<span class="n" id="tn-bank" hidden></span></button>
     <button data-tab="letters">Cover letters</button>
     <button data-tab="accounts">Accounts</button>
@@ -172,8 +179,30 @@ td.sel,th.sel{width:30px;padding-right:0}td.sel input,th.sel input{width:auto}
     <button id="hcsv">Export CSV</button>
   </div>
   <div class="bar bulk" id="hbulk" hidden><b id="hselN"></b><span class="spacer"></span>
+    <select class="outc" id="hbulkOut" style="margin:0" onchange="bulkOutcome(this)"></select>
     <button onclick="delJobs([...HSEL])" style="color:var(--bad)">Delete from history</button><button class="ghost" onclick="HSEL.clear();drawHistory()">Clear selection</button></div>
   <div class="card wrap" id="histTable"></div>
+</section>
+
+<section id="tab-funnel" hidden>
+  <div class="section"><div class="section-head"><h2>Where your applications went <span class="count" id="fcount"></span></h2>
+    <div class="sub">Every job in History marked applied, by what happened after. Rejection emails are read from Gmail (read-only) by themselves every couple of hours; set the rest in History's Outcome column.</div></div></div>
+  <div class="bar">
+    <button class="primary" id="fmail" onclick="checkRejections(this)">Check email for rejections</button>
+    <button id="fpng" onclick="funnelPng()">Download PNG</button>
+    <button class="ghost" onclick="hFilter='applied';store.set('hFilter','applied');show('history')">Set outcomes in History →</button>
+    <span class="spacer"></span>
+    <input id="ftitle" placeholder="Title on the image (optional)" style="max-width:240px">
+    <label class="inl">No reply counts as ghosted after <select id="fghost"><option value="14">2 weeks</option><option value="30">30 days</option><option value="45">45 days</option><option value="60">60 days</option><option value="0">never</option></select></label>
+  </div>
+  <div class="card fun" id="funnel"></div>
+  <div class="ostat" id="fstat"></div>
+  <div class="section" id="fmailSec" hidden><div class="section-head"><h2>Read from your email</h2>
+    <div class="sub">Jobs marked from a rejection email. Wrong one? Change it here or in History; an email is only read once, so it won't come back.</div></div>
+    <div class="card wrap" id="fmailList"></div></div>
+  <div class="section" id="funmSec" hidden><div class="section-head"><h2>Rejections that match no job in History</h2>
+    <div class="sub">Usually a job you applied to outside the agent. Mark it "I applied" from the Support page (or add it with Add job) to count it.</div></div>
+    <div class="card wrap" id="funmList"></div></div>
 </section>
 
 <section id="tab-bank" hidden>
@@ -258,8 +287,8 @@ const store={get:k=>{try{return localStorage.getItem(k)}catch(e){return null}},s
 // ---------------------------------------------------------------- tabs
 let tab=store.get("tab")||"today";
 function show(t){tab=t;store.set("tab",t);document.querySelectorAll(".tabs button").forEach(b=>b.classList.toggle("on",b.dataset.tab===t));
-  for(const s of ["today","history","bank","letters","accounts","support"])document.getElementById("tab-"+s).hidden=s!==t;
-  ({today:loadToday,history:loadHistory,bank:loadBank,letters:loadLetters,accounts:loadAccounts,support:loadSupport})[t]()}
+  for(const s of ["today","history","funnel","bank","letters","accounts","support"])document.getElementById("tab-"+s).hidden=s!==t;
+  ({today:loadToday,history:loadHistory,funnel:loadFunnel,bank:loadBank,letters:loadLetters,accounts:loadAccounts,support:loadSupport})[t]()}
 document.querySelectorAll(".tabs button").forEach(b=>b.onclick=()=>show(b.dataset.tab));
 
 // ---------------------------------------------------------------- Claude buttons (shared)
@@ -293,7 +322,7 @@ const QF=[["all","All"],["ww","WaterlooWorks"],["fresh","Posted this week"],["ca
 // Sorting and the Type / System filters, shared by every job table. A header click sorts A-Z (or low to high),
 // a second Z-A, a third goes back to the agent's own order (rank). Each table remembers its choice.
 const SORTERS={score:x=>x.score||0,company:x=>`${x.company||""} ${x.title||""}`.toLowerCase(),title:x=>(x.title||"").toLowerCase(),type:x=>(x.type||"").toLowerCase(),
-  ats:x=>(x.ats||"").toLowerCase(),where:x=>((x.locations||[])[0]||"").toLowerCase(),posted:x=>x.posted||0,date:x=>x.finished||0,status:x=>(x.status||x.job_status||"").toLowerCase()};
+  ats:x=>(x.ats||"").toLowerCase(),where:x=>((x.locations||[])[0]||"").toLowerCase(),posted:x=>x.posted||0,date:x=>x.finished||0,status:x=>(x.job_status==="applied"?"applied":x.status||x.job_status||"").toLowerCase(),outcome:x=>OUT.findIndex(([k])=>k===(x.outcome||""))};
 function sortRows(rows,s){if(!s||!s.k||!SORTERS[s.k])return rows;const f=SORTERS[s.k],d=s.dir==="desc"?-1:1;
   return [...rows].sort((a,b)=>{const x=f(a),y=f(b);if(x===y)return 0;if(x===""||x==null)return 1;if(y===""||y==null)return -1;return (x<y?-1:1)*d})}
 function th(name,k,label,s,title){const on=s&&s.k===k;
@@ -462,18 +491,20 @@ async function setS(id,s){await api(`/api/jobs/${id}/status`,{method:"POST",body
 // ---------------------------------------------------------------- History
 let H=[],hFilter=store.get("hFilter")||"applied";
 const HF=[["applied","Applied"],["ready","Ready to submit"],["needs_you","Needs you"],["skipped","Skipped"],["failed","Failed"],["all","All"]];
+// A job marked applied is applied, whatever its last attempt says (an old "ready" row from before you submitted).
+const hst=r=>r.job_status==="applied"?"applied":r.status||r.job_status;
 async function loadHistory(){H=(await api("/api/history")).rows;drawHistory()}
 function drawHistory(){
   const q=hsearch.value.trim().toLowerCase();
-  const counts=Object.fromEntries(HF.map(([k])=>[k,k==="all"?H.length:H.filter(r=>(r.status||r.job_status)===k).length]));
+  const counts=Object.fromEntries(HF.map(([k])=>[k,k==="all"?H.length:H.filter(r=>hst(r)===k).length]));
   hchips.innerHTML=HF.map(([k,l])=>`<button class="chip ${k===hFilter?"on":""}" onclick="hFilter='${k}';store.set('hFilter','${k}');drawHistory()">${l} ${counts[k]}</button>`).join(" ");
   const hs=tbl("H",drawHistory);
   hchips.innerHTML+=" "+typeSelects("H",H);
-  const rows=sortRows(byType("H",H).filter(r=>(hFilter==="all"||(r.status||r.job_status)===hFilter)&&(!q||`${r.company} ${r.title} ${r.type}`.toLowerCase().includes(q))),hs.sort);
+  const rows=sortRows(byType("H",H).filter(r=>(hFilter==="all"||hst(r)===hFilter)&&(!q||`${r.company} ${r.title} ${r.type}`.toLowerCase().includes(q))),hs.sort);
   hcount.textContent=`${counts.applied} applied · ${H.length} tried`;
   HSHOWN=rows.map(r=>r.job_id);drawBulk();
-  histTable.innerHTML=rows.length?`<table><tr><th class="sel"><input type="checkbox" title="Select all shown" onclick="selAll(HSEL,HSHOWN,this.checked,drawHistory)" ${HSHOWN.length&&HSHOWN.every(i=>HSEL.has(i))?"checked":""}></th>${th("H","date","Date",hs.sort,"Sort oldest first, then newest first, then back to newest first")}${th("H","company","Job",hs.sort)}${th("H","type","Type",hs.sort)}${th("H","where","Where",hs.sort)}${th("H","status","Status",hs.sort)}<th>Files</th><th>What was sent</th></tr>`+rows.map(r=>{
-    const st=r.status||r.job_status;
+  histTable.innerHTML=rows.length?`<table><tr><th class="sel"><input type="checkbox" title="Select all shown" onclick="selAll(HSEL,HSHOWN,this.checked,drawHistory)" ${HSHOWN.length&&HSHOWN.every(i=>HSEL.has(i))?"checked":""}></th>${th("H","date","Date",hs.sort,"Sort oldest first, then newest first, then back to newest first")}${th("H","company","Job",hs.sort)}${th("H","type","Type",hs.sort)}${th("H","where","Where",hs.sort)}${th("H","status","Status",hs.sort)}${th("H","outcome","Outcome",hs.sort,"Sort by what happened after you applied")}<th>Files</th><th>What was sent</th></tr>`+rows.map(r=>{
+    const st=hst(r);
     const files=[r.has_resume?`<a href="/files/${esc(r.job_id)}/resume?t=${T}" target="_blank">résumé</a>`:"",r.has_cover?`<a href="/files/${esc(r.job_id)}/cover?t=${T}" target="_blank">cover letter</a>`:"",r.screenshot?`<a href="/shots/${esc(r.screenshot)}?t=${T}" target="_blank">screenshot</a>`:""].filter(Boolean).join(" · ");
     const sent=(r.answers||[]).filter(a=>a.a&&a.a!=="__RESUME__");
     return `<tr><td class="sel"><input type="checkbox" ${HSEL.has(r.job_id)?"checked":""} onclick="pick(HSEL,'${esc(r.job_id)}',this.checked)"></td><td class="mute" style="white-space:nowrap">${day(r.finished)}</td>
@@ -482,14 +513,129 @@ function drawHistory(){
       <td class="mute">${esc((r.locations||[]).slice(0,2).join("; "))}</td>
       <td><span class="pill ${esc(st)}">${esc(st==="needs_you"?"needs you":st)}</span>${r.confirmed?` <span class="pill applied">email ✓</span>`:""}${r.notes?`<div class="mute">${esc(r.notes)}</div>`:""}
         <div class="row">${(st==="needs_you"||st==="ready")?`<button onclick="setS('${esc(r.job_id)}','applied')">I applied</button><button class="ghost" onclick="setS('${esc(r.job_id)}','skipped')">Skip</button>`:""}${r.has_cover?"":`<button class="claude" onclick="draftLetter('${esc(r.job_id)}',this)">Cover letter</button>`}<button class="ghost" onclick="delJobs(['${esc(r.job_id)}'])" title="Delete this job and its record">Delete</button></div></td>
+      <td>${isApplied(r)?`<select class="outc" onchange="setOutcome('${esc(r.job_id)}',this.value)" title="${esc(r.outcome_by==="email"?"From an email: "+(r.outcome_note||""):"What happened after you applied")}">${OUT.map(([k,l])=>`<option value="${k}" ${k===(r.outcome||"")?"selected":""}>${l}</option>`).join("")}</select>${r.outcome_by==="email"?`<div class="mute" title="${esc(r.outcome_note||"")}">from email · ${day(r.outcome_at)}</div>`:""}`:'<span class="mute">–</span>'}</td>
       <td class="mute">${files||"–"}</td>
       <td>${sent.length?`<details><summary>${sent.length} answers</summary><ul>${sent.map(a=>`<li><b>${esc(a.q.slice(0,90))}</b>: ${esc(String(a.a).slice(0,160))}</li>`).join("")}</ul></details>`:'<span class="mute">–</span>'}</td></tr>`}).join("")+"</table>"
     :`<div class="empty">Nothing here yet.</div>`;
 }
 hsearch.oninput=drawHistory;
-hcsv.onclick=()=>{const cols=["date","company","title","locations","ats","status","email_confirmed","url"];
-  const lines=[cols.join(",")].concat(H.map(r=>[day(r.finished),r.company,r.title,(r.locations||[]).join("; "),r.ats,r.status||r.job_status,r.confirmed?"yes":"",r.url].map(v=>'"'+String(v??"").replace(/"/g,'""')+'"').join(",")));
+hcsv.onclick=()=>{const cols=["date","company","title","locations","ats","status","email_confirmed","outcome","url"];
+  const lines=[cols.join(",")].concat(H.map(r=>[day(r.finished),r.company,r.title,(r.locations||[]).join("; "),r.ats,hst(r),r.confirmed?"yes":"",isApplied(r)?outLabel(r.outcome):"",r.url].map(v=>'"'+String(v??"").replace(/"/g,'""')+'"').join(",")));
   const a=document.createElement("a");a.href=URL.createObjectURL(new Blob([lines.join("\n")],{type:"text/csv"}));a.download="applications.csv";a.click()};
+
+// ---------------------------------------------------------------- Outcomes (History) + Funnel
+// What happened after you applied. "" = no reply yet. Rejection emails set these by themselves.
+const OUT=[["","No reply yet"],["rejected","Rejected"],["ghosted","Ghosted"],["interview_offered","Interview offered"],["declined_interview","I declined to interview"],
+  ["interviewed","Interviewed"],["rejected_after_interview","Rejected after interview"],["ghosted_after_interview","Ghosted after interview"],
+  ["offer","Offer"],["offer_declined","I declined the offer"],["accepted","Accepted"]];
+const outLabel=k=>(OUT.find(o=>o[0]===(k||""))||OUT[0])[1];
+const isApplied=r=>r.job_status==="applied"||r.status==="applied";
+hbulkOut.innerHTML=`<option value="-">Set outcome…</option>`+OUT.map(([k,l])=>`<option value="${k}">${l}</option>`).join("");
+async function setOutcome(id,v){await api(`/api/jobs/${encodeURIComponent(id)}/outcome`,{method:"POST",body:JSON.stringify({outcome:v})});
+  const r=H.find(x=>x.job_id===id);if(r){r.outcome=v||null;r.outcome_by=v?"you":null;r.outcome_at=Date.now()/1e3}
+  toast(`Marked ${v?outLabel(v).toLowerCase():"no reply yet"}.`);if(tab==="funnel")drawFunnel();else drawHistory()}
+async function bulkOutcome(sel){const v=sel.value;sel.value="-";if(v==="-")return;
+  const ids=[...HSEL].filter(id=>{const r=H.find(x=>x.job_id===id);return r&&isApplied(r)});
+  if(!ids.length)return toast("Only applied jobs have an outcome.");
+  await api(`/api/jobs/x/outcome`,{method:"POST",body:JSON.stringify({outcome:v,ids})});toast(`${ids.length} marked ${outLabel(v).toLowerCase()}.`);HSEL.clear();loadHistory()}
+
+let FUN=null;
+const fstore=k=>store.get("fun:"+k);
+ftitle.value=fstore("title")||"";ftitle.oninput=()=>{store.set("fun:title",ftitle.value);drawFunnel()};
+fghost.value=fstore("ghost")||"30";fghost.onchange=()=>{store.set("fun:ghost",fghost.value);drawFunnel()};
+async function loadFunnel(){const [h,m]=await Promise.all([api("/api/history"),api("/api/mail/unmatched")]);H=h.rows;FUN=m;drawFunnel()}
+async function checkRejections(btn){btn.disabled=true;const old=btn.textContent;btn.textContent="Reading Gmail…";
+  try{const r=await api("/api/mail/rejections",{method:"POST",body:"{}"});
+    if(!r.ok)toast(r.error,8000);
+    else toast(r.marked.length?`${r.marked.length} new rejection${r.marked.length>1?"s":""}: ${r.marked.map(m=>m.company).join(", ")}.`:`No new rejections (${r.checked} new email${r.checked===1?"":"s"} read).`,7000);
+    await loadFunnel()}
+  catch(e){toast("Couldn't read Gmail: "+e.message,8000)}
+  btn.disabled=false;btn.textContent=old}
+
+// The flows. Each node: column, colour, and an order that keeps bands from crossing.
+const FN={apps:["Applications",0,"#3366cc",0],rej:["Rejected",4,"#cc3333",0],gho:["Ghosted me",4,"#999999",1],wait:["No reply yet",4,"#c9c3b6",2],
+  int:["Interviews offered",1,"#3366cc",3],decl:["I declined to interview",2,"#ff9900",4],soon:["Interview coming up",2,"#8fb0e8",5],did:["I interviewed",2,"#3366cc",6],
+  rai:["Rejected after interview",3,"#b5a9a7",7],gai:["Ghosted after interview",3,"#4e79a7",8],pend:["Waiting to hear back",3,"#c9c3b6",9],off:["Offers",3,"#ffd000",10],
+  odecl:["Offer declined",4,"#f28e2b",11],dec:["Deciding",4,"#e8c766",12],acc:["Accepted!",4,"#109618",13]};
+function funnelCounts(rows,ghostDays){
+  const c={};for(const r of rows.filter(isApplied)){let o=r.outcome||"";
+    if(!o)o=ghostDays&&(Date.now()/1e3-(r.finished||0))/86400>=ghostDays?"ghosted":"waiting";c[o]=(c[o]||0)+1}
+  return c}
+function funnelLinks(c){const g=k=>c[k]||0;
+  const off=g("offer")+g("offer_declined")+g("accepted"),did=g("interviewed")+g("rejected_after_interview")+g("ghosted_after_interview")+off,
+    int=did+g("declined_interview")+g("interview_offered");
+  return [["apps","rej",g("rejected")],["apps","gho",g("ghosted")],["apps","wait",g("waiting")],["apps","int",int],
+    ["int","decl",g("declined_interview")],["int","soon",g("interview_offered")],["int","did",did],
+    ["did","rai",g("rejected_after_interview")],["did","gai",g("ghosted_after_interview")],["did","pend",g("interviewed")],["did","off",off],
+    ["rai","rej",g("rejected_after_interview")],["gai","gho",g("ghosted_after_interview")],
+    ["off","odecl",g("offer_declined")],["off","dec",g("offer")],["off","acc",g("accepted")]].filter(l=>l[2]>0).map(([s,t,v])=>({s,t,v}))}
+
+// Lays the Sankey out in a W x H box and returns SVG markup. A node sits level with the slot its first
+// band leaves from (so straight flows stay straight); the interview branch steps down a little, like the
+// classic job-search Sankey; overlaps are pushed apart.
+function funnelSvg(links,{W=1200,H=720,title="",sub="",dark=false}={}){
+  const ink=dark?"#ecece7":"#1c1c1a",mute=dark?"#96968f":"#72726c",halo=dark?"rgba(27,27,25,.78)":"rgba(255,255,255,.78)";
+  const top=title?84:28,bot=28,left=130,right=200,nw=20,gap=8,ih=H-top-bot;
+  const nodes={};for(const l of links){for(const k of [l.s,l.t])nodes[k]=nodes[k]||{k,in:0,out:0,ins:[],outs:[]};nodes[l.s].out+=l.v;nodes[l.t].in+=l.v;nodes[l.s].outs.push(l);nodes[l.t].ins.push(l)}
+  const N=Object.values(nodes);if(!N.length)return "";
+  N.forEach(n=>{n.v=Math.max(n.in,n.out);[n.label,n.col,n.color,n.ord]=FN[n.k]});
+  const cols=[...new Set(N.map(n=>n.col))].sort((a,b)=>a-b),xOf=c=>left+cols.indexOf(c)*((W-left-right-nw)/Math.max(1,cols.length-1));
+  const byCol=c=>N.filter(n=>n.col===c).sort((a,b)=>a.ord-b.ord);
+  const drop=ih*.07,total=nodes.apps.v;
+  const ky=Math.min(...cols.map(c=>{const ns=byCol(c);return (ih*.74-44*(ns.length-1))/ns.reduce((a,n)=>a+n.v,0)}));
+  // a node takes up its bar or its two-line label, whichever reaches further
+  const tp=n=>Math.min(n.y,n.y+n.h/2-21),bt=n=>Math.max(n.y+n.h,n.y+n.h/2+21);
+  N.forEach(n=>{n.x=xOf(n.col);n.h=Math.max(2,n.v*ky);n.outs.sort((a,b)=>FN[a.t][3]-FN[b.t][3])});
+  const slotY=(n,l)=>{let y=n.y;for(const o of n.outs){if(o===l)return y;y+=o.v*ky}return y};
+  for(const c of cols){const ns=byCol(c);
+    for(const n of ns){if(n.k==="apps"){n.y=top;continue}
+      const first=n.ins.slice().sort((a,b)=>nodes[a.s].col-nodes[b.s].col)[0],src=nodes[first.s];
+      n.y=slotY(src,first)+(["rej","gho","wait"].includes(n.k)?0:drop)}
+    ns.sort((a,b)=>a.y-b.y||a.ord-b.ord);
+    for(let i=1;i<ns.length;i++)ns[i].y+=Math.max(0,bt(ns[i-1])+gap-tp(ns[i]));
+    const last=ns[ns.length-1],over=last?bt(last)-(top+ih):0;
+    if(over>0){last.y-=over;for(let i=ns.length-2;i>=0;i--)ns[i].y-=Math.max(0,bt(ns[i])+gap-tp(ns[i+1]))}}
+  // where each band enters its target: in the order of where it comes from
+  const inY=new Map();N.forEach(n=>{let y=n.y;n.ins.slice().sort((a,b)=>slotY(nodes[a.s],a)-slotY(nodes[b.s],b)).forEach(l=>{inY.set(l,y);y+=l.v*ky})});
+  let out=`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${W} ${H}" width="${W}" height="${H}" font-family="-apple-system,BlinkMacSystemFont,'Helvetica Neue',Helvetica,Arial,sans-serif">`;
+  if(title)out+=`<text x="${W/2}" y="38" text-anchor="middle" font-size="24" font-weight="600" fill="${ink}">${esc(title)}</text>${sub?`<text x="${W/2}" y="60" text-anchor="middle" font-size="13" fill="${mute}">${esc(sub)}</text>`:""}`;
+  for(const l of links){const s=nodes[l.s],t=nodes[l.t],x0=s.x+nw,x1=t.x,y0=slotY(s,l),y1=inY.get(l),h=l.v*ky,m=(x0+x1)/2;
+    out+=`<path class="lk" d="M${x0},${y0}C${m},${y0} ${m},${y1} ${x1},${y1}L${x1},${y1+h}C${m},${y1+h} ${m},${y0+h} ${x0},${y0+h}Z" fill="${t.color}" fill-opacity="${dark?.5:.42}"><title>${esc(s.label)} → ${esc(t.label)}: ${l.v}</title></path>`}
+  for(const n of N){out+=`<rect x="${n.x}" y="${n.y}" width="${nw}" height="${n.h}" fill="${n.color}"><title>${esc(n.label)}: ${n.v}</title></rect>`;
+    const L=n.k==="apps",tx=L?n.x-10:n.x+nw+8,anchor=L?"end":"start",cy=n.y+n.h/2,pct=total&&n.k!=="apps"?` (${Math.round(100*n.v/total)}%)`:"";
+    const w=Math.max(String(n.v+pct).length*9.5,n.label.length*7.6)+10,bx=L?tx-w+4:tx-4;
+    if(!L)out+=`<rect x="${bx}" y="${cy-19}" width="${w}" height="40" rx="5" fill="${halo}"/>`;
+    out+=`<text x="${tx}" y="${cy-2}" text-anchor="${anchor}" font-size="18" fill="${ink}">${n.v}<tspan font-size="12" fill="${mute}">${pct}</tspan></text><text x="${tx}" y="${cy+15}" text-anchor="${anchor}" font-size="13.5" fill="${ink}">${esc(n.label)}</text>`}
+  return out+"</svg>"}
+
+function drawFunnel(){
+  const ghost=+fghost.value,c=funnelCounts(H,ghost),links=funnelLinks(c),apps=H.filter(isApplied),n=apps.length;
+  const dark=matchMedia("(prefers-color-scheme:dark)").matches;
+  fcount.textContent=n?`${n} applied`:"";
+  funnel.innerHTML=n?funnelSvg(links,{title:ftitle.value.trim(),sub:ftitle.value.trim()?`${n} applications · ${day(Date.now()/1e3)}`:"",dark}):`<div class="empty">No applications yet. Jobs show up here once History has them as applied.</div>`;
+  fpng.disabled=!n;
+  const g=k=>c[k]||0,intv=g("interview_offered")+g("declined_interview")+g("interviewed")+g("rejected_after_interview")+g("ghosted_after_interview")+g("offer")+g("offer_declined")+g("accepted");
+  const pc=v=>n?` <span>(${Math.round(100*v/n)}%)</span>`:"";
+  fstat.innerHTML=n?[["Heard back",n-g("waiting")-g("ghosted")],["Interviews",intv],["Offers",g("offer")+g("offer_declined")+g("accepted")],
+    ["Rejected by email",apps.filter(r=>r.outcome_by==="email").length]].map(([l,v])=>`<span><b>${v}</b> ${l}${l==="Rejected by email"?"":pc(v)}</span>`).join("")
+    +(ghost?`<span>No reply for ${ghost}+ days counts as ghosted.</span>`:""):"";
+  const em=apps.filter(r=>r.outcome_by==="email").sort((a,b)=>(b.outcome_at||0)-(a.outcome_at||0));
+  fmailSec.hidden=!em.length;
+  fmailList.innerHTML=`<table><tr><th>Job</th><th>Email</th><th>Outcome</th></tr>`+em.map(r=>`<tr><td><a href="${esc(r.url)}" target="_blank">${esc(r.company)} · ${esc(r.title)}</a><div class="mute">applied ${day(r.finished)}</div></td>
+    <td class="mute">${esc(r.outcome_note||"")}<div>${day(r.outcome_at)}</div></td>
+    <td><select class="outc" style="margin:0" onchange="setOutcome('${esc(r.job_id)}',this.value)">${OUT.map(([k,l])=>`<option value="${k}" ${k===(r.outcome||"")?"selected":""}>${l}</option>`).join("")}</select></td></tr>`).join("")+"</table>";
+  const um=(FUN&&FUN.rows)||[];funmSec.hidden=!um.length;
+  funmList.innerHTML=`<table><tr><th>From</th><th>Subject</th><th>Date</th></tr>`+um.map(m=>`<tr><td class="mute">${esc(m.sender)}</td><td>${esc(m.subject)}</td><td class="mute" style="white-space:nowrap">${day(m.at)}</td></tr>`).join("")+"</table>"}
+
+// PNG: the same chart drawn light at 2x, on white, through a canvas.
+async function funnelPng(){
+  const c=funnelCounts(H,+fghost.value),n=H.filter(isApplied).length,t=ftitle.value.trim();
+  const W=1200,Hh=t?780:720,svg=funnelSvg(funnelLinks(c),{W,H:Hh,title:t,sub:t?`${n} applications · ${day(Date.now()/1e3)}`:""});
+  const img=new Image();img.src="data:image/svg+xml;charset=utf-8,"+encodeURIComponent(svg);
+  try{await img.decode()}catch(e){return toast("Couldn't draw the image.")}
+  const cv=document.createElement("canvas");cv.width=W*2;cv.height=Hh*2;const g=cv.getContext("2d");g.fillStyle="#fff";g.fillRect(0,0,cv.width,cv.height);g.drawImage(img,0,0,cv.width,cv.height);
+  cv.toBlob(b=>{const a=document.createElement("a");a.href=URL.createObjectURL(b);a.download=`application-funnel-${new Date().toISOString().slice(0,10)}.png`;a.click();setTimeout(()=>URL.revokeObjectURL(a.href),4000)},"image/png")}
+matchMedia("(prefers-color-scheme:dark)").addEventListener("change",()=>tab==="funnel"&&drawFunnel());
 
 // ---------------------------------------------------------------- Question bank
 let B=[],bFilter=store.get("bFilter")||"gaps";

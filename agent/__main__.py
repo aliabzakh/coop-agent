@@ -14,6 +14,7 @@
   harvest [N]    read the forms of the top N Greenhouse/Lever jobs into the question catalog (applies to nothing)
   harvest --reclassify   re-check the question bank after editing rules or profile.yaml
   selfanswer [--redo]    Claude answers the question bank and open "Needs you" questions from your profile
+  rejections [--redo]    read Gmail for rejection emails and mark those jobs Rejected (--redo reads every email again)
 """
 import os
 import pathlib
@@ -73,6 +74,10 @@ def main():
         import json
         from . import selfanswer
         print(json.dumps(selfanswer.run(redo="--redo" in sys.argv), indent=2))
+    elif cmd == "rejections":
+        import json
+        from . import outcomes
+        print(json.dumps(outcomes.scan(redo="--redo" in sys.argv), indent=2))
     elif cmd == "rescore":
         from .score import rescore_all
         kept, dropped = rescore_all()

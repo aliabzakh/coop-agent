@@ -11,7 +11,7 @@ from fastapi import Depends, FastAPI, Header, HTTPException
 from fastapi.responses import FileResponse, HTMLResponse
 from pydantic import BaseModel
 
-from . import answers, db, gmail_codes, scrape, selfanswer, tailor
+from . import answers, db, gmail_codes, outcomes, scrape, selfanswer, tailor
 from .config import DATA, ROOT, blended_ats, claude_settings, looks_for, resume_variant, targets, token
 from .score import countries, evaluate, page_blockers, rerank
 
@@ -678,6 +678,36 @@ def job_status(job_id: str, body: JobStatusIn):
     return {"ok": True}
 
 
+class OutcomeIn(BaseModel):
+    outcome: str = ""       # "" clears it (no reply yet)
+    ids: list[str] = []     # several at once (History's ticked rows)
+
+
+@app.post("/api/jobs/{job_id}/outcome", dependencies=[Depends(auth)])
+def job_outcome(job_id: str, body: OutcomeIn):
+    """What happened after you applied (History's Outcome column; drawn on the Funnel tab)."""
+    try:
+        for jid in body.ids or [job_id]:
+            outcomes.set_outcome(jid, body.outcome)
+    except ValueError:
+        raise HTTPException(400, "unknown outcome")
+    return {"ok": True}
+
+
+@app.post("/api/mail/rejections", dependencies=[Depends(auth)])
+def mail_rejections():
+    """Read Gmail (read-only) for rejection emails and mark the jobs they're about."""
+    try:
+        return outcomes.scan()
+    except Exception as e:
+        raise HTTPException(500, f"Gmail: {e}")
+
+
+@app.get("/api/mail/unmatched", dependencies=[Depends(auth)])
+def mail_unmatched():
+    return {"rows": outcomes.unmatched()}
+
+
 class AddJobIn(BaseModel):
     url: str
     title: str = ""
@@ -1001,6 +1031,7 @@ def history():
         rows = [db.row(r) for r in c.execute(
             "SELECT j.id job_id, j.company, j.title, j.url, j.ats, j.locations, j.category, j.status job_status, "
             "a.id app_id, a.finished, a.mode, a.status, a.notes, a.screenshot, a.confirmed, a.plan, "
+            "j.outcome, j.outcome_at, j.outcome_by, j.outcome_note, "
             "(SELECT COUNT(*) FROM applications x WHERE x.job_id=j.id) attempts "
             "FROM jobs j LEFT JOIN applications a ON a.id=(SELECT MAX(id) FROM applications y WHERE y.job_id=j.id) "
             "WHERE (a.id IS NOT NULL OR j.status='applied') AND j.status<>'removed' ORDER BY COALESCE(a.finished, j.updated) DESC")]
@@ -1252,6 +1283,10 @@ def _background():
                 if gmail_codes.confirmed(r["company"], r["finished"]):
                     with db.conn() as c:
                         c.execute("UPDATE applications SET confirmed=1 WHERE id=?", (r["id"],))
+            try:
+                outcomes.scan()          # rejection emails -> Funnel / History outcomes
+            except Exception as e:
+                print("rejections:", repr(e))
         except Exception as e:
             print("background:", repr(e))
         time.sleep(2 * 3600 + random.randint(0, 900))
