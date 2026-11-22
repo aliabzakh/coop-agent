@@ -311,7 +311,8 @@ def rules(p):
          lambda f, j: yn(pref["willing_to_relocate"] and pref["onsite_ok"])),
         (L(r"security clearance|clearance (status|level)"),
          lambda f, j: (choose("none", f.get("options")) or choose("no", f.get("options")) or choose("not applicable", f.get("options"))) if f.get("options") else "None"),
-        (L(r"on-?site|in[- ]office|in[- ]person|hybrid|commut|work from (the|our) office"), lambda f, j: yn(pref["onsite_ok"] and pref["hybrid_ok"])),
+        # (not "Ideal start date in office": that's a date, answered by the start-date rule below)
+        (L(r"^(?!.*\bstart(ing)? date\b)(.*)(on-?site|in[- ]office|in[- ]person|hybrid|commut|work from (the|our) office)"), lambda f, j: yn(pref["onsite_ok"] and pref["hybrid_ok"])),
         (L(r"full[- ]time (internship|role|basis|schedule)|40 hours|5 days(/| a | per )week|entire duration"), lambda f, j: "Yes"),
         (L(r"prior (internship|co-?op)|previously completed an? (internship|co-?op)|(internship|co-?op) experience\?"),
          lambda f, j: "Yes"),   # Northwind Credit Union, summer 2025

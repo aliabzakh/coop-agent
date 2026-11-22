@@ -13,6 +13,7 @@ Your own internship auto-applier. It runs on your Mac and applies from your own 
 
 **Two modes** (the extension popup's **Mode**):
 - **Blended** runs the queue, but only on the hiring systems it can finish: Greenhouse, Lever and Ashby (it presses Submit itself) and Workday (filled up to Submit; you press it). Everything else waits on the dashboard's **Support** page. Filling is done by rules; Claude writes cover letters and records what the rules couldn't do (see "When Claude is called").
+- **Blended, no Workday** is Blended without Workday: only Greenhouse, Lever and Ashby jobs are taken, and every one is submitted by the extension. Workday jobs stay in the queue (and on the dashboard) untouched until you switch back. No Workday accounts are made, and nothing waits for your Submit.
 - **Support** turns the queue off. Open any job yourself: a **Co-op Support** button at the top right of the page fills the easy fields from your profile (no Claude), uploads the résumé you pick, and opens a chat in your Claude project. The dashboard's **Support** page is the reference sheet to keep open beside it. See "Support mode" below.
 
 **What Blended does on its own:**

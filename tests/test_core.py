@@ -452,6 +452,8 @@ def test_blended_queue_looks_and_issues():
                 c.execute("INSERT INTO jobs(id,company,title,url,ats,locations,terms,status,source,priority,posted,score,created,updated) "
                           "VALUES(?,?,?,?,?,'[]','[]','queued','manual',?,1,1,1,1)", (jid, "Co " + jid, "Intern", f"https://x/{jid}", ats, prio))
         assert server.next_job()["job"]["id"] == "gh"            # iCIMS ranks first but isn't Blended's
+        nowd = server.next_job(skip="workday")                    # "Blended, no Workday" never takes the Workday job
+        assert nowd["job"] is None and "Workday" not in nowd["reason"], nowd
         assert server.next_job()["job"]["id"] == "wd"
         assert server.next_job()["job"] is None
         assert server.status()["looks"] == {"greenhouse": 1, "lever": 1, "ashby": 1, "workday": 3}
@@ -602,6 +604,11 @@ def test_greenhouse_wording_and_entries():
             assert got.get(f"k{i}") == want, (l, got.get(f"k{i}"), want)
     finally:
         llm.available = real
+
+
+def test_start_date_in_office_is_a_date():
+    assert plan_for("Ideal start date in office", "text", None)["value"] == "May 2027"
+    assert plan_for("Are you able to work in-office 3 days a week?")["value"] == "Yes"
 
 
 def test_resume_only_experience():

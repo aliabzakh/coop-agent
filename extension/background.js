@@ -10,8 +10,9 @@ const DEFAULTS = { server: "http://127.0.0.1:8765", token: "", mode: "blended", 
 // Two modes. blended: the queue (Greenhouse, Lever, Ashby submitted by the extension; Workday filled
 // for you to submit). support: no queue; a button on any job page fills the easy fields from your
 // profile, with the dashboard's Support page as a reference sheet. The old review/auto are blended.
+// "no_workday" is Blended that never takes a Workday job: it runs exactly like Blended otherwise.
 const modeOf = (m) => (m === "support" ? "support" : "blended");
-const cfg = async () => { const c = await chrome.storage.local.get(DEFAULTS); return { ...c, mode: modeOf(c.mode) }; };
+const cfg = async () => { const c = await chrome.storage.local.get(DEFAULTS); return { ...c, mode: modeOf(c.mode), noWorkday: c.mode === "no_workday" }; };
 const EMPTY = { running: false, current: null, nextAt: 0, windowId: null, reviewWindowId: null, jobsWindowId: null, last: "", activity: "", parked: {}, ww: null };
 // Kept in local storage (not session) so reloading or updating the extension doesn't forget which
 // tabs it owns; a browser restart clears it in onStartup, since the tabs are gone then.
@@ -121,7 +122,7 @@ async function tick() {
   if (waiting >= (s.park_limit || 10)) return activity(`Paused: ${waiting} jobs are waiting for you (see the dashboard)`);
   if (Date.now() < st.nextAt) return activity(/^(Queue|Paused|Local server|Server error)/.test(st.activity) ? "" : "Pausing between jobs (keeps the pace human)");
   let res;
-  try { res = await api("/api/next"); } catch (e) { await setState({ nextAt: Date.now() + 45e3 }); return activity("Server error: " + e.message); }
+  try { res = await api("/api/next" + ((await cfg()).noWorkday ? "?skip=workday" : "")); } catch (e) { await setState({ nextAt: Date.now() + 45e3 }); return activity("Server error: " + e.message); }
   if (!res.job) { await setState({ last: res.reason, nextAt: Date.now() + 45e3 }); return activity(`Queue: ${res.reason}. Checking again in 45 s`); }
   await openJob(res.job, s);
 }

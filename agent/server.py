@@ -107,7 +107,9 @@ def _ext_version():
 
 
 @app.get("/api/next", dependencies=[Depends(auth)])
-def next_job():
+def next_job(skip: str = ""):
+    """The next job for the agent. skip: hiring systems to leave out ("workday" in the popup's
+    "Blended, no Workday" mode)."""
     t = targets()
     rerank(max_age=0, t=t)           # every pick is made on current scores
     today, _, _ = _counts()
@@ -122,7 +124,8 @@ def next_job():
         # Blended only takes jobs on the hiring systems it can finish (Greenhouse, Lever, Ashby, Workday);
         # the rest are listed on the dashboard's Support page. Same order as the tables: yours first, then
         # current score (which already weighs how new a posting is).
-        ats = blended_ats()
+        left_out = {x.strip().lower() for x in skip.split(",") if x.strip()}
+        ats = [a for a in blended_ats() if a not in left_out]
         rows = c.execute(f"SELECT * FROM jobs WHERE status='queued' AND ats IN ({','.join('?' * len(ats))}) "
                          "ORDER BY COALESCE(priority,0) DESC, score DESC, posted DESC, id DESC LIMIT 200",
                          tuple(ats)).fetchall()
@@ -137,7 +140,8 @@ def next_job():
             continue
         db.set_job(job["id"], status="in_progress")
         return {"job": {k: job[k] for k in ("id", "company", "title", "url", "ats", "locations")}}
-    return {"job": None, "reason": "no queued Greenhouse, Lever, Ashby or Workday jobs"}
+    names = {"greenhouse": "Greenhouse", "lever": "Lever", "ashby": "Ashby", "workday": "Workday"}
+    return {"job": None, "reason": "no queued " + ", ".join(names.get(a, a) for a in ats) + " jobs"}
 
 
 # ---------------------------------------------------------------- planning
