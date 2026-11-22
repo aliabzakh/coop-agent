@@ -548,7 +548,14 @@ def activity_out():
 
 
 # ---------------------------------------------------------------- dashboard
-QUEUE_COLS = "id,company,title,url,ats,score,reasons,locations,posted,status,source,priority,deadline,level,note"
+QUEUE_COLS = "id,company,title,url,ats,score,reasons,locations,posted,status,source,priority,deadline,level,note,category"
+# The sources name the same kinds of job differently; the tables' Type filter uses one name for each.
+TYPE_NAMES = {"software engineering": "Software", "data & ai": "AI/ML/Data", "it & infrastructure": "IT & Infrastructure"}
+
+
+def job_type(category):
+    c = (category or "").strip()
+    return TYPE_NAMES.get(c.lower(), c) or "Other"
 
 
 def _ranked(rows):
@@ -563,6 +570,7 @@ def _queue(c, where, args, limit):
         "ORDER BY COALESCE(priority,0) DESC, score DESC, COALESCE(posted,0) DESC, id DESC LIMIT ?", (*args, limit))]
     for x in rows:
         x["tailored"] = tailor.is_tailored(x["id"])
+        x["type"] = job_type(x.pop("category", None))
     return _ranked(rows)
 
 
@@ -573,7 +581,8 @@ def dashboard_data():
         needs = [db.row(r) for r in c.execute("SELECT * FROM jobs WHERE status='needs_you' ORDER BY updated DESC LIMIT 100")]
         ready = [db.row(r) for r in c.execute("SELECT id,company,title,url,ats,locations,note,updated,resume_url FROM jobs WHERE status='ready' ORDER BY updated DESC LIMIT 100")]
         ats = blended_ats()       # what Blended will apply to; the rest are on the Support tab
-        queue = _queue(c, f"AND ats IN ({','.join('?' * len(ats))})", tuple(ats), 100)
+        # the whole queue (queue_size keeps it to the best 1500), so the table's filters and sorting see every job
+        queue = _queue(c, f"AND ats IN ({','.join('?' * len(ats))})", tuple(ats), 2000)
         apps = [db.row(r) for r in c.execute(
             "SELECT a.*, j.company, j.title, j.url FROM applications a JOIN jobs j ON j.id=a.job_id ORDER BY a.finished DESC LIMIT 100")]
         # every WaterlooWorks posting shows, even below the top 100: there are few, and they have deadlines
@@ -852,7 +861,7 @@ def support_jobs(scope: str = "other"):
     ats = blended_ats()
     where = f"AND ats NOT IN ({','.join('?' * len(ats))})" if scope != "all" else ""
     with db.conn() as c:
-        rows = _queue(c, where, tuple(ats) if where else (), 300)
+        rows = _queue(c, where, tuple(ats) if where else (), 2000)
         total = c.execute(f"SELECT COUNT(*) FROM jobs WHERE status IN ('queued','new') {where}", tuple(ats) if where else ()).fetchone()[0]
     return {"jobs": rows, "total": total, "blended_ats": ats}
 
@@ -986,12 +995,13 @@ def history():
     """Every job you applied to (or tried to), newest first, with its latest attempt."""
     with db.conn() as c:
         rows = [db.row(r) for r in c.execute(
-            "SELECT j.id job_id, j.company, j.title, j.url, j.ats, j.locations, j.status job_status, "
+            "SELECT j.id job_id, j.company, j.title, j.url, j.ats, j.locations, j.category, j.status job_status, "
             "a.id app_id, a.finished, a.mode, a.status, a.notes, a.screenshot, a.confirmed, a.plan, "
             "(SELECT COUNT(*) FROM applications x WHERE x.job_id=j.id) attempts "
             "FROM jobs j LEFT JOIN applications a ON a.id=(SELECT MAX(id) FROM applications y WHERE y.job_id=j.id) "
             "WHERE (a.id IS NOT NULL OR j.status='applied') AND j.status<>'removed' ORDER BY COALESCE(a.finished, j.updated) DESC")]
     for r in rows:
+        r["type"] = job_type(r.pop("category", None))
         r["has_resume"] = True        # the master résumé at least
         r["has_cover"] = (DATA / "resumes" / r["job_id"] / "cover" / "resume.pdf").exists()
         r["answers"] = [{"q": s.get("label", ""), "a": s.get("value"), "how": s.get("source", "")}

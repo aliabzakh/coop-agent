@@ -47,6 +47,8 @@ input,select,textarea{font:inherit;font-size:13.5px;background:var(--bg);color:v
 input:focus,select:focus,textarea:focus{outline:2px solid color-mix(in srgb,var(--acc) 35%,transparent);border-color:var(--acc)}
 textarea{resize:vertical}
 .pill{display:inline-block;font-size:11px;border-radius:99px;padding:1px 8px;border:1px solid var(--line2);color:var(--mute);white-space:nowrap}
+th.sortable{cursor:pointer;user-select:none;white-space:nowrap}th.sortable:hover{color:var(--ink)}th.sortable.on{color:var(--ink)}
+.tsel{width:auto;max-width:220px;padding:3px 6px;font-size:12.5px;margin-left:4px}
 .essays{margin:4px 0 2px;padding-left:18px;font-size:12.5px;color:var(--mute)}.essays li{margin:2px 0}
 .essaybox{display:flex;flex-direction:column;gap:4px;margin-top:6px}.essaybox textarea{width:100%}.essaybox label{font-size:12px;margin-top:4px}
 .pill.applied{color:var(--ok);border-color:var(--ok)}.pill.needs_you{color:var(--warn);border-color:var(--warn)}.pill.failed{color:var(--bad);border-color:var(--bad)}.pill.ready{color:var(--ok);border-color:var(--ok)}
@@ -288,6 +290,25 @@ function claudeButtons(key,boxId){return `<div class="row"><button class="claude
 let D=null, qFilter=store.get("qFilter")||"all", qShown=25;
 const SEL=new Set(),HSEL=new Set(),SJSEL=new Set();     // ticked rows: Today's queue, History, Support's list
 const QF=[["all","All"],["ww","WaterlooWorks"],["fresh","Posted this week"],["canada","Canada"],["new","Needs approval"]];
+// Sorting and the Type / System filters, shared by every job table. A header click sorts A-Z (or low to high),
+// a second Z-A, a third goes back to the agent's own order (rank). Each table remembers its choice.
+const SORTERS={score:x=>x.score||0,company:x=>`${x.company||""} ${x.title||""}`.toLowerCase(),title:x=>(x.title||"").toLowerCase(),type:x=>(x.type||"").toLowerCase(),
+  ats:x=>(x.ats||"").toLowerCase(),where:x=>((x.locations||[])[0]||"").toLowerCase(),posted:x=>x.posted||0,date:x=>x.finished||0,status:x=>(x.status||x.job_status||"").toLowerCase()};
+function sortRows(rows,s){if(!s||!s.k||!SORTERS[s.k])return rows;const f=SORTERS[s.k],d=s.dir==="desc"?-1:1;
+  return [...rows].sort((a,b)=>{const x=f(a),y=f(b);if(x===y)return 0;if(x===""||x==null)return 1;if(y===""||y==null)return -1;return (x<y?-1:1)*d})}
+function th(name,k,label,s,title){const on=s&&s.k===k;
+  return `<th class="sortable${on?" on":""}" onclick="tblSort('${name}','${k}')" title="${title||"Sort A-Z, then Z-A, then back to rank"}">${label}${on?(s.dir==="desc"?" ▼":" ▲"):""}</th>`}
+const TBL={};      // name -> {sort, type, ats, redraw}
+function tbl(name,redraw){if(!TBL[name]){let saved={};try{saved=JSON.parse(store.get("tbl:"+name)||"{}")}catch(e){}TBL[name]={sort:saved.sort||null,type:saved.type||"",ats:saved.ats||""}}
+  TBL[name].redraw=redraw;return TBL[name]}
+function tblSave(name){const t=TBL[name];store.set("tbl:"+name,JSON.stringify({sort:t.sort,type:t.type,ats:t.ats}))}
+function tblSort(name,k){const t=TBL[name],s=t.sort;t.sort=!s||s.k!==k?{k,dir:"asc"}:s.dir==="asc"?{k,dir:"desc"}:null;tblSave(name);t.redraw()}
+function tblPick(name,what,v){TBL[name][what]=v;tblSave(name);TBL[name].redraw()}
+function typeSelects(name,all,withAts=true){const t=TBL[name],count=(f,v)=>all.filter(x=>x[f]===v).length;
+  const opts=(f,label)=>{const vals=[...new Set(all.map(x=>x[f]).filter(Boolean))].sort();
+    return `<select class="tsel" onchange="tblPick('${name}','${f}',this.value)" title="Filter by ${label.toLowerCase()}"><option value="">${label}: all</option>${vals.map(v=>`<option value="${esc(v)}"${t[f]===v?" selected":""}>${esc(v)} (${count(f,v)})</option>`).join("")}</select>`};
+  return opts("type","Type")+(withAts?opts("ats","System"):"")}
+const byType=(name,rows)=>{const t=TBL[name];return rows.filter(x=>(!t.type||x.type===t.type)&&(!t.ats||x.ats===t.ats))};
 const due=x=>{if(!x.deadline)return"";const d=(x.deadline-Date.now()/1e3)/86400;const on=new Date(x.deadline*1000).toLocaleDateString(undefined,{month:"short",day:"numeric"});
   return ` <span class="pill ${d<=3?"failed":d<=7?"needs_you":""}" title="Application deadline">due ${on}${d<=7?` (${Math.max(0,Math.floor(d))}d)`:""}</span>`};
 const mailOf=x=>(/[\w.+-]+@[\w-]+(\.[\w-]+)+/.exec(x.note||"")||[""])[0];
@@ -341,13 +362,14 @@ async function loadToday(){
 const QTESTS={all:()=>true,ww:x=>x.source==="waterlooworks",fresh:x=>fresh(x),canada:x=>(x.locations||[]).some(l=>/canada|, (on|bc|qc|ab|mb|ns|nb|sk)\b|ontario|toronto|waterloo|vancouver|montr/i.test(l)),new:x=>x.status==="new"};
 // t: {all, sel, filter, shown, search, chips, box, redraw, setFilter, acts, empty}; returns the rows shown after filters and search.
 function jobTable(t){
-  const q=t.search.value.trim().toLowerCase();
-  t.chips.innerHTML=QF.map(([k,l])=>`<button class="chip ${k===t.filter?"on":""}" onclick="${t.setFilter}('${k}')">${l} ${t.all.filter(QTESTS[k]).length}</button>`).join(" ");
-  const rows=t.all.filter(QTESTS[t.filter]).filter(x=>!q||`${x.company} ${x.title} ${x.ats} ${(x.locations||[]).join(" ")}`.toLowerCase().includes(q));
+  const q=t.search.value.trim().toLowerCase(),n=t.idsName.split(".")[0],st=tbl(n,window[t.redraw]);
+  t.chips.innerHTML=QF.map(([k,l])=>`<button class="chip ${k===t.filter?"on":""}" onclick="${t.setFilter}('${k}')">${l} ${t.all.filter(QTESTS[k]).length}</button>`).join(" ")+" "+typeSelects(n,t.all);
+  const rows=sortRows(byType(n,t.all.filter(QTESTS[t.filter])).filter(x=>!q||`${x.company} ${x.title} ${x.ats} ${x.type} ${(x.locations||[]).join(" ")}`.toLowerCase().includes(q)),st.sort);
   const shownRows=rows.slice(0,t.shown),ids=shownRows.map(x=>x.id);t.ids=ids;
-  t.box.innerHTML=rows.length?`<table><thead><tr><th class="sel"><input type="checkbox" title="Select all shown" onclick="selAll(${t.selName},${t.idsName},this.checked,${t.redraw})" ${ids.length&&ids.every(i=>t.sel.has(i))?"checked":""}></th><th>Score</th><th>Job</th><th>Where</th><th>Posted</th><th></th></tr></thead><tbody>`+shownRows.map(x=>
+  t.box.innerHTML=rows.length?`<table><thead><tr><th class="sel"><input type="checkbox" title="Select all shown" onclick="selAll(${t.selName},${t.idsName},this.checked,${t.redraw})" ${ids.length&&ids.every(i=>t.sel.has(i))?"checked":""}></th>${th(n,"score","Score",st.sort,"Sort by score: low to high, then high to low, then back to rank")}${th(n,"company","Job",st.sort)}${th(n,"type","Type",st.sort)}${th(n,"where","Where",st.sort)}${th(n,"posted","Posted",st.sort,"Sort oldest first, then newest first, then back to rank")}<th></th></tr></thead><tbody>`+shownRows.map(x=>
     `<tr><td class="sel"><input type="checkbox" ${t.sel.has(x.id)?"checked":""} onclick="pick(${t.selName},'${esc(x.id)}',this.checked)"></td><td><span class="score">${Math.round(x.score*10)/10}</span></td>
      <td class="jobline">${jobInfo(x)}</td>
+     <td class="mute">${esc(x.type||"")}</td>
      <td class="mute">${esc((x.locations||[]).slice(0,2).join("; "))}</td>
      <td>${x.posted?(fresh(x)?`<span class="pill fresh">${ago(x.posted)}</span>`:`<span class="mute">${ago(x.posted)}</span>`):""}</td>
      <td style="white-space:nowrap;text-align:right">${t.acts(x)}</td></tr>`).join("")+"</tbody></table>"
@@ -368,7 +390,7 @@ const QT={sel:SEL,selName:"SEL",idsName:"QT.ids",redraw:"drawQueue",setFilter:"q
 function qSetFilter(k){qFilter=k;store.set("qFilter",k);qShown=25;drawQueue()}
 function drawQueue(){
   if(!D)return;
-  queueCount.textContent=`top ${D.queue.length} by score · Greenhouse, Lever, Ashby and Workday (the rest are on the Support tab)`;
+  queueCount.textContent=`${D.queue.length} by current score · Greenhouse, Lever, Ashby and Workday (the rest are on the Support tab)`;
   Object.assign(QT,{all:D.queue,filter:qFilter,shown:qShown,search:qsearch,chips:qchips,box:queue});jobTable(QT);
 }
 qsearch.oninput=()=>{qShown=25;drawQueue()};
@@ -445,15 +467,18 @@ function drawHistory(){
   const q=hsearch.value.trim().toLowerCase();
   const counts=Object.fromEntries(HF.map(([k])=>[k,k==="all"?H.length:H.filter(r=>(r.status||r.job_status)===k).length]));
   hchips.innerHTML=HF.map(([k,l])=>`<button class="chip ${k===hFilter?"on":""}" onclick="hFilter='${k}';store.set('hFilter','${k}');drawHistory()">${l} ${counts[k]}</button>`).join(" ");
-  const rows=H.filter(r=>(hFilter==="all"||(r.status||r.job_status)===hFilter)&&(!q||`${r.company} ${r.title}`.toLowerCase().includes(q)));
+  const hs=tbl("H",drawHistory);
+  hchips.innerHTML+=" "+typeSelects("H",H);
+  const rows=sortRows(byType("H",H).filter(r=>(hFilter==="all"||(r.status||r.job_status)===hFilter)&&(!q||`${r.company} ${r.title} ${r.type}`.toLowerCase().includes(q))),hs.sort);
   hcount.textContent=`${counts.applied} applied · ${H.length} tried`;
   HSHOWN=rows.map(r=>r.job_id);drawBulk();
-  histTable.innerHTML=rows.length?`<table><tr><th class="sel"><input type="checkbox" title="Select all shown" onclick="selAll(HSEL,HSHOWN,this.checked,drawHistory)" ${HSHOWN.length&&HSHOWN.every(i=>HSEL.has(i))?"checked":""}></th><th>Date</th><th>Job</th><th>Where</th><th>Status</th><th>Files</th><th>What was sent</th></tr>`+rows.map(r=>{
+  histTable.innerHTML=rows.length?`<table><tr><th class="sel"><input type="checkbox" title="Select all shown" onclick="selAll(HSEL,HSHOWN,this.checked,drawHistory)" ${HSHOWN.length&&HSHOWN.every(i=>HSEL.has(i))?"checked":""}></th>${th("H","date","Date",hs.sort,"Sort oldest first, then newest first, then back to newest first")}${th("H","company","Job",hs.sort)}${th("H","type","Type",hs.sort)}${th("H","where","Where",hs.sort)}${th("H","status","Status",hs.sort)}<th>Files</th><th>What was sent</th></tr>`+rows.map(r=>{
     const st=r.status||r.job_status;
     const files=[r.has_resume?`<a href="/files/${esc(r.job_id)}/resume?t=${T}" target="_blank">résumé</a>`:"",r.has_cover?`<a href="/files/${esc(r.job_id)}/cover?t=${T}" target="_blank">cover letter</a>`:"",r.screenshot?`<a href="/shots/${esc(r.screenshot)}?t=${T}" target="_blank">screenshot</a>`:""].filter(Boolean).join(" · ");
     const sent=(r.answers||[]).filter(a=>a.a&&a.a!=="__RESUME__");
     return `<tr><td class="sel"><input type="checkbox" ${HSEL.has(r.job_id)?"checked":""} onclick="pick(HSEL,'${esc(r.job_id)}',this.checked)"></td><td class="mute" style="white-space:nowrap">${day(r.finished)}</td>
       <td><a href="${esc(r.url)}" target="_blank">${esc(r.company)} · ${esc(r.title)}</a><div class="mute">${esc(r.ats||"")}${r.mode==="yourself"?" · applied yourself":r.mode?" · "+esc(r.mode)+" mode":""}${r.attempts>1?" · "+r.attempts+" attempts":""}</div></td>
+      <td class="mute">${esc(r.type||"")}</td>
       <td class="mute">${esc((r.locations||[]).slice(0,2).join("; "))}</td>
       <td><span class="pill ${esc(st)}">${esc(st==="needs_you"?"needs you":st)}</span>${r.confirmed?` <span class="pill applied">email ✓</span>`:""}${r.notes?`<div class="mute">${esc(r.notes)}</div>`:""}
         <div class="row">${(st==="needs_you"||st==="ready")?`<button onclick="setS('${esc(r.job_id)}','applied')">I applied</button><button class="ghost" onclick="setS('${esc(r.job_id)}','skipped')">Skip</button>`:""}${r.has_cover?"":`<button class="claude" onclick="draftLetter('${esc(r.job_id)}',this)">Cover letter</button>`}<button class="ghost" onclick="delJobs(['${esc(r.job_id)}'])" title="Delete this job and its record">Delete</button></div></td>
