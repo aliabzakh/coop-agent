@@ -1,5 +1,6 @@
 """Decide whether a posting fits, and how early to apply to it."""
 import re
+import threading
 import time
 
 CA = r"\b(ON|BC|QC|AB|MB|SK|NS|NB|NL|PE|Canada|Toronto|Waterloo|Vancouver|Montr[eé]al|Ottawa|Calgary|Kitchener|Markham|Mississauga|Edmonton)\b"
@@ -313,7 +314,46 @@ def rescore_all(t=None):
     with db.conn() as c:                  # then one short write
         c.executemany("UPDATE jobs SET score=?, reasons=? WHERE id=?", keep_rows)
         c.executemany("UPDATE jobs SET status='filtered', reasons=? WHERE id=?", drop_rows)
-    return kept, dropped
+    trimmed = trim_queue(t)
+    return kept - trimmed, dropped + trimmed
+
+
+def trim_queue(t=None):
+    """Keep only the best `queue_size` jobs (targets.yaml, default 1500) in the queue, in the same order every
+    table and the agent use: jobs you added or that are nearly done first, then current score, then newest.
+    The rest are dropped for good (their posting text isn't kept), and the scraper doesn't bring them back."""
+    from . import db
+    t = t or _targets()
+    keep = int(t.get("queue_size") or 0)
+    if keep <= 0:
+        return 0
+    with db.conn() as c:
+        rows = c.execute("SELECT id, COALESCE(priority,0) p, COALESCE(score,0) s, COALESCE(posted,0) d FROM jobs "
+                         "WHERE status IN ('queued','new')").fetchall()
+    ranked = sorted(rows, key=lambda r: (r["p"], r["s"], r["d"], r["id"]), reverse=True)
+    out = [(f"outside the top {keep} (score {round(r['s'], 1)})", r["id"]) for r in ranked[keep:] if not r["p"]]
+    if out:
+        with db.conn() as c:
+            c.executemany("UPDATE jobs SET status='filtered', reasons=?, jd=NULL WHERE id=?", out)
+    return len(out)
+
+
+_RERANKED = {"at": 0.0}
+_RERANK_LOCK = threading.Lock()
+
+
+def rerank(max_age=60, t=None):
+    """Score every queued job again (the recency boost changes by the hour) and trim the queue, unless that
+    was done in the last `max_age` seconds. Called whenever the queue is read: the agent picking its next
+    job, the dashboard, the Support list."""
+    if time.time() - _RERANKED["at"] < max_age or not _RERANK_LOCK.acquire(blocking=False):
+        return False
+    try:
+        rescore_all(t)
+        _RERANKED["at"] = time.time()
+        return True
+    finally:
+        _RERANK_LOCK.release()
 
 
 def _targets():

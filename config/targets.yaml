@@ -90,7 +90,7 @@ cover_letter:
   require_approval: false   # true = a form that needs a cover letter waits until you approve the draft
 waterlooworks_boost: 8    # WaterlooWorks postings are aimed at UW co-op students, so they go near the top
 canada_boost: 4           # Canadian jobs need no visa; on US forms you must answer "needs sponsorship" (J-1)
-fresh_boost_days: 5       # postings newer than this go first, whatever their score (early applicants win)
+queue_size: 1500          # keep only this many jobs in the queue: the best by current score (jobs you added always stay)
 recency:                  # on top of that, newer postings score higher; refreshed every scrape (~2 h)
   boost: 10               # points for a posting from today
   half_life_days: 7       # the boost halves every week: +5 at 7 days, +2.5 at 14, about 0 after a month

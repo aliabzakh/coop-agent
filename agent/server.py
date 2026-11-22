@@ -13,7 +13,7 @@ from pydantic import BaseModel
 
 from . import answers, db, gmail_codes, scrape, selfanswer, tailor
 from .config import DATA, ROOT, blended_ats, claude_settings, looks_for, resume_variant, targets, token
-from .score import countries, evaluate, page_blockers
+from .score import countries, evaluate, page_blockers, rerank
 
 app = FastAPI(title="co-op agent")
 # A navigator "ask" that is really "sign in / make an account here": not filed as a question.
@@ -109,6 +109,7 @@ def _ext_version():
 @app.get("/api/next", dependencies=[Depends(auth)])
 def next_job():
     t = targets()
+    rerank(max_age=0, t=t)           # every pick is made on current scores
     today, _, _ = _counts()
     if today >= t["caps"]["per_day"]:
         return {"job": None, "reason": f"daily cap of {t['caps']['per_day']} reached"}
@@ -118,13 +119,13 @@ def next_job():
         recent = dict(c.execute(
             "SELECT j.company, COUNT(*) FROM applications a JOIN jobs j ON j.id=a.job_id "
             "WHERE a.status='applied' AND a.finished>=? GROUP BY j.company", (db.now() - 30 * 86400,)).fetchall())
-        fresh = db.now() - t.get("fresh_boost_days", 3) * 86400
         # Blended only takes jobs on the hiring systems it can finish (Greenhouse, Lever, Ashby, Workday);
-        # the rest are listed on the dashboard's Support page.
+        # the rest are listed on the dashboard's Support page. Same order as the tables: yours first, then
+        # current score (which already weighs how new a posting is).
         ats = blended_ats()
         rows = c.execute(f"SELECT * FROM jobs WHERE status='queued' AND ats IN ({','.join('?' * len(ats))}) "
-                         "ORDER BY COALESCE(priority,0) DESC, (posted>=?) DESC, score DESC, posted DESC LIMIT 200",
-                         (*ats, fresh)).fetchall()
+                         "ORDER BY COALESCE(priority,0) DESC, score DESC, posted DESC, id DESC LIMIT 200",
+                         tuple(ats)).fetchall()
     for r in rows:
         job = db.row(r)
         mine = job.get("source") == "manual"     # you added it: no filters, no per-company cap
@@ -567,6 +568,7 @@ def _queue(c, where, args, limit):
 
 @app.get("/api/dashboard", dependencies=[Depends(auth)])
 def dashboard_data():
+    rerank()                         # at most once a minute: the tables show current scores
     with db.conn() as c:
         needs = [db.row(r) for r in c.execute("SELECT * FROM jobs WHERE status='needs_you' ORDER BY updated DESC LIMIT 100")]
         ready = [db.row(r) for r in c.execute("SELECT id,company,title,url,ats,locations,note,updated,resume_url FROM jobs WHERE status='ready' ORDER BY updated DESC LIMIT 100")]
@@ -846,6 +848,7 @@ def support_sheet(variant: str = ""):
 @app.get("/api/support/jobs", dependencies=[Depends(auth)])
 def support_jobs(scope: str = "other"):
     """Jobs for you to apply to yourself: on hiring systems Blended doesn't do ("other"), or all of them."""
+    rerank()
     ats = blended_ats()
     where = f"AND ats NOT IN ({','.join('?' * len(ats))})" if scope != "all" else ""
     with db.conn() as c:
@@ -1223,9 +1226,11 @@ def dashboard():
 def _background():
     while True:
         try:
-            scrape.run()
-            from .score import rescore_all
-            rescore_all()          # postings age between scrapes; keep the recency boost current
+            try:
+                scrape.run()
+            except Exception as e:     # a failed scrape must not leave the queue ranked on old scores
+                print("scrape:", repr(e))
+            rerank(max_age=0)
             with db.conn() as c:
                 rows = c.execute("SELECT a.id, a.finished, j.company FROM applications a JOIN jobs j ON j.id=a.job_id "
                                  "WHERE a.status='applied' AND a.confirmed=0 AND a.finished>=?", (db.now() - 2 * 86400,)).fetchall()
@@ -1240,6 +1245,7 @@ def _background():
 
 @app.on_event("startup")
 def _start():
+    threading.Thread(target=lambda: rerank(max_age=0), daemon=True).start()     # current scores from the start
     threading.Thread(target=_background, daemon=True).start()
     threading.Thread(target=selfanswer.worker, daemon=True).start()
     selfanswer.kick()            # catch up on anything that piled up while the server was off

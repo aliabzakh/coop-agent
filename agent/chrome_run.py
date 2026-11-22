@@ -19,14 +19,15 @@ CLAIM_HOURS = 6     # a claim the run never recorded goes back to the queue afte
 
 def top(n=15):
     t = targets()
+    from .score import rerank
+    rerank(max_age=0, t=t)
     with db.conn() as c:
         c.execute("UPDATE jobs SET status='queued' WHERE status='claimed' AND updated < ?", (db.now() - CLAIM_HOURS * 3600,))
         recent = dict(c.execute(
             "SELECT j.company, COUNT(*) FROM applications a JOIN jobs j ON j.id=a.job_id "
             "WHERE a.status IN ('applied','ready') AND a.finished>=? GROUP BY j.company", (db.now() - 30 * 86400,)).fetchall())
-        fresh = db.now() - t.get("fresh_boost_days", 3) * 86400
         rows = [db.row(r) for r in c.execute(
-            "SELECT * FROM jobs WHERE status='queued' ORDER BY COALESCE(priority,0) DESC, (posted>=?) DESC, score DESC, posted DESC LIMIT 400", (fresh,))]
+            "SELECT * FROM jobs WHERE status='queued' ORDER BY COALESCE(priority,0) DESC, score DESC, posted DESC, id DESC LIMIT 400")]
     picked, per_company = [], {}
     for job in rows:
         keep, _, why = (True, 0, []) if job.get("source") == "manual" else evaluate(job, t)

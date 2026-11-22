@@ -745,6 +745,40 @@ def test_factual_pass_gets_choice_questions_and_parses_any_reply():
         llm.complete, llm.available, answers.claude_settings = real
 
 
+def test_queue_is_current_score_and_capped():
+    """Every pick reranks; a fresh posting doesn't jump a better-scored one; only queue_size jobs are kept."""
+    import tempfile, time
+    from agent import server, score
+    tmp = pathlib.Path(tempfile.mkdtemp())
+    real = (db.DATA, server.DATA, server.targets)
+    db.DATA = server.DATA = tmp
+    t = {**targets(), "queue_size": 3}
+    server.targets = lambda: t
+    try:
+        now = int(time.time())
+        with db.conn() as c:
+            # (id, title, posted days ago, stored score, priority, source): stored scores are stale on purpose
+            for jid, title, days, sc, prio, src in (("old-cv", "Computer Vision Intern", 20, 0, 0, "simplify"),
+                                                    ("new-gen", "Software Engineer Intern", 0, 99, 0, "simplify"),
+                                                    ("mid-ml", "Machine Learning Intern", 10, 0, 0, "simplify"),
+                                                    ("weak", "Software Intern", 30, 50, 0, "simplify"),
+                                                    ("yours", "Intern", 60, 0, 1, "manual")):
+                c.execute("INSERT INTO jobs(id,company,title,url,ats,locations,terms,category,status,source,priority,posted,score,created,updated) "
+                          "VALUES(?,?,?,?,?,'[\"Toronto, ON\"]','[\"Summer 2027\"]','AI/ML/Data','queued',?,?,?,?,1,1)",
+                          (jid, "Co " + jid, title, f"https://boards.greenhouse.io/x/{jid}", "greenhouse", src, prio, now - days * 86400, sc))
+        fresh = {j: score.evaluate(db.get_job(j), t)[1] for j in ("old-cv", "new-gen", "mid-ml", "weak")}
+        best = max(("old-cv", "new-gen", "mid-ml", "weak"), key=fresh.get)
+        assert server.next_job()["job"]["id"] == "yours"                 # yours first
+        assert server.next_job()["job"]["id"] == best                    # then current score, not the stale 99
+        assert abs(db.get_job("new-gen")["score"] - fresh["new-gen"]) < 0.2
+        statuses = {j: db.get_job(j)["status"] for j in fresh}
+        assert sum(st == "filtered" for st in statuses.values()) == 2, statuses     # 3 kept: yours + the best 2
+        worst = min(fresh, key=fresh.get)
+        assert statuses[worst] == "filtered" and "outside the top 3" in db.get_job(worst)["reasons"] and db.get_job(worst)["jd"] is None
+    finally:
+        db.DATA, server.DATA, server.targets = real
+
+
 if __name__ == "__main__":
     for name, fn in list(globals().items()):
         if name.startswith("test_"):
