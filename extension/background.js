@@ -393,6 +393,26 @@ async function stopAll() {
   return getState();
 }
 
+async function startAll() {
+  if ((await cfg()).mode === "support") { await activity("Support mode doesn't run the queue. Switch Mode to Blended, then Start"); return getState(); }
+  await setState({ running: true, nextAt: 0 });
+  chrome.power.requestKeepAwake("system"); chrome.alarms.create("tick", { periodInMinutes: 0.5 });
+  tick(); activity("Starting"); return getState();
+}
+
+// The rules-only fill (Support's button / the popup's "Fill this page") on the open tab at this
+// address, then the résumé into its upload box. Asked by the dashboard, or by Claude in Chrome
+// through it, in any Mode.
+async function fillTabAt(url) {
+  const strip = (u) => (u || "").split("#")[0].split("?")[0].replace(/\/+$/, "");
+  const tabs = await chrome.tabs.query({});
+  const tab = tabs.find((t) => strip(t.url) === strip(url)) || tabs.find((t) => strip(t.url).startsWith(strip(url)));
+  if (!tab) return { error: "no open tab at that address" };
+  const fill = await supportOnTab(tab, "support_fill");
+  const upload = await supportOnTab(tab, "support_upload");
+  return { ok: !fill?.error, fill, upload };
+}
+
 // ------------------------------------------------------------------ Support mode
 // The on-page button only exists while Mode is Support: a content script registered for every page
 // then, and unregistered when you switch back to Blended.
@@ -619,11 +639,7 @@ chrome.runtime.onMessage.addListener((msg, sender, reply) => {
         return reply({});
       }
       // popup
-      case "start":
-        if ((await cfg()).mode === "support") { await activity("Support mode doesn't run the queue. Switch Mode to Blended, then Start"); return reply(await getState()); }
-        await setState({ running: true, nextAt: 0 });
-        chrome.power.requestKeepAwake("system"); chrome.alarms.create("tick", { periodInMinutes: 0.5 });
-        tick(); activity("Starting"); return reply(await getState());
+      case "start": return reply(await startAll());
       case "stop": return reply(await stopAll());
       case "state": return reply(await getState());
       case "focus_job": return reply({ ok: await focusJob(msg.job_id) });
@@ -685,6 +701,9 @@ chrome.runtime.onMessageExternal.addListener((msg, _sender, reply) => {
       return reply(entry ? await resumeParked(+entry[0]) : { ok: false });
     }
     if (msg.type === "ww_import") return reply(await importWaterlooWorks());
+    if (msg.type === "start") return reply({ ok: true, running: !!(await startAll()).running });
+    if (msg.type === "stop") return reply({ ok: true, running: !!(await stopAll()).running });
+    if (msg.type === "fill_tab") return reply(await fillTabAt(msg.url || ""));
     if (msg.type === "open_job") return reply({ ok: await reopenJob(msg.job, msg.url || "") });
     if (msg.type === "open_link") return reply({ ok: await openInJobsWindow(msg.url).catch(() => false) });
     if (msg.type === "close_job") {     // you deleted the job in the dashboard: close its waiting tab too

@@ -119,6 +119,7 @@ select.outc{width:auto;max-width:200px;padding:3px 6px;font-size:12.5px;margin-t
     <h1>Co-op Agent</h1>
     <div class="live" id="nowBar"><span class="dot" id="nowDot"></span><span class="txt" id="nowTxt">Checking on the extension…</span></div>
     <button id="waitBtn" onclick="showWin()" hidden></button>
+    <button id="runBtn" onclick="runToggle()" hidden title="Start or stop the extension's queue, as in its popup">Start</button>
     <button id="wwBtn" onclick="wwImport()" title="Read the Employer-Student Direct postings for your program and work term from WaterlooWorks. You must be signed in to WaterlooWorks in this Chrome.">WaterlooWorks</button>
     <button id="scrape">Scrape now</button>
   </div>
@@ -341,6 +342,8 @@ const byType=(name,rows)=>{const t=TBL[name];return rows.filter(x=>(!t.type||x.t
 const due=x=>{if(!x.deadline)return"";const d=(x.deadline-Date.now()/1e3)/86400;const on=new Date(x.deadline*1000).toLocaleDateString(undefined,{month:"short",day:"numeric"});
   return ` <span class="pill ${d<=3?"failed":d<=7?"needs_you":""}" title="Application deadline">due ${on}${d<=7?` (${Math.max(0,Math.floor(d))}d)`:""}</span>`};
 const mailOf=x=>(/[\w.+-]+@[\w-]+(\.[\w-]+)+/.exec(x.note||"")||[""])[0];
+async function runToggle(){const r=await ext({type:ACT.running?"stop":"start"});
+  if(!r.ok)toast("The extension didn't answer: reload it in chrome://extensions, then try again.",7000);setTimeout(pollActivity,800)}
 async function wwImport(){const r=await ext({type:"ww_import"});
   toast(r.ok?(r.already?"Already reading WaterlooWorks…":"Reading WaterlooWorks in the agent's window. New postings show up here in a minute or two."):"Couldn't start: "+(r.error||"reload the extension, then try again"),7000);
   if(r.ok)setTimeout(loadToday,90000)}
@@ -464,9 +467,10 @@ function drawNow(){
   if(!a.at)t="Extension hasn't checked in yet. Open its popup and press Start.";
   else if(a.mode==="support")t="Support mode: the queue is off. Open a job and use the Co-op Support button, with the Support tab beside it.";
   else if(a.stale){t="No word from the extension for a while. Is Chrome open?";cls="warn"}
-  else if(!a.running)t="Stopped. Press Start in the extension popup.";
+  else if(!a.running)t="Stopped. Press Start here or in the extension popup.";
   else{t=a.text||"Running";cls="on";if(!(a.job&&a.job.id)&&a.next_at>Date.now())t+=` · next job in ${Math.ceil((a.next_at-Date.now())/1000)}s`}
   nowDot.className="dot "+cls;nowTxt.textContent=t;nowTxt.title=t;
+  runBtn.hidden=!a.ext_id||a.mode==="support";runBtn.textContent=a.running?"Stop":"Start";
   const n=(a.parked||[]).length;
   waitBtn.hidden=!n;waitBtn.textContent=`${n} open tab${n>1?"s":""} →`;
 }

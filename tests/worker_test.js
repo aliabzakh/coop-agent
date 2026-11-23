@@ -140,6 +140,15 @@ const settle = () => new Promise((r) => setTimeout(r, 30));
   // links open where applying starts
   assert.equal(w.run(`applyUrl({ url: "https://x.icims.com/jobs/82077/data-developer/job" })`), "https://x.icims.com/jobs/82077/login");
   assert.equal(w.run(`applyUrl(${JSON.stringify(JOB)})`), JOB.url + "/apply/applyManually");
+  // the dashboard (or Claude in Chrome through it) starts and stops the queue, and runs the rules-only fill on an open tab
+  w = worker();
+  const ext = (m) => new Promise((res) => w.listeners.external(m, {}, res));
+  assert.deepEqual(await ext({ type: "start" }), { ok: true, running: true });
+  assert.deepEqual(await ext({ type: "stop" }), { ok: true, running: false });
+  w.run(`chrome.tabs.query = async () => [{ id: 1, url: "https://jobs.example.com/apply/42?src=x" }]; chrome.webNavigation = { getAllFrames: async () => [{ frameId: 0, url: "https://jobs.example.com/apply/42" }] }`);
+  const filled = await ext({ type: "fill_tab", url: "https://jobs.example.com/apply/42" });
+  assert.ok(filled.ok && w.calls.some((c) => c[0] === "send" && c[1] === 1 && c[2] === "support_fill") && w.calls.some((c) => c[0] === "send" && c[1] === 1 && c[2] === "support_upload"), JSON.stringify(filled));
+  assert.deepEqual(await ext({ type: "fill_tab", url: "https://elsewhere.example.com/x" }), { error: "no open tab at that address" });
   console.log("ok: worker — filled tabs are closed and saved, Open refills in your window, passwords only to the agent's own tab, Stop stops the page, Blended look budgets, Support runs no queue");
   process.exit(0);
 })().catch((e) => { console.error(e); process.exit(1); });
