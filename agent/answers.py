@@ -246,7 +246,8 @@ def rules(p):
         (L(r"linkedin"), lambda f, j: c["linkedin"]),
         (L(r"^(what is )?(your )?current (job )?(title|role|position)\b"), lambda f, j: f"{e['major']} Student" if f["type"] in ("text", "textarea") else None),
         # "Current company" / "What is your current/most recent employer?": the first job in your work history
-        (L(r"^(current|most recent|present) (company|employer)|^(what|who|name of)\b.{0,25}(current|most recent)\s*(/\s*(most recent|current))?\s*(employer|company)\b"),
+        (L(r"^(current|most recent|present) (company|employer)|^(what|who|name of)\b.{0,25}(current|most recent)\s*(/\s*(most recent|current))?\s*(employer|company)\b"
+           r"|^where (have|did) you (most recently|last) work"),
          lambda f, j: current_employer(f)),
         (L(r"github"), lambda f, j: c["github"]),
         # a link field, not a question about your portfolio ("What project on your portfolio are you proudest of, and why?")
@@ -316,6 +317,9 @@ def rules(p):
         # (not "Ideal start date in office": that's a date, answered by the start-date rule below)
         (L(r"^(?!.*\bstart(ing)? date\b)(.*)(on-?site|in[- ]office|in[- ]person|hybrid|commut|work from (the|our) office)"), lambda f, j: yn(pref["onsite_ok"] and pref["hybrid_ok"])),
         (L(r"full[- ]time (internship|role|basis|schedule)|40 hours|5 days(/| a | per )week|entire duration"), lambda f, j: "Yes"),
+        # "How many hours per week are you able to work?" (Snowflake): a co-op term is full time
+        (L(r"how many hours\b.{0,30}\b(week|weekly)|hours (per|a|each) week (are you|can you|will you|available)|weekly (hours|availability)"),
+         lambda f, j: (choose("40", f.get("options")) or choose("full", f.get("options"))) if f.get("options") else "40"),
         (L(r"prior (internship|co-?op)|previously completed an? (internship|co-?op)|(internship|co-?op) experience\?"),
          lambda f, j: "Yes"),   # Northwind Credit Union, summer 2025
         (L(r"(which|what) (term|season)|term.* (applying|available)|internship term|co-?op term|work term|(intern(ship)?|co-?op) season|season are you|internship dates|target (internship|start)"),

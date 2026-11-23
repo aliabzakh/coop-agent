@@ -363,6 +363,13 @@ def test_precheck_reads_the_posting_before_chrome():
     assert cj.asked == ["https://app.dover.io/api/v1/inbound/application-portal-job/3fc01281-55eb-4a4c-a569-4d78c8ac7627"]
 
 
+def test_snowflake_hours_and_recent_work():
+    fields = [{"key": "h", "label": "How many hours per week are you able to work?", "type": "text", "required": True},
+              {"key": "w", "label": "Where have you most recently worked?", "type": "text", "required": True}]
+    plan = {s["key"]: s.get("value") for s in build_plan(fields, CA_JOB, use_llm=False)}
+    assert plan["h"] == "40" and plan["w"], plan
+
+
 def test_vault():
     import tempfile
     from agent import vault
