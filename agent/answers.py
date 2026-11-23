@@ -527,6 +527,8 @@ def build_plan(fields, job, page_text="", variant=None, use_llm=None, support=Fa
                 s["alts"] = ["Job Board", "Job Boards", "Other", "Online", "Internet", "Website"]
             elif re.search(PHONE_CC, f["label"], re.I):
                 s["alts"] = ["Canada (+1)", "Canada", "+1"]
+            elif re.search(r"discipline|\bmajor\b|field of study", f["label"], re.I):      # Lucid / Ashby lists have no "Software Engineering"
+                s["alts"] = ["Computer Science", "Computer Engineering", "Engineering", "Software"]
 
     # An education block with a "Still student?" box (Ashby): tick it, and leave that block's end date
     # empty; an end date next to "current" is rejected ("Education History: Invalid value").
