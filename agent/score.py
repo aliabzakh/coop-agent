@@ -221,6 +221,12 @@ MIN_YEAR = re.compile(r"\b(2nd|second|3rd|third|4th|fourth|final)[- ]year\b[^.\n
 GRAD_WINDOW = re.compile(r"graduat\w*[^.\n]{0,60}?\b(20\d\d)\b[^.\n]{0,30}?\b(?:and|to|or|through|-|–)\b[^.\n]{0,20}?\b(20\d\d)\b", re.I)
 
 
+# "must be available January 2027 - April/May 2027": a Winter term, not May–Aug
+_MON = r"(jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*\.?"
+TERM_RANGE = re.compile(rf"\b{_MON}\s+(20\d\d)\s*(?:-|–|to|through|until)\s*{_MON}(?:\s*/\s*{_MON})?\s+(20\d\d)\b", re.I)
+SUMMER_START = re.compile(r"\b(may|june|summer)\b\W{0,3}(20\d\d)?\s*(-|–|to|through|start)", re.I)
+
+
 def _your_grad_year():
     try:
         from .config import profile
@@ -249,6 +255,10 @@ def page_blockers(text, job_countries, year=None):
         need = _ORD.get(word)
         if need and need > year and not re.search(r"\b(1st|first)[- ]year|\ball years\b|any year", text, re.I):
             return f"for {word} year students and above (you're in year {year})"
+    for m in TERM_RANGE.finditer(text):
+        start = m.group(1).lower()[:3]
+        if start in ("jan", "feb", "mar", "sep", "oct", "nov", "dec") and not SUMMER_START.search(text):
+            return f"the term is {m.group(0)} (yours is May–Aug 2027)"
     grad = _your_grad_year()
     for m in GRAD_WINDOW.finditer(text) if grad else ():
         lo, hi = sorted((int(m.group(1)), int(m.group(2))))

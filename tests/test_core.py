@@ -315,6 +315,12 @@ def test_long_work_term_on_the_job_page():
     assert page_blockers("Requires 12 months of experience with Python. Summer internship.", ["Canada"]) is None
 
 
+def test_winter_term_dates():
+    q = "Students must be available January 2027 - April/May 2027 for a 4-month co-op."
+    assert page_blockers(q, ["Canada"]) == "the term is January 2027 - April/May 2027 (yours is May–Aug 2027)"
+    assert page_blockers("Terms: January 2027 - April 2027 or May 2027 - August 2027.", ["Canada"]) is None
+
+
 def test_graduation_window():
     lyft = "Candidates must have an expected graduation date between December 2027 and Summer 2028."
     assert page_blockers(lyft, ["Canada"]) == "for students graduating 2027–2028 (you graduate 2030)"
