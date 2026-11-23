@@ -352,6 +352,7 @@ def test_minimum_year_of_study_on_the_job_page():
     assert page_blockers("Open to 1st year and 3rd year students and above.", ["Canada"], year=1) is None
     assert page_blockers("Summer internship for students in any program.", ["Canada"], year=1) is None
     assert page_blockers("Class standing of sophomore or above (30 credits completed).", ["Canada"], year=1) == "for sophomore year students and above (you're in year 1)"
+    assert page_blockers("Junior Developer Co-op: C++ and Python, Docker etc.", ["Canada"], year=1) is None
 
 
 def test_precheck_reads_the_posting_before_chrome():

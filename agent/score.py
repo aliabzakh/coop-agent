@@ -216,7 +216,7 @@ FOUR_MONTH = re.compile(r"\b(4|four)[- ]?(months?|mths?)\b|\b4\s*(,|or|/)\s*8\b"
 
 # "3rd year students and above", "minimum of third year", "4th year or higher": not open to an earlier year
 _ORD = {"sophomore": 2, "junior": 3, "senior": 4, "2": 2, "2nd": 2, "second": 2, "3": 3, "3rd": 3, "third": 3, "4": 4, "4th": 4, "fourth": 4, "final": 4}
-MIN_YEAR = re.compile(r"\b(2nd|second|3rd|third|4th|fourth|final|sophomore|junior|senior)(?:[- ]year)?\b[^.\n]{0,40}?\b(and (above|up|higher|beyond)|or (above|higher|later|beyond)|\+)"
+MIN_YEAR = re.compile(r"\b(2nd|second|3rd|third|4th|fourth|final|sophomore|junior|senior)(?:[- ]year)?\b[^.\n]{0,40}?\b(and (above|up|higher|beyond)|or (above|higher|later|beyond))"
                       r"|\b(minimum|at least|completed)\b[^.\n]{0,25}\b(2nd|second|3rd|third|4th|fourth)[- ]year\b", re.I)
 
 
