@@ -295,6 +295,15 @@ def test_long_work_term_on_the_job_page():
     assert page_blockers("Requires 12 months of experience with Python. Summer internship.", ["Canada"]) is None
 
 
+def test_minimum_year_of_study_on_the_job_page():
+    aim = "We're looking for 3rd year students and above (2+ years of CS education), available immediately."
+    assert page_blockers(aim, ["Canada"], year=1) == "for 3rd year students and above (you're in year 1)"
+    assert page_blockers(aim, ["Canada"], year=3) is None
+    assert page_blockers("Must have completed at least third year of a CS degree.", ["Canada"], year=1)
+    assert page_blockers("Open to 1st year and 3rd year students and above.", ["Canada"], year=1) is None
+    assert page_blockers("Summer internship for students in any program.", ["Canada"], year=1) is None
+
+
 def test_vault():
     import tempfile
     from agent import vault

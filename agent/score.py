@@ -196,10 +196,32 @@ LONG_TERM = re.compile(rf"\b{_LONG}(\s*(or|/|to|-)\s*{_LONG})?[- ]?(months?|mths
 FOUR_MONTH = re.compile(r"\b(4|four)[- ]?(months?|mths?)\b|\b4\s*(,|or|/)\s*8\b", re.I)
 
 
-def page_blockers(text, job_countries):
+# "3rd year students and above", "minimum of third year", "4th year or higher": not open to an earlier year
+_ORD = {"2": 2, "2nd": 2, "second": 2, "3": 3, "3rd": 3, "third": 3, "4": 4, "4th": 4, "fourth": 4, "final": 4}
+MIN_YEAR = re.compile(r"\b(2nd|second|3rd|third|4th|fourth|final)[- ]year\b[^.\n]{0,40}?\b(and (above|up|higher|beyond)|or (above|higher|later|beyond)|\+)"
+                      r"|\b(minimum|at least|completed)\b[^.\n]{0,25}\b(2nd|second|3rd|third|4th|fourth)[- ]year\b", re.I)
+
+
+def _your_year():
+    """Your year of study from profile.yaml -> education.current_term ("1A" -> 1), or None."""
+    try:
+        from .config import profile
+        m = re.match(r"\s*(\d)", str(profile()["education"].get("current_term") or ""))
+        return int(m.group(1)) if m else None
+    except Exception:
+        return None
+
+
+def page_blockers(text, job_countries, year=None):
     """Cheap eligibility check on the job page itself. Returns a reason or None."""
     if not text:
         return None
+    year = year if year is not None else _your_year()
+    for m in MIN_YEAR.finditer(text) if year else ():
+        word = next((g for g in (m.group(1), m.group(6)) if g), "").lower()
+        need = _ORD.get(word)
+        if need and need > year and not re.search(r"\b(1st|first)[- ]year|\ball years\b|any year", text, re.I):
+            return f"for {word} year students and above (you're in year {year})"
     lang = language_blocker(text)
     if lang:
         return lang
