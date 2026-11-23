@@ -306,8 +306,10 @@ def test_abbreviated_term_length_in_title():
 
 
 def test_long_work_term_on_the_job_page():
-    assert page_blockers("This AI Engineer Co-op/Intern role is 8 or 12 months starting January 2027.", ["Canada"]) == "8+ month work term only (yours is 4 months)"
+    assert page_blockers("This AI Engineer Co-op/Intern role is 8 or 12 months starting January 2027.", ["Canada"]) == "6+ month work term only (yours is 4 months)"
     assert page_blockers("Co-op term: 12 months.", ["Canada"])
+    assert page_blockers("Must be available 20+ hrs/week for at least 6 months.", ["Canada"])                  # Wurl
+    assert page_blockers("A 4-6 month co-op term.", ["Canada"]) is None
     assert page_blockers("A 4 or 8 month co-op term starting May 2027.", ["Canada"]) is None
     assert page_blockers("The duration of the internship is between three to twelve months.", ["Canada"]) is None     # ICAO: 4 months fits
     assert page_blockers("Requires 12 months of experience with Python. Summer internship.", ["Canada"]) is None
@@ -383,7 +385,7 @@ def test_precheck_reads_the_posting_before_chrome():
         def get(self, u, **k): self.asked.append(u); return J("")
     cj = CJ()
     dov = {**job, "url": "https://app.dover.io/apply/job/3fc01281-55eb-4a4c-a569-4d78c8ac7627"}
-    assert chrome_run.precheck(dov, cj) == "8+ month work term only (yours is 4 months)"
+    assert chrome_run.precheck(dov, cj) == "6+ month work term only (yours is 4 months)"
     assert cj.asked == ["https://app.dover.io/api/v1/inbound/application-portal-job/3fc01281-55eb-4a4c-a569-4d78c8ac7627"]
 
 
