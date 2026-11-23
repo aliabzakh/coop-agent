@@ -279,7 +279,8 @@ def page_blockers(text, job_countries, year=None):
         return "6+ month work term only (yours is 4 months)"
     for m in START_IN.finditer(text):           # "This role will begin in January 2027" (Later)
         if m.group(2).lower()[:3] in ("jan", "feb", "mar", "sep", "oct", "nov", "dec") and not SUMMER_START.search(text):
-            return f"the term starts {m.group(2).capitalize()} {m.group(3)} (yours is May–Aug 2027)"
+            when = re.search(r"[A-Za-z]+\.?\s+20\d\d$", m.group(0)).group(0)
+            return f"the term starts {when} (yours is May–Aug 2027)"
     return None
 
 
