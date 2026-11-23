@@ -70,6 +70,14 @@ def precheck(job, client=None):
     from .scrape import EIGHTFOLD, _strip
     from .score import countries, page_blockers
     from urllib.parse import parse_qsl, urlsplit
+    # the address itself often carries the full title ("...-Summer-2027-8-Months-Masters-QVS"), even when
+    # the page can't be read
+    from urllib.parse import unquote
+    slug = re.sub(r"[-_/+]+", " ", unquote(urlsplit(job["url"]).path))
+    if re.search(r"\b(6|8|12|16)\s*months?\b", slug, re.I) and not re.search(r"\b4\s*months?\b", slug, re.I):
+        return "6+ month work term only (yours is 4 months)"
+    if re.search(r"\b(masters?|ph\s?d|doctoral|mba)\b", slug, re.I) and not re.search(r"bachelor|undergrad", slug, re.I):
+        return "Master's / PhD students only"
     get = lambda u, **k: (client or httpx).get(u, timeout=20, follow_redirects=True,
                                                headers={"User-Agent": "Mozilla/5.0 (Macintosh) coop-agent/0.1 (personal use)"}, **k)
     try:

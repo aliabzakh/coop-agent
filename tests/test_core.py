@@ -375,6 +375,10 @@ def test_precheck_reads_the_posting_before_chrome():
         def json(self): return {"title": "Machine Learning Intern - Special Projects", "content": "&lt;p&gt;For current PhD students and recent PhD graduates.&lt;/p&gt;" + pad}
     epic = {**job, "url": "https://epicgames.com/careers/jobs/6138140004?gh_jid=6138140004"}
     assert chrome_run.precheck(epic, type("E", (), {"get": lambda self, u, **k: GH("")})()) == "Master's / PhD students only"
+    ea = {**job, "url": "https://jobs.ea.com/en_US/careers/JobDetail/AI-ML-Software-Engineer-Intern-Summer-2027-8-Months-Masters-QVS/216234"}
+    assert chrome_run.precheck(ea, C("")) == "6+ month work term only (yours is 4 months)"
+    sc = {**job, "url": "https://jobs.scotiabank.com/job/Toronto-GAFE-InternCo-PEY-12-months-ON/608151217"}
+    assert chrome_run.precheck(sc, C("")) == "6+ month work term only (yours is 4 months)"
     class Gone(R):
         status_code = 404
     assert chrome_run.precheck(job, type("G", (), {"get": lambda self, *a, **k: Gone("")})()) == "the posting is closed"
