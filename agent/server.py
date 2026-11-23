@@ -490,7 +490,8 @@ def issues(hours: float = 72):
 
 
 # ---------------------------------------------------------------- live activity (what the extension is doing right now)
-ACTIVITY = {"text": "", "at": 0}
+EXT_ID_FILE = DATA / "ext_id"      # the extension's id, kept across restarts so the dashboard can reach it
+ACTIVITY = {"text": "", "at": 0, "ext_id": EXT_ID_FILE.read_text().strip() if EXT_ID_FILE.exists() else ""}
 
 
 class ActivityIn(BaseModel):
@@ -506,7 +507,9 @@ class ActivityIn(BaseModel):
 
 @app.post("/api/activity", dependencies=[Depends(auth)])
 def activity_in(body: ActivityIn):
-    ACTIVITY.update(body.model_dump(), at=db.now())
+    if body.ext_id and body.ext_id != ACTIVITY.get("ext_id"):
+        EXT_ID_FILE.write_text(body.ext_id)
+    ACTIVITY.update({k: v for k, v in body.model_dump().items() if v or k != "ext_id"}, at=db.now())
     _save_tabs(body.parked)
     return {"ok": True}
 

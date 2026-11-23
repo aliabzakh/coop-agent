@@ -809,6 +809,20 @@ def test_rejection_emails_match_the_right_job():
     assert o.company_names("Acme Robotics, Inc.") == ["acme robotics"]
 
 
+def test_extension_id_survives_a_server_restart():
+    import tempfile
+    from agent import server
+    real = server.EXT_ID_FILE
+    try:
+        server.EXT_ID_FILE = pathlib.Path(tempfile.mkdtemp()) / "ext_id"
+        server.activity_in(server.ActivityIn(text="x", ext_id="abc"))
+        assert server.EXT_ID_FILE.read_text() == "abc"
+        server.activity_in(server.ActivityIn(text="y"))          # a report without the id keeps the one we know
+        assert server.ACTIVITY["ext_id"] == "abc"
+    finally:
+        server.EXT_ID_FILE = real
+
+
 if __name__ == "__main__":
     for name, fn in list(globals().items()):
         if name.startswith("test_"):

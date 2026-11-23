@@ -765,6 +765,7 @@ async function restoreTabs() {
 
 chrome.runtime.onStartup.addListener(async () => {
   syncSupport();
+  activity("");               // check in even when stopped, so the dashboard's buttons can reach the extension
   await sleep(4000);          // let Chrome finish restoring its own tabs first
   await restoreTabs().catch((e) => console.warn("restore", e));
   const st = await getState();
