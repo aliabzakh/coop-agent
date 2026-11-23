@@ -224,6 +224,7 @@ GRAD_WINDOW = re.compile(r"graduat\w*[^.\n]{0,60}?\b(20\d\d)\b[^.\n]{0,30}?\b(?:
 # "must be available January 2027 - April/May 2027": a Winter term, not May–Aug
 _MON = r"(jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*\.?"
 TERM_RANGE = re.compile(rf"\b{_MON}\s+(20\d\d)\s*(?:-|–|to|through|until)\s*{_MON}(?:\s*/\s*{_MON})?\s+(20\d\d)\b", re.I)
+START_IN = re.compile(rf"\b(begin|start|commenc)\w*\b[^.\n]{{0,25}}?\b{_MON}\s+(20\d\d)\b", re.I)
 SUMMER_START = re.compile(r"\b(may|june|summer)\b\W{0,3}(20\d\d)?\s*(-|–|to|through|start)", re.I)
 
 
@@ -276,6 +277,9 @@ def page_blockers(text, job_countries, year=None):
         return "Master's / PhD students only"
     if LONG_TERM.search(text) and not FOUR_MONTH.search(text):
         return "6+ month work term only (yours is 4 months)"
+    for m in START_IN.finditer(text):           # "This role will begin in January 2027" (Later)
+        if m.group(2).lower()[:3] in ("jan", "feb", "mar", "sep", "oct", "nov", "dec") and not SUMMER_START.search(text):
+            return f"the term starts {m.group(2).capitalize()} {m.group(3)} (yours is May–Aug 2027)"
     return None
 
 

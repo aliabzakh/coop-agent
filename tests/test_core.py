@@ -319,6 +319,8 @@ def test_winter_term_dates():
     q = "Students must be available January 2027 - April/May 2027 for a 4-month co-op."
     assert page_blockers(q, ["Canada"]) == "the term is January 2027 - April/May 2027 (yours is May–Aug 2027)"
     assert page_blockers("Terms: January 2027 - April 2027 or May 2027 - August 2027.", ["Canada"]) is None
+    assert page_blockers("This role will begin in January 2027.", ["Canada"]) == "the term starts January 2027 (yours is May–Aug 2027)"
+    assert page_blockers("This role will begin in May 2027.", ["Canada"]) is None
 
 
 def test_graduation_window():
