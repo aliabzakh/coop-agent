@@ -283,6 +283,11 @@ def test_eightfold_page_points_to_its_hiring_system():
     assert c.asked == [("https://jobs.nvidia.com/api/apply/v2/jobs/893397026185", {"domain": "nvidia.com"})]
     assert scrape.eightfold_target("https://jobs.autodesk.com/careers/job/1443154610714", Client("")) is None       # applies on Eightfold itself
     assert scrape.eightfold_target("https://boards.greenhouse.io/x/jobs/1", Client(wd)) is None                      # not an Eightfold page
+    class H:
+        def __init__(self, t): self.text = t
+    page = '<a href="https://www.dreamworkhq.com/signup">Start for free</a><a href="https://canadiansolar.wd5.myworkdayjobs.com/CanadianSolar/job/Kitchener-ON/Data-Engineering-Intern_10001603">View original posting</a>'
+    assert scrape.listing_target("https://www.dreamworkhq.com/job/5d91d970", type("D", (), {"get": lambda self, *a, **k: H(page)})()) == \
+        "https://canadiansolar.wd5.myworkdayjobs.com/CanadianSolar/job/Kitchener-ON/Data-Engineering-Intern_10001603"
 
 
 def test_abbreviated_term_length_in_title():

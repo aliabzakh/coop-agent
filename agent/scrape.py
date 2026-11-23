@@ -116,13 +116,30 @@ def eightfold_target(url, client=None):
     return clean_url(re.sub(r"/apply(/applyManually)?/?$", "", to.split("?")[0].split("#")[0]))
 
 
+def listing_target(url, client=None):
+    """A job-board listing (dreamworkhq.com) links to the original posting: that link, when it's on a
+    known hiring system (its own Apply button is a sign-up wall). Else None."""
+    if not re.match(r"https?://(www\.)?dreamworkhq\.com/job/", url or ""):
+        return None
+    try:
+        html = (client or httpx).get(url, timeout=15, follow_redirects=True, headers={"User-Agent": "Mozilla/5.0 coop-agent/0.1 (personal use)"}).text
+    except Exception:
+        return None
+    for href in re.findall(r'href="(https?://[^"]+)"', html):
+        if "dreamworkhq.com" not in href and ats_of(href) != "other":
+            return clean_url(re.sub(r"/apply(/applyManually)?/?$", "", href.replace("&amp;", "&")))
+    return None
+
+
 def resolve_eightfold(log=print, client=None):
-    """Point queued Eightfold jobs at the hiring system their Apply goes to. Returns how many moved."""
+    """Point queued Eightfold jobs and job-board listings at the hiring system their Apply goes to.
+    Returns how many moved."""
     with db.conn() as c:
-        rows = [db.row(r) for r in c.execute("SELECT id, url FROM jobs WHERE status IN ('queued','new') AND ats IN ('other','eightfold') AND url LIKE '%/careers/job/%'")]
+        rows = [db.row(r) for r in c.execute("SELECT id, url FROM jobs WHERE status IN ('queued','new') AND ats IN ('other','eightfold') "
+                                             "AND (url LIKE '%/careers/job/%' OR url LIKE '%dreamworkhq.com/job/%')")]
     moved = 0
     for j in rows:
-        to = eightfold_target(j["url"], client)
+        to = eightfold_target(j["url"], client) or listing_target(j["url"], client)
         if to:
             db.set_job(j["id"], url=to, ats=ats_of(to))
             moved += 1
