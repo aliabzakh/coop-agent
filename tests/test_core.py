@@ -315,6 +315,11 @@ def test_long_work_term_on_the_job_page():
     assert page_blockers("Requires 12 months of experience with Python. Summer internship.", ["Canada"]) is None
 
 
+def test_completed_masters_required():
+    assert page_blockers("Completed Master in Data Science and Analytics from University of Calgary.", ["Canada"]) == "Master's / PhD students only"
+    assert page_blockers("Pursuing a bachelor's; candidates who completed a master's are also welcome.", ["Canada"]) is None
+
+
 def test_winter_term_dates():
     q = "Students must be available January 2027 - April/May 2027 for a 4-month co-op."
     assert page_blockers(q, ["Canada"]) == "the term is January 2027 - April/May 2027 (yours is May–Aug 2027)"

@@ -95,7 +95,8 @@ def _us_needs_sponsorship():
         return False
 
 
-DEGREE_ONLY = re.compile(r"(currently (enrolled|pursuing)( in)? an? (ph\.?d|master'?s|graduate)( degree)?( program)?)", re.I)
+DEGREE_ONLY = re.compile(r"(currently (enrolled|pursuing)( in)? an? (ph\.?d|master'?s|graduate)( degree)?( program)?)"
+                         r"|\b(completed|hold(ing)?|have|possess)( an?)? (master'?s?|ph\.?d|graduate degree)\b", re.I)
 # Master's / PhD-only postings, from their description. "PhD preferred" is not; any mention of a
 # bachelor's or undergraduates nearby means undergrads may apply.
 _GRAD = r"(ph\.?\s?d\.?|doctora\w*|master'?s|m\.?s\.?|msc|m\.?eng|graduate|post-?graduate)"
