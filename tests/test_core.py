@@ -319,6 +319,7 @@ def test_completed_masters_required():
     assert page_blockers("Completed Master in Data Science and Analytics from University of Calgary.", ["Canada"]) == "Master's / PhD students only"
     assert page_blockers("Pursuing a bachelor's; candidates who completed a master's are also welcome.", ["Canada"]) is None
     assert page_blockers("Requirements: Pursuing a Master's or PhD in Computer Science.", ["United States"]) == "Master's / PhD students only"     # Medpace
+    assert page_blockers("Currently enrolled in an accredited university, working on a Masters degree.", ["United States"]) == "Master's / PhD students only"
 
 
 def test_winter_term_dates():
