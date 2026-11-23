@@ -87,6 +87,46 @@ def _resolve(client, url):
         return url
 
 
+# An Eightfold careers page (jobs.nvidia.com/careers/job/123, jobs.autodesk.com/careers/job/...):
+# its Apply button often goes to another hiring system (NVIDIA's goes to Workday). Eightfold says
+# where in its own job API, so the job can be queued at that system and Blended can take it.
+EIGHTFOLD = re.compile(r"^https?://([^/]+)/careers/job/(\d+)", re.I)
+
+
+def eightfold_target(url, client=None):
+    """The hiring-system job link behind an Eightfold page, or None."""
+    m = EIGHTFOLD.match(url or "")
+    if not m:
+        return None
+    host = m.group(1)
+    domain = dict(parse_qsl(urlsplit(url).query)).get("domain") or ".".join(host.split(".")[-2:])
+    try:
+        get = (client or httpx).get
+        data = get(f"https://{host}/api/apply/v2/jobs/{m.group(2)}", params={"domain": domain}, timeout=15,
+                   headers={"User-Agent": "coop-agent/0.1 (personal use)"}).json()
+    except Exception:
+        return None
+    to = (data or {}).get("apply_redirect_url") or ""
+    if ats_of(to) == "other" or EIGHTFOLD.match(to):
+        return None
+    return clean_url(re.sub(r"/apply(/applyManually)?/?$", "", to.split("?")[0].split("#")[0]))
+
+
+def resolve_eightfold(log=print, client=None):
+    """Point queued Eightfold jobs at the hiring system their Apply goes to. Returns how many moved."""
+    with db.conn() as c:
+        rows = [db.row(r) for r in c.execute("SELECT id, url FROM jobs WHERE status IN ('queued','new') AND ats IN ('other','eightfold') AND url LIKE '%/careers/job/%'")]
+    moved = 0
+    for j in rows:
+        to = eightfold_target(j["url"], client)
+        if to:
+            db.set_job(j["id"], url=to, ats=ats_of(to))
+            moved += 1
+    if moved:
+        log(f"  Eightfold: {moved} job(s) moved to the hiring system their Apply goes to")
+    return moved
+
+
 def run(log=print):
     t = targets()
     on = t.get("sources") or {}
@@ -149,5 +189,6 @@ def run(log=print):
                     log(f"  {name}: failed ({e!r:.200})")
                 flush()
                 log(f"  {name}: {n_added} new, {n_kept} passed your filters")
+        resolve_eightfold(log, client)
     log(f"scrape: {added} new postings, {queued} passed your filters")
     return added, queued

@@ -153,8 +153,11 @@ def import_postings(postings):
                 out["updated"] += 1
             continue
         if job["apply"] == "website":            # the same link already came from another list: tag that one instead
-            from .scrape import clean_url
+            from .scrape import clean_url, eightfold_target
             job["url"] = clean_url(job["url"])
+            to = eightfold_target(job["url"])          # NVIDIA's Eightfold page applies on Workday
+            if to:
+                job.update(url=to, ats=ats_of(to))
             base = re.sub(r"/(apply|application)$", "", job["url"])
             same = [base, base + "/", base + "/apply", base + "/application"]
             with db.conn() as c:

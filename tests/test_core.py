@@ -265,6 +265,23 @@ def test_french_work_authorization():
     assert plan == {"a": "Oui", "s": "Non"}, plan
 
 
+def test_eightfold_page_points_to_its_hiring_system():
+    # jobs.nvidia.com's Apply goes to Workday: Eightfold's job API says where
+    class R:
+        def __init__(self, d): self.d = d
+        def json(self): return self.d
+    class Client:
+        def __init__(self, to): self.to, self.asked = to, []
+        def get(self, url, params=None, **k): self.asked.append((url, params)); return R({"apply_redirect_url": self.to})
+    wd = "https://nvidia.wd5.myworkdayjobs.com/NVIDIAExternalCareerSite/job/US-CA-Santa-Clara/Intern_JR1/apply?source=Eightfold"
+    c = Client(wd)
+    assert scrape.eightfold_target("https://jobs.nvidia.com/careers/job/893397026185?domain=nvidia.com&hl=en", c) == \
+        "https://nvidia.wd5.myworkdayjobs.com/NVIDIAExternalCareerSite/job/US-CA-Santa-Clara/Intern_JR1"
+    assert c.asked == [("https://jobs.nvidia.com/api/apply/v2/jobs/893397026185", {"domain": "nvidia.com"})]
+    assert scrape.eightfold_target("https://jobs.autodesk.com/careers/job/1443154610714", Client("")) is None       # applies on Eightfold itself
+    assert scrape.eightfold_target("https://boards.greenhouse.io/x/jobs/1", Client(wd)) is None                      # not an Eightfold page
+
+
 def test_vault():
     import tempfile
     from agent import vault
