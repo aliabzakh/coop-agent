@@ -189,6 +189,13 @@ def language_blocker(text):
     return None
 
 
+# "an 8 or 12 month co-op starting January 2027": your term is 4 months, so the posting isn't open to you
+_LONG = r"(8|12|16|eight|twelve|sixteen)"
+LONG_TERM = re.compile(rf"\b{_LONG}(\s*(or|/|to|-)\s*{_LONG})?[- ]?(months?|mths?)\b[^.\n]{{0,40}}\b(term|co-?op|intern\w*|placement|work term|starting|start)"
+                       rf"|\b(term|co-?op|internship|placement|duration)\b[^.\n]{{0,25}}\b{_LONG}(\s*(or|/|to|-)\s*{_LONG})?[- ]?(months?|mths?)\b", re.I)
+FOUR_MONTH = re.compile(r"\b(4|four)[- ]?(months?|mths?)\b|\b4\s*(,|or|/)\s*8\b", re.I)
+
+
 def page_blockers(text, job_countries):
     """Cheap eligibility check on the job page itself. Returns a reason or None."""
     if not text:
@@ -201,6 +208,8 @@ def page_blockers(text, job_countries):
     m = DEGREE_ONLY.search(text)
     if (m and not re.search(r"bachelor|undergrad", text[max(0, m.start() - 200):m.end() + 200], re.I)) or grad_only(text):
         return "Master's / PhD students only"
+    if LONG_TERM.search(text) and not FOUR_MONTH.search(text):
+        return "8+ month work term only (yours is 4 months)"
     return None
 
 
