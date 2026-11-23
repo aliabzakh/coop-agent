@@ -193,7 +193,8 @@ def language_blocker(text):
 _LONG = r"(8|12|16|eight|twelve|sixteen)"
 LONG_TERM = re.compile(rf"\b{_LONG}(\s*(or|/|to|-)\s*{_LONG})?[- ]?(months?|mths?)\b[^.\n]{{0,40}}\b(term|co-?op|intern\w*|placement|work term|starting|start)"
                        rf"|\b(term|co-?op|internship|placement|duration)\b[^.\n]{{0,25}}\b{_LONG}(\s*(or|/|to|-)\s*{_LONG})?[- ]?(months?|mths?)\b", re.I)
-FOUR_MONTH = re.compile(r"\b(4|four)[- ]?(months?|mths?)\b|\b4\s*(,|or|/)\s*8\b", re.I)
+FOUR_MONTH = re.compile(r"\b(4|four)[- ]?(months?|mths?)\b|\b4\s*(,|or|/)\s*8\b"
+                        r"|\b(1|2|3|4|one|two|three|four)\s*(to|-|–|and)\s*(8|12|16|eight|twelve|sixteen)[- ]?(months?|mths?)\b", re.I)
 
 
 # "3rd year students and above", "minimum of third year", "4th year or higher": not open to an earlier year
