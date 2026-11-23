@@ -8,7 +8,7 @@
   stats          counts by status
   rescore        re-rank queued/new jobs after you edit targets.yaml
   top N          reserve the N best queued jobs for the 3 am Claude in Chrome run (JSON)
-  precheck [N]   read the pages of the top N queued jobs Blended doesn't take; skip the ones not open to you
+  precheck [N] [--all]  read the pages of the top N queued jobs Blended doesn't take (--all: every system); skip the ones not open to you
   brief JOB_ID   everything needed to fill one job's form (tailored résumé path, work auth, saved answers)
   record JOB_ID ready|needs_you|skipped|applied "note" [--ask "question"]   save a Chrome-run outcome
   failures [H]   JSON report of what went wrong in the last H hours (default 24); the nightly fixer reads it

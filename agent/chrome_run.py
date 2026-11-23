@@ -114,13 +114,16 @@ def precheck(job, client=None):
     return page_blockers(text, countries(job.get("locations") or []))
 
 
-def precheck_queue(n=40, log=print):
-    """precheck the top n queued jobs on hiring systems Blended doesn't take; skipped ones are filtered."""
+def precheck_queue(n=40, log=print, every_ats=False):
+    """precheck the top n queued jobs on hiring systems Blended doesn't take (every_ats: all of them);
+    skipped ones are filtered. Jobs you added yourself are never skipped."""
     from .config import blended_ats
+    left_out = () if every_ats else tuple(blended_ats())
+    marks = ",".join("?" * len(left_out)) or "''"
     with db.conn() as c:
         rows = [db.row(r) for r in c.execute(
-            f"SELECT * FROM jobs WHERE status='queued' AND ats NOT IN ({','.join('?' * len(blended_ats()))}) "
-            "ORDER BY COALESCE(priority,0) DESC, score DESC, posted DESC LIMIT ?", (*blended_ats(), n))]
+            f"SELECT * FROM jobs WHERE status='queued' AND COALESCE(source,'')<>'manual' AND ats NOT IN ({marks}) "
+            "ORDER BY COALESCE(priority,0) DESC, score DESC, posted DESC LIMIT ?", (*left_out, n))]
     out = []
     for job in rows:
         why = precheck(job)
@@ -176,7 +179,8 @@ def main(cmd, argv):
     if cmd == "top":
         print(json.dumps(top(int(argv[0]) if argv else 15), indent=1, ensure_ascii=False))
     elif cmd == "precheck":
-        print(json.dumps(precheck_queue(int(argv[0]) if argv else 40, log=lambda *_: None), indent=1, ensure_ascii=False))
+        n = int(next((a for a in argv if a.isdigit()), 40))
+        print(json.dumps(precheck_queue(n, log=lambda *_: None, every_ats="--all" in argv), indent=1, ensure_ascii=False))
     elif cmd == "brief":
         print(json.dumps(brief(argv[0]), indent=1, ensure_ascii=False, default=str))
     elif cmd == "record":
