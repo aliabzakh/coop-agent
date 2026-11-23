@@ -290,6 +290,15 @@ def test_eightfold_page_points_to_its_hiring_system():
         "https://canadiansolar.wd5.myworkdayjobs.com/CanadianSolar/job/Kitchener-ON/Data-Engineering-Intern_10001603"
 
 
+def test_us_spring_term_is_not_may_to_august():
+    t = targets()
+    job = {"title": "AI/ML Software Engineer Intern, Spring 2027", "company": "Falcomm", "terms": ["Spring 2027"], "locations": ["Atlanta, GA"], "posted": None, "source": "vanshb03"}
+    keep, _, why = evaluate(job, t)
+    assert not keep and "Jan–May" in why[0], why
+    assert evaluate({**job, "locations": ["Toronto, ON"]}, t)[2] == [] or evaluate({**job, "locations": ["Toronto, ON"]}, t)[0]     # Canadian "Spring" is May–Aug
+    assert "Jan–May" not in " ".join(evaluate({**job, "source": "waterlooworks"}, t)[2])
+
+
 def test_abbreviated_term_length_in_title():
     t = {**targets(), "title_exclude": [r"\b(8|12|16)[- ]month"]}
     job = {"title": "Associate AI-Enablement Developer - 8 mth Coop", "company": "Euna", "terms": ["Summer 2027"], "locations": ["Ottawa, ON"], "posted": None}

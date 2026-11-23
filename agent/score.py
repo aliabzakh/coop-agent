@@ -278,6 +278,10 @@ def evaluate(job, t):
     if terms and not any(x in wanted for x in terms):
         if not (terms == ["N/A"] and age_days <= t.get("untermed_max_age_days", 21)):
             return False, 0, [f"term {terms}"]
+    # WaterlooWorks (and Canadian employers) call May–Aug "Spring"; in the US, "Spring 2027" is Jan–May
+    us_spring = [x for x in terms if re.match(r"spring", x, re.I) and not any(re.match(r"summer", y, re.I) for y in terms)]
+    if us_spring and job.get("source") != "waterlooworks" and set(countries(job.get("locations") or [])) == {"United States"}:
+        return False, 0, [f"US {us_spring[0]} is a Jan–May term"]
     spelled = re.sub(r"\b(\d+)[- ]?(mths?|mos?)\b", r"\1-month", title, flags=re.I)     # "8 mth Coop" is an 8-month one
     for pat in t.get("title_exclude", []):
         if re.search(pat, title, re.I) or re.search(pat, spelled, re.I):
