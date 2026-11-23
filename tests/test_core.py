@@ -111,6 +111,9 @@ def test_prompt_cache_blocks():
 def test_codes():
     assert extract_code("Your security code", "paste this code into the application: Xk3fP9qR.") == "Xk3fP9qR"
     assert extract_code("Verify", "Your verification code is 482913") == "482913"
+    # Honeywell's Oracle email: the job number in the subject is not the code
+    assert extract_code("Honeywell Aerospace 127878 - Confirm your email", "Use this code: 109479 to continue.") == "109479"
+    assert extract_code("Job 127878", "Enter 109479 to verify your email address.") == "109479"
 
 
 def test_verify_links_same_site_only():

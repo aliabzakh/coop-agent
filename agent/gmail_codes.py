@@ -78,10 +78,15 @@ def _messages(svc, query, since, raw=False):
 
 
 def extract_code(subject, body):
-    for text in (subject, body):
-        for rx in CODE_PATTERNS:
+    # The strongest pattern wins wherever it is: "Your code: 109479" in the body beats a bare number in
+    # the subject, which is often the job's number ("Honeywell ... 127878"). A number labelled as a job,
+    # requisition or ID is never the code.
+    for rx in CODE_PATTERNS:
+        for text in (subject or "", body or ""):
             for m in rx.finditer(text):
                 c = m.group(1)
+                if re.search(r"(job|req\w*|requisition|posting|position|id|ref\w*|#)\W{0,3}$", text[max(0, m.start(1) - 20):m.start(1)], re.I):
+                    continue
                 if c.lower() not in STOP and (any(ch.isdigit() for ch in c) or c.isupper()):
                     return c
     return None
