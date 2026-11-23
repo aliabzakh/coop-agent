@@ -105,7 +105,16 @@ def precheck(job, client=None):
             html = r.text if r.status_code < 400 else ""
     except Exception:
         return None
-    html = re.sub(r"(?is)<(script|style|noscript)\b.*?</\1>", " ", html)
+    # Many pages keep the posting in a script (UltiPro's OpportunityDetail({...}), JSON-LD JobPosting): read
+    # its description / title strings out before the scripts are dropped
+    found = []
+    for blob in re.findall(r"(?is)<script\b[^>]*>(.*?)</script>", html):
+        for key, val in re.findall(r'"(Description|description|jobDescription|Title|title)"\s*:\s*"((?:\\.|[^"\\]){40,})"', blob):
+            try:
+                found.append(json.loads(f'"{val}"'))
+            except ValueError:
+                pass
+    html = re.sub(r"(?is)<(script|style|noscript)\b.*?</\1>", " ", html) + "".join(f"<div>{x}</div>" for x in found[:6])
     text = re.sub(r"[ \t]+", " ", re.sub(r"\s*\n\s*", "\n", _strip(html))).strip()
     if len(text) < 200:
         return None                     # a page built by scripts: nothing to judge by
