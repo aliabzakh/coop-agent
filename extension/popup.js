@@ -5,10 +5,12 @@ const esc = (s) => String(s || "").replace(/[&<>]/g, (c) => ({ "&": "&amp;", "<"
 async function refresh() {
   const c = await chrome.storage.local.get({ token: "", mode: "blended", away: 0, server: "http://127.0.0.1:8765" });
   if (document.activeElement !== $("token")) $("token").value = c.token;
-  const mode = ["support", "no_workday"].includes(c.mode) ? c.mode : "blended";      // the old Review / Auto are Blended now
+  const mode = ["support", "no_workday", "workday_submit"].includes(c.mode) ? c.mode : "blended";      // the old Review / Auto are Blended now
   $("mode").value = mode;
   $("modeHint").textContent = mode === "support"
     ? "The queue is off. Open any job: the Co-op Support button at the top right fills the easy fields; the dashboard's Support page has everything else."
+    : mode === "workday_submit"
+    ? "Runs the queue and submits every job itself, Workday included: once the rules have filled every Workday page, it presses Submit on the review page. Anything the rules couldn't finish still waits for you."
     : mode === "no_workday"
     ? "Runs the queue on Greenhouse, Lever and Ashby only, and submits each itself. Workday jobs are never opened: no accounts, nothing left for you to press. Switch back to Blended to fill them."
     : "Runs the queue: submits Greenhouse, Lever and Ashby itself; fills Workday up to Submit for you. Claude only writes cover letters and records what the rules couldn't do.";

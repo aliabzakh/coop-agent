@@ -11,8 +11,9 @@ const DEFAULTS = { server: "http://127.0.0.1:8765", token: "", mode: "blended", 
 // for you to submit). support: no queue; a button on any job page fills the easy fields from your
 // profile, with the dashboard's Support page as a reference sheet. The old review/auto are blended.
 // "no_workday" is Blended that never takes a Workday job: it runs exactly like Blended otherwise.
+// "workday_submit" is Blended that also presses Workday's final Submit once the rules filled every page.
 const modeOf = (m) => (m === "support" ? "support" : "blended");
-const cfg = async () => { const c = await chrome.storage.local.get(DEFAULTS); return { ...c, mode: modeOf(c.mode), noWorkday: c.mode === "no_workday" }; };
+const cfg = async () => { const c = await chrome.storage.local.get(DEFAULTS); return { ...c, mode: modeOf(c.mode), noWorkday: c.mode === "no_workday", workdaySubmit: c.mode === "workday_submit" }; };
 const EMPTY = { running: false, current: null, nextAt: 0, windowId: null, reviewWindowId: null, jobsWindowId: null, last: "", activity: "", parked: {}, ww: null };
 // Kept in local storage (not session) so reloading or updating the extension doesn't forget which
 // tabs it owns; a browser restart clears it in onStartup, since the tabs are gone then.
@@ -54,7 +55,7 @@ function applyUrl(job) {
   // iCIMS: the posting page (/jobs/1234/title/job) -> where applying starts (/jobs/1234/login)
   if (/\.icims\.com\/jobs\/\d+\/[^/?]+\/job\/?(\?|$)/i.test(u)) u = u.replace(/(\/jobs\/\d+)\/[^/?]+\/job\/?/i, "$1/login");
   // Workday: straight to the form ("Apply" -> "Apply Manually"), skipping the résumé-autofill route
-  if (/\.myworkdayjobs\.com\/.+\/job\/[^?]+$/i.test(u.split("?")[0]) && !/\/apply(\/|$)/i.test(u.split("?")[0])) u = u.replace(/\/?(\?|$)/, "/apply/applyManually$1");
+  if (/\.(myworkdayjobs|myworkdaysite)\.com\/.+\/job\/[^?]+$/i.test(u.split("?")[0]) && !/\/apply(\/|$)/i.test(u.split("?")[0])) u = u.replace(/\/?(\?|$)/, "/apply/applyManually$1");
   return u;
 }
 
@@ -228,7 +229,7 @@ async function openJob(job, s) {
   const tabId = (await chrome.tabs.create({ windowId, url, active: true })).id;   // active in its own window only
   const looks = looksFor(job, s);
   const ctx = { turns: 0, budget: looks, totalBudget: looks, history: [], asks: 0, plan: [],
-    autoSubmit: c.mode === "blended" && (s.auto_submit_ats || []).includes(job.ats) };
+    autoSubmit: c.mode === "blended" && ((s.auto_submit_ats || []).includes(job.ats) || (c.workdaySubmit && job.ats === "workday")) };
   if (!(await getState()).running) {        // Stop was pressed while this job was being picked
     chrome.tabs.remove(tabId).catch(() => {});
     api(`/api/jobs/${encodeURIComponent(job.id)}/status`, { method: "POST", body: { status: "queued" }, tries: 1 }).catch(() => {});

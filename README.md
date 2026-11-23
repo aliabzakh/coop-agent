@@ -13,6 +13,8 @@ Your own internship auto-applier. It runs on your Mac and applies from your own 
 
 **Two modes** (the extension popup's **Mode**):
 - **Blended** runs the queue, but only on the hiring systems it can finish: Greenhouse, Lever and Ashby (it presses Submit itself) and Workday (filled up to Submit; you press it). Everything else waits on the dashboard's **Support** page. Filling is done by rules; Claude writes cover letters and records what the rules couldn't do (see "When Claude is called").
+- **Blended + Workday submit** is Blended that also presses Workday's final Submit: once the rules have filled every Workday page and reached the review page, it submits, like Greenhouse, Lever and Ashby. A Workday form the rules couldn't finish still goes to **Stuck**.
+- Only jobs on Greenhouse's, Lever's, Ashby's and Workday's own sites are Blended's (`job-boards.greenhouse.io`, `jobs.lever.co`, `jobs.ashbyhq.com`, `*.myworkdayjobs.com` / `*.myworkdaysite.com`). A company careers page that embeds one (`stripe.com/jobs?gh_jid=…`) is moved to Greenhouse's own form when its board can be found, and otherwise listed on the Support page.
 - **Blended, no Workday** is Blended without Workday: only Greenhouse, Lever and Ashby jobs are taken, and every one is submitted by the extension. Workday jobs stay in the queue (and on the dashboard) untouched until you switch back. No Workday accounts are made, and nothing waits for your Submit.
 - **Support** turns the queue off. Open any job yourself: a **Co-op Support** button at the top right of the page fills the easy fields from your profile (no Claude), uploads the résumé you pick, and opens a chat in your Claude project. The dashboard's **Support** page is the reference sheet to keep open beside it. See "Support mode" below.
 
@@ -42,7 +44,7 @@ Your own internship auto-applier. It runs on your Mac and applies from your own 
 
 **Hard rules:**
 - It never invents an answer about you.
-- Claude never presses the final Submit; the code refuses that click. Only you do, or the extension itself in Blended mode on Greenhouse, Lever and Ashby.
+- Claude never presses the final Submit; the code refuses that click. Only you do, or the extension itself in Blended mode on Greenhouse, Lever and Ashby (and Workday in **Blended + Workday submit**).
 - It only signs in or creates accounts on known hiring systems, with a password generated for that one site and kept in your Mac's Keychain. It never uses or makes an account on a sign-in provider (Google, Microsoft, Apple, LinkedIn...), never types a password you use anywhere else, and never sends a password to Claude or writes one to its database, plan, trace or logs. `accounts.create: false` in `targets.yaml` turns all of it off.
 - It only follows a "confirm your email" link when the link goes back to the same hiring site the account was just made on.
 - It never rewrites your résumé bullets. Every job gets the master résumé; a copy you ask to tailor is only reordered.
@@ -110,7 +112,7 @@ python -m agent serve       # prints the dashboard URL and the pairing token; le
 ---
 
 ## Daily use
-- **Blended.** Greenhouse, Lever and Ashby jobs are submitted for you; Workday jobs wait under **Ready to submit**. Every filled field is highlighted: green means filled, orange means it needs you, red means it couldn't fill.
+- **Blended.** Greenhouse, Lever and Ashby jobs are submitted for you; Workday jobs wait under **Ready to submit** (or are submitted too, in **Blended + Workday submit**). Jobs are taken in the order of Today's queue: the row marked **next up** goes next; rows marked **Blended skips** (waiting for your approval, on a system Blended doesn't do, or over the per-company cap) are passed over. Stuck jobs that go back in the queue (Retry, answered questions) are ranked by their score like the rest; only jobs you add yourself go first. Every filled field is highlighted: green means filled, orange means it needs you, red means it couldn't fill.
 - **Opening a filled form.** Press **Open** on a Ready or Stuck card. The form opens in your window and the agent fills it again from your profile and the values saved for that job (a few seconds on one-page forms; on Workday it walks the pages to where it stopped). Check it and press Submit; the confirmation is logged. If it's waiting on something only you can do (a CAPTCHA, a sign-in), do it on that tab and the agent carries on by itself, or press **Continue** on its banner. **Retry** lets the agent try again in the background instead.
 - **How many can wait.** The queue pauses when 20 jobs are waiting for you (`navigator.park_limit` in `targets.yaml`). Submit, skip or delete some and it carries on.
 - **Dashboard** at http://127.0.0.1:8765:

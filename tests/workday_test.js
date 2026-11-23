@@ -193,6 +193,17 @@ const PAGE3 = step(3, "Review") + `<div data-automation-id="applyFlowReviewPage"
   assert.ok(!seen.submitted, "Submit is never pressed");
   console.log("ok: Workday form filled across 3 steps by rules alone (0 Claude looks), left at Submit");
 
+  // "Blended + Workday submit": on the review page after the rules walked the steps, Submit is pressed
+  const rv = page(`<div id="app">${PAGE3}</div>`);
+  let pressedSubmit = false;
+  rv.d.addEventListener("click", (ev) => { const b = ev.target.closest && ev.target.closest("[data-automation-id=pageFooterNextButton]");
+    if (b && b.textContent === "Submit") { pressedSubmit = true; rv.d.body.innerHTML = "<h2>Application Submitted</h2><p>Your application has been submitted.</p>"; } });
+  rv.t.run({ id: "t", company: "Acme", title: "AI Intern" }, "blended", { autoSubmit: true, auto: 3 });
+  let doneMsg = null;
+  for (let i = 0; i < 4000 && !doneMsg; i++) { await new Promise((r) => setTimeout(r, 5)); doneMsg = rv.log.messages.find((m) => m.type === "done"); }
+  assert.ok(pressedSubmit && doneMsg && doneMsg.status === "applied", "Workday's Submit pressed and the confirmation logged: " + JSON.stringify(doneMsg));
+  console.log("ok: Workday submit mode presses Submit on the review page and logs the confirmation");
+
   // a Country dropdown preset to the employer's country is set to yours (once); your own pick is then left alone
   const us = page(`<div id="app">${listbox("country--country", "Country", "Canada|United States of America", "United States of America")}${textIn("address--city", "City")}</div>`);
   wire(us.w);
@@ -260,9 +271,35 @@ const PAGE3 = step(3, "Review") + `<div data-automation-id="applyFlowReviewPage"
   inl.d.getElementById("go").addEventListener("click", () => (pressed = true));
   assert.equal(await inl.t.accountStep({ id: "t" }, {}), null);
   assert.ok(inl.d.getElementById("p1").value === SECRET && inl.d.getElementById("p2").value === SECRET && !pressed);
+  // Workday's full-page Create Account (Micron): no dialog, header buttons around it. A create that
+  // changes nothing, with a password from an earlier visit, tries signing in once; the reason is kept.
+  const FULL = (create) => `<header><button data-automation-id="utilityMenuButton" aria-haspopup="listbox">English</button><button data-automation-id="utilityButtonSignIn">Sign In</button></header>
+    <main><div data-automation-id="applyFlowPage"><button data-automation-id="backToJobPosting" type="button">Back to Job Posting</button>${DIALOG(create).replace('<div data-automation-id="popUpDialog" role="dialog">', "<div>")}</div></main>`;
+  const silent = page(FULL(true));
+  silent.w.__account = (m) => m.action === "peek" ? { allowed: true, state: "new" } : m.action === "get" ? { email: "me@gmail.com", password: SECRET } : { ok: true };
+  let switched = 0;
+  silent.d.querySelector("[data-automation-id=signInLink]").addEventListener("click", () => switched++);
+  const sctx = {};
+  assert.equal(await silent.t.accountStep({ id: "t" }, sctx), "moved");                  // pressed Create Account: nothing happened
+  assert.ok(sctx.acct.creates === 1 && /nothing changed/.test(sctx.acct.last));
+  assert.equal(await silent.t.accountStep({ id: "t" }, sctx), "moved");                  // the account may exist already: sign in next
+  assert.ok(sctx.acct.exists && !switched);
+  assert.equal(await silent.t.accountStep({ id: "t" }, sctx), "moved");
+  assert.equal(switched, 1, "goes to the Sign In form instead of creating again");
+  const fresh = page(FULL(true));
+  fresh.w.__account = (m) => m.action === "peek" ? { allowed: true, state: m.n ? "new" : null } : m.action === "get" ? { email: "me@gmail.com", password: SECRET } : { ok: true };
+  let peeks = 0; const peek0 = fresh.w.__account; fresh.w.__account = (m) => peek0({ ...m, n: m.action === "peek" ? peeks++ : 0 });
+  fresh.d.querySelector("[data-automation-id=click_filter]").addEventListener("click", () => fresh.d.querySelector("form").insertAdjacentHTML("beforeend", `<div data-automation-id="errorMessage">Password must contain a special character.</div>`));
+  const fctx = {};
+  await fresh.t.accountStep({ id: "t" }, fctx);
+  const stuck = await fresh.t.accountStep({ id: "t" }, fctx);
+  assert.ok(/couldn't create the account: .*special character/.test(stuck.needs_you), "a new account that fails says what the site said: " + JSON.stringify(stuck));
+  // Workday's page for a posting that was taken down: closed, no Claude look
+  assert.ok(page(`<header><button>Sign In</button></header><main><h2>The page you are looking for doesn't exist.</h2><button>Search for Jobs</button></main>`).t.postingClosed());
+
   // an emailed code box is recognised; "Postal Code" is not
   assert.equal(page(`<label for=c>Enter the verification code we emailed you</label><input id=c>`).t.codeBoxes().length, 1);
   assert.equal(page(`<label for=p>Postal Code</label><input id=p><label for=q>Country Phone Code</label><input id=q>`).t.codeBoxes().length, 0);
-  console.log("ok: accounts — create, sign in, already-exists, wrong password, blocked sites, chooser; password never leaves the page");
+  console.log("ok: accounts — create, sign in, already-exists, wrong password, blocked sites, chooser, full-page form, silent create -> sign in, removed posting; password never leaves the page");
   process.exit(0);
 })().catch((e) => { console.error(e); process.exit(1); });

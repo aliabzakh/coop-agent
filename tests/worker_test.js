@@ -130,6 +130,14 @@ const settle = () => new Promise((r) => setTimeout(r, 30));
   ctx = w.store.st.current.ctx;
   assert.deepEqual([ctx.totalBudget, ctx.autoSubmit], [1, true]);
 
+  // Blended + Workday submit: Workday jobs are submitted too
+  w = worker();
+  w.store.mode = "workday_submit";
+  await w.run(`setState({ running: true })`);
+  await w.run(`openJob(${JSON.stringify(JOB)}, { looks: { greenhouse: 1, workday: 3 }, auto_submit_ats: ["greenhouse"] })`);
+  ctx = w.store.st.current.ctx;
+  assert.deepEqual([ctx.totalBudget, ctx.autoSubmit], [3, true]);
+
   // Support mode: the queue doesn't run
   w = worker();
   w.store.mode = "support";
@@ -149,6 +157,6 @@ const settle = () => new Promise((r) => setTimeout(r, 30));
   const filled = await ext({ type: "fill_tab", url: "https://jobs.example.com/apply/42" });
   assert.ok(filled.ok && w.calls.some((c) => c[0] === "send" && c[1] === 1 && c[2] === "support_fill") && w.calls.some((c) => c[0] === "send" && c[1] === 1 && c[2] === "support_upload"), JSON.stringify(filled));
   assert.deepEqual(await ext({ type: "fill_tab", url: "https://elsewhere.example.com/x" }), { error: "no open tab at that address" });
-  console.log("ok: worker — filled tabs are closed and saved, Open refills in your window, passwords only to the agent's own tab, Stop stops the page, Blended look budgets, Support runs no queue");
+  console.log("ok: worker — filled tabs are closed and saved, Open refills in your window, passwords only to the agent's own tab, Stop stops the page, Blended look budgets, Workday submit mode, Support runs no queue");
   process.exit(0);
 })().catch((e) => { console.error(e); process.exit(1); });

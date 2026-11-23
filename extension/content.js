@@ -693,7 +693,7 @@
   // once the form is gone (a real confirmation replaces it).
   // A posting taken down: "Job not found" (Ashby), Greenhouse's redirect to the board with ?error=true,
   // "no longer accepting applications". Nothing to fill, and nothing for you to do either.
-  const CLOSED = /job (was )?not found|(job|position|posting|role|requisition|page) (you('re| are) looking for )?(is |has been |was )?(no longer (available|open|active|accepting)|closed|filled|expired|removed|not found)|no longer (accepting|taking) applications|(this|the) (job|position|posting|role) (has )?(closed|expired)|not accepting applications/i;
+  const CLOSED = /job (was )?not found|page you('re| are) looking for (doesn.?t|does not) exist|(job|position|posting|role|requisition|page) (you('re| are) looking for )?(is |has been |was )?(no longer (available|open|active|accepting)|closed|filled|expired|removed|not found)|no longer (accepting|taking) applications|(this|the) (job|position|posting|role) (has )?(closed|expired)|not accepting applications/i;
   const postingClosed = () => deepAll("input:not([type=hidden]), textarea, select").filter((e) => visible(e) && !isTrap(e) && !isGhost(e) && e.type !== "search").length < 2
     && (CLOSED.test(pageText().slice(0, 4000)) || (/[?&]error=true\b/.test(location.search) && /greenhouse/.test(location.hostname)));
   const confirmed = () => /confirmation|thank/i.test(location.pathname)
@@ -929,6 +929,7 @@
     const save = () => send({ type: "ctx", patch: { acct: ctx.acct } });
     const wall = (why) => ({ needs_you: why, wall: "signin", account: true });
     const info = await acct("peek");
+    if (a.hadPw === undefined) { a.hadPw = !!info.state; }       // a password from an earlier visit: the account may already exist
     if (info.error || !info.allowed) return wall(`this site wants you to sign in or create an account (${info.reason || info.error})`);
     if (kind === "chooser") {
       if (a.switches++ > 4) return wall("couldn't get past the sign-in choices");
@@ -954,7 +955,8 @@
     const want = info.state === "active" || a.created || a.exists ? "signin" : "create";
     if (kind !== want) {
       const rx = want === "signin" ? TO_SIGNIN : TO_CREATE;
-      const link = [...clickables(scope), ...clickables(document)].find((b) => rx.test(btnText(b)) && !SOCIAL.test(btnText(b)));
+      const near = scope.closest("[data-automation-id='signInContent'], [role=dialog]") || scope.parentElement || scope;   // the link beside the form before the page header's
+      const link = [...clickables(scope), ...clickables(near), ...clickables(document)].find((b) => rx.test(btnText(b)) && !SOCIAL.test(btnText(b)));
       const trySaved = !link && kind === "signin" && info.state === "new";     // made earlier (iCIMS makes it with the profile form): just sign in
       if (!trySaved) {
         if (!link || a.switches++ > 4) return wall(want === "create" ? "sign-in page with no way to create an account" : "couldn't find the sign-in form");
@@ -963,6 +965,12 @@
         await save(); await sleep(1800);
         return "moved";
       }
+    }
+    if (kind === "create" && a.creates >= 1 && a.hadPw && !a.exists) {
+      // An earlier visit made the account (its confirmation was never seen): sign in with that password.
+      a.exists = true;
+      await save();
+      return "moved";
     }
     if (kind === "create" ? a.creates >= 1 : a.signins >= 2) return wall(kind === "create" ? "couldn't create the account: " + (a.last || "the site didn't accept it") : "couldn't sign in with the saved password");
     const creds = await acct("get");
@@ -1020,6 +1028,8 @@
         return "moved";
       }
     }
+    a.last = (acctMessages() || errorsOnPage().join(" | ") || "nothing changed after pressing " + btnText(btn)).slice(0, 160);
+    await save();
     return "moved";
   }
   // The site emailed a link or a code to confirm the address. Links are only followed when they
@@ -1445,7 +1455,7 @@
     if (verdict.status === "needs_you") {
       // A site that wants you to sign in or make an account goes to Stuck as just that: no long note.
       const account = verdict.account || (!verdict.wall && !(verdict.asks || []).length && (signinWall() || accountPage()));
-      if (account) return park("needs_you", ACCOUNT_NOTE, ctx.plan, "signin");
+      if (account) return park("needs_you", verdict.account && verdict.reason ? `${ACCOUNT_NOTE}: ${verdict.reason}` : ACCOUNT_NOTE, ctx.plan, "signin");
       return park("needs_you", verdict.reason || "needs you", ctx.plan, verdict.wall || (signinWall() || accountPage() ? "signin" : ""));
     }
     // ready_to_submit
