@@ -7,6 +7,7 @@ leaves them open for you to submit. It works from the same queue as the extensio
                                      STATUS: ready | needs_you | skipped | applied
 """
 import json
+import re
 import shutil
 import sys
 
@@ -31,6 +32,9 @@ def top(n=15):
     picked, per_company = [], {}
     for job in rows:
         keep, _, why = (True, 0, []) if job.get("source") == "manual" else evaluate(job, t)
+        if keep and job.get("source") != "manual":
+            blocker = precheck(job)         # the posting's own page: 8-month only, PhD only, 3rd year and up...
+            keep, why = (False, [f"job page: {blocker}"]) if blocker else (keep, why)
         if not keep:
             db.set_job(job["id"], status="filtered", reasons=", ".join(why))
             continue
@@ -43,6 +47,45 @@ def top(n=15):
         if len(picked) >= n:
             break
     return picked
+
+
+def precheck(job, client=None):
+    """Read the posting's own page and run the job-page check (term length, Master's / PhD only,
+    year of study, language, US citizenship) before anyone opens it in Chrome. Returns a reason to
+    skip, or None. The page text is kept as the job's description when it had none."""
+    import httpx
+    from .scrape import _strip
+    from .score import countries, page_blockers
+    try:
+        r = (client or httpx).get(job["url"], timeout=20, follow_redirects=True,
+                                  headers={"User-Agent": "Mozilla/5.0 (Macintosh) coop-agent/0.1 (personal use)"})
+        html = r.text if r.status_code < 400 else ""
+    except Exception:
+        return None
+    html = re.sub(r"(?is)<(script|style|noscript)\b.*?</\1>", " ", html)
+    text = re.sub(r"[ \t]+", " ", re.sub(r"\s*\n\s*", "\n", _strip(html))).strip()
+    if len(text) < 200:
+        return None                     # a page built by scripts: nothing to judge by
+    if not job.get("jd"):
+        db.set_job(job["id"], jd=text[:20000])
+    return page_blockers(text, countries(job.get("locations") or []))
+
+
+def precheck_queue(n=40, log=print):
+    """precheck the top n queued jobs on hiring systems Blended doesn't take; skipped ones are filtered."""
+    from .config import blended_ats
+    with db.conn() as c:
+        rows = [db.row(r) for r in c.execute(
+            f"SELECT * FROM jobs WHERE status='queued' AND ats NOT IN ({','.join('?' * len(blended_ats()))}) "
+            "ORDER BY COALESCE(priority,0) DESC, score DESC, posted DESC LIMIT ?", (*blended_ats(), n))]
+    out = []
+    for job in rows:
+        why = precheck(job)
+        if why:
+            db.set_job(job["id"], status="filtered", reasons=f"job page: {why}")
+            out.append({"id": job["id"], "company": job["company"], "title": job["title"], "why": why})
+            log(f"  {job['company']} — {job['title']}: {why}")
+    return out
 
 
 def brief(job_id):
@@ -89,6 +132,8 @@ def record(job_id, status, note="", asks=()):
 def main(cmd, argv):
     if cmd == "top":
         print(json.dumps(top(int(argv[0]) if argv else 15), indent=1, ensure_ascii=False))
+    elif cmd == "precheck":
+        print(json.dumps(precheck_queue(int(argv[0]) if argv else 40, log=lambda *_: None), indent=1, ensure_ascii=False))
     elif cmd == "brief":
         print(json.dumps(brief(argv[0]), indent=1, ensure_ascii=False, default=str))
     elif cmd == "record":

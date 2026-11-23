@@ -8,6 +8,7 @@
   stats          counts by status
   rescore        re-rank queued/new jobs after you edit targets.yaml
   top N          reserve the N best queued jobs for the 3 am Claude in Chrome run (JSON)
+  precheck [N]   read the pages of the top N queued jobs Blended doesn't take; skip the ones not open to you
   brief JOB_ID   everything needed to fill one job's form (tailored résumé path, work auth, saved answers)
   record JOB_ID ready|needs_you|skipped|applied "note" [--ask "question"]   save a Chrome-run outcome
   failures [H]   JSON report of what went wrong in the last H hours (default 24); the nightly fixer reads it
@@ -64,7 +65,7 @@ def main():
             print(harvest.record(job or {"company": "manual", "locations": []}, harvest.from_text(sys.argv[3])))
         else:
             harvest.run(int(sys.argv[2]) if len(sys.argv) > 2 else 150)
-    elif cmd in ("top", "brief", "record"):
+    elif cmd in ("top", "brief", "record", "precheck"):
         from . import chrome_run
         chrome_run.main(cmd, sys.argv[2:])
     elif cmd == "failures":

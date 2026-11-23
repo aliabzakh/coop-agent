@@ -304,6 +304,22 @@ def test_minimum_year_of_study_on_the_job_page():
     assert page_blockers("Summer internship for students in any program.", ["Canada"], year=1) is None
 
 
+def test_precheck_reads_the_posting_before_chrome():
+    from agent import chrome_run
+    class R:
+        status_code = 200
+        def __init__(self, t): self.text = t
+    class C:
+        def __init__(self, t): self.t = t
+        def get(self, *a, **k): return R(self.t)
+    pad = "<p>" + "We build things with a great team. " * 10 + "</p>"
+    job = {"id": "x-nojd", "url": "https://jobs.example.com/1", "locations": ["Toronto, ON"], "jd": "already"}
+    phd = f"<html><script>var a=1</script><h1>Generative AI, PhD – Summer 2027</h1>{pad}<p>Currently enrolled in a PhD program.</p></html>"
+    assert chrome_run.precheck(job, C(phd)) == "Master's / PhD students only"
+    assert chrome_run.precheck(job, C(f"<p>Summer 2027 internship, 4 months.</p>{pad}")) is None
+    assert chrome_run.precheck(job, C("<div id=root></div>")) is None            # a script-built page: can't tell
+
+
 def test_vault():
     import tempfile
     from agent import vault
