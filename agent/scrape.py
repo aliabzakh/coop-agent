@@ -69,6 +69,8 @@ def clean_url(url):
     """Drop tracking parameters so the same posting from two lists looks the same."""
     # one Workable job has two addresses (apply.workable.com/<company>/j/ID and /j/ID): keep the short one
     url = re.sub(r"^https?://apply\.workable\.com/(?:[\w-]+/)?j/([0-9A-Za-z]+).*$", r"https://apply.workable.com/j/\1", (url or "").strip())
+    # one SmartRecruiters job, two addresses: /<company>/<id> and /<company>/<id>-<title-slug>
+    url = re.sub(r"^(https?://jobs\.smartrecruiters\.com/[\w-]+/\d+)-[\w-]+", r"\1", url)
     # one Dover job, two addresses: jobs.dover.com/<company>/<id> and app.dover.io/apply/job/<id>
     url = re.sub(r"^https?://jobs\.dover\.com/[\w-]+/([0-9a-f-]{36}).*$", r"https://app.dover.io/apply/job/\1", url)
     parts = urlsplit(url)
