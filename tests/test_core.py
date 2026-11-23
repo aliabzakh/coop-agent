@@ -333,6 +333,7 @@ def test_precheck_reads_the_posting_before_chrome():
         "the posting is for a winter term (yours is May–Aug 2027)"
     assert chrome_run.precheck(job, C(f"<h1>Summer 2027 Intern</h1>{pad}<p>Winter is coming.</p>")) is None
     assert chrome_run.precheck(job, C(f"<h1>Software Development Co-op – Summer 2026</h1>{pad}")) == "the posting is for 2026 (yours is 2027)"
+    assert chrome_run.precheck(job, C(f"<h1>Software Development 2026 Co-Op</h1>{pad}")) == "the posting is for 2026 (yours is 2027)"
     assert chrome_run.precheck(job, C(f"<h1>AI/ML Engineer Intern, Master's - Summer 2027</h1>{pad}")) == "Master's / PhD students only"
     class Gone(R):
         status_code = 404
@@ -553,6 +554,7 @@ def test_source_parsing():
     assert sources._terms("ML Intern (Summer 2027)") == ["Summer 2027"] and sources._terms("ML Intern") == ["N/A"]
     assert sources._job("x", "Acme", "Intern", "https://a.b/1", [], None, "t")["locations"] == ["(location not listed)"]
     assert scrape.clean_url("https://a.b/j/?utm_source=Simplify&ref=Simplify&gh_jid=7") == "https://a.b/j?gh_jid=7"
+    assert scrape.clean_url("https://jobs.dover.com/peripheral/1ef74a94-ed4a-44b8-a08a-cc6620000000") == "https://app.dover.io/apply/job/1ef74a94-ed4a-44b8-a08a-cc6620000000"
     assert scrape.clean_url("https://apply.workable.com/falcomm/j/64D0E86EFE/") == scrape.clean_url("https://apply.workable.com/j/64D0E86EFE") == "https://apply.workable.com/j/64D0E86EFE"
     assert scrape._same("Acme", "SWE Intern - Summer 2027") == scrape._same("ACME", "SWE Intern")
     # hiring-system IDs in place of a company name fall back to the company's domain

@@ -116,7 +116,8 @@ def precheck(job, client=None):
     head = " ".join(_strip(m) for m in re.findall(r"(?is)<(?:title|h1)\b[^>]*>(.*?)</(?:title|h1)>", html)[:3])
     from .config import targets
     wanted = {y for x in targets().get("terms", []) for y in re.findall(r"\b20\d\d\b", str(x))}
-    years = set(re.findall(r"\b(?:summer|spring|fall|winter|autumn|may)\W{0,3}(20\d\d)\b", head, re.I))
+    years = set(re.findall(r"\b(?:summer|spring|fall|winter|autumn|may)\W{0,3}(20\d\d)\b", head, re.I)) \
+        | set(re.findall(r"\b(20\d\d)\W{0,3}(?:co-?op|intern)", head, re.I))        # "Software Development 2026 Co-Op"
     if wanted and years and not years & wanted:             # "Software Development Co-op – Summer 2026"
         return f"the posting is for {', '.join(sorted(years))} (yours is {', '.join(sorted(wanted))})"
     if re.search(r"\b(winter|fall|autumn)\b", head, re.I) and not re.search(r"\b(summer|spring|may)\b", head, re.I):
