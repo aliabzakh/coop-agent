@@ -217,6 +217,18 @@ MIN_YEAR = re.compile(r"\b(2nd|second|3rd|third|4th|fourth|final)[- ]year\b[^.\n
                       r"|\b(minimum|at least|completed)\b[^.\n]{0,25}\b(2nd|second|3rd|third|4th|fourth)[- ]year\b", re.I)
 
 
+# "expected graduation between December 2027 and Summer 2028", "graduating in 2027 or 2028"
+GRAD_WINDOW = re.compile(r"graduat\w*[^.\n]{0,60}?\b(20\d\d)\b[^.\n]{0,30}?\b(?:and|to|or|through|-|–)\b[^.\n]{0,20}?\b(20\d\d)\b", re.I)
+
+
+def _your_grad_year():
+    try:
+        from .config import profile
+        return int(profile()["education"]["graduation_year"])
+    except Exception:
+        return None
+
+
 def _your_year():
     """Your year of study from profile.yaml -> education.current_term ("1A" -> 1), or None."""
     try:
@@ -237,6 +249,11 @@ def page_blockers(text, job_countries, year=None):
         need = _ORD.get(word)
         if need and need > year and not re.search(r"\b(1st|first)[- ]year|\ball years\b|any year", text, re.I):
             return f"for {word} year students and above (you're in year {year})"
+    grad = _your_grad_year()
+    for m in GRAD_WINDOW.finditer(text) if grad else ():
+        lo, hi = sorted((int(m.group(1)), int(m.group(2))))
+        if hi - lo <= 3 and not lo <= grad <= hi:
+            return f"for students graduating {lo}–{hi} (you graduate {grad})"
     lang = language_blocker(text)
     if lang:
         return lang

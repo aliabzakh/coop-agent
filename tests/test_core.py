@@ -313,6 +313,12 @@ def test_long_work_term_on_the_job_page():
     assert page_blockers("Requires 12 months of experience with Python. Summer internship.", ["Canada"]) is None
 
 
+def test_graduation_window():
+    lyft = "Candidates must have an expected graduation date between December 2027 and Summer 2028."
+    assert page_blockers(lyft, ["Canada"]) == "for students graduating 2027–2028 (you graduate 2030)"
+    assert page_blockers("Open to students graduating between 2028 and 2031.", ["Canada"]) is None
+
+
 def test_us_job_without_sponsorship():
     aops = "Applicants must be legally authorized to work in the United States. We are unable to offer sponsorship, including STEM-OPT and H-1B."
     assert page_blockers(aops, ["United States"]) == "US job with no visa sponsorship (your profile needs it for the US)"
