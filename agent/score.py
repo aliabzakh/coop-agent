@@ -84,7 +84,8 @@ CITIZEN_ONLY = re.compile(
     r"(must be (a )?u\.?s\.? (citizen|person))|\bitar\b|active (security )?clearance|green card holders? only", re.I)   # \b: "military" (every EEO statement) holds "itar"
 # "We are unable to sponsor ... including STEM-OPT and H-1B", "must be authorized to work in the US without sponsorship"
 NO_SPONSOR = re.compile(r"(unable|not able|cannot|can ?not|do(es)? not|won.?t|will not)\s+(to\s+)?(offer|provide|support|sponsor)\w*[^.\n]{0,60}\b(sponsor\w*|visa|h-?1b|opt)\b"
-                        r"|\bwithout (the need for )?(current or future )?(visa )?sponsorship\b|\bno (visa )?sponsorship\b|not eligible for (visa )?sponsorship", re.I)
+                        r"|\bwithout (the need for )?(current or future )?(visa )?sponsorship\b|\bno (visa )?sponsorship\b|not eligible for (visa )?sponsorship"
+                        r"|\b(must|will) not (now or in the future )?require\b[^.\n]{0,60}\bsponsorship|\bj-?1\b[^.\n]{0,40}\bnot eligible", re.I)
 
 
 def _us_needs_sponsorship():
@@ -214,8 +215,8 @@ FOUR_MONTH = re.compile(r"\b(4|four)[- ]?(months?|mths?)\b|\b4\s*(,|or|/)\s*8\b"
 
 
 # "3rd year students and above", "minimum of third year", "4th year or higher": not open to an earlier year
-_ORD = {"2": 2, "2nd": 2, "second": 2, "3": 3, "3rd": 3, "third": 3, "4": 4, "4th": 4, "fourth": 4, "final": 4}
-MIN_YEAR = re.compile(r"\b(2nd|second|3rd|third|4th|fourth|final)[- ]year\b[^.\n]{0,40}?\b(and (above|up|higher|beyond)|or (above|higher|later|beyond)|\+)"
+_ORD = {"sophomore": 2, "junior": 3, "senior": 4, "2": 2, "2nd": 2, "second": 2, "3": 3, "3rd": 3, "third": 3, "4": 4, "4th": 4, "fourth": 4, "final": 4}
+MIN_YEAR = re.compile(r"\b(2nd|second|3rd|third|4th|fourth|final|sophomore|junior|senior)(?:[- ]year)?\b[^.\n]{0,40}?\b(and (above|up|higher|beyond)|or (above|higher|later|beyond)|\+)"
                       r"|\b(minimum|at least|completed)\b[^.\n]{0,25}\b(2nd|second|3rd|third|4th|fourth)[- ]year\b", re.I)
 
 

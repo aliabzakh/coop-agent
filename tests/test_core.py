@@ -341,6 +341,7 @@ def test_us_job_without_sponsorship():
     assert page_blockers(aops, ["United States"]) == "US job with no visa sponsorship (your profile needs it for the US)"
     assert page_blockers(aops, ["United States", "Canada"]) is None          # there's a Canadian location too
     assert page_blockers("We sponsor visas for interns.", ["United States"]) is None
+    assert page_blockers("Candidates must not now or in the future require work visa sponsorship. J-1 holders are not eligible.", ["United States"])
 
 
 def test_minimum_year_of_study_on_the_job_page():
@@ -350,6 +351,7 @@ def test_minimum_year_of_study_on_the_job_page():
     assert page_blockers("Must have completed at least third year of a CS degree.", ["Canada"], year=1)
     assert page_blockers("Open to 1st year and 3rd year students and above.", ["Canada"], year=1) is None
     assert page_blockers("Summer internship for students in any program.", ["Canada"], year=1) is None
+    assert page_blockers("Class standing of sophomore or above (30 credits completed).", ["Canada"], year=1) == "for sophomore year students and above (you're in year 1)"
 
 
 def test_precheck_reads_the_posting_before_chrome():
