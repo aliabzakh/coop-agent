@@ -71,6 +71,9 @@
     const tg = await until(toggle, 15000);
     if (!tg) return { error: "signin" };                    // the jobs page didn't come up: not signed in (or the page changed)
     if (/toggle_off/.test(text(tg))) tg.click();
+    // WaterlooWorks remembers Card Mode (cards with no ID or Term): switch the results back to the table
+    const tableMode = () => [...document.querySelectorAll("button")].find((b) => /^table mode$/i.test(b.getAttribute("aria-label") || ""));
+    if (!table() && (await until(() => table() || tableMode(), 15000)) && !table()) { tableMode()?.click(); await until(table, 8000); }
     if (!(await until(() => rows().length, 15000))) {       // filter already on from last time, but no search was run: flip it
       toggle()?.click(); await sleep(1200); toggle()?.click();
       if (!(await until(() => rows().length, 15000))) return { postings: [], seen: 0, note: "no postings listed for your program" };

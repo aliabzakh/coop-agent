@@ -11,7 +11,7 @@ const POSTINGS = [
   ["2027 - Spring", "495498", "Developer, RBC Amplify 2027", "RBC Financial Group", "Toronto", "Junior, Intermediate, Senior", "Nov 15, 2026 11:59 PM", "website", "https://rbc.example/amplify"],
   ["2027 - Spring", "494001", "Embedded Co-op", "Known Co", "Ottawa", "Junior", "Dec 1, 2026 11:59 PM", "website", "https://known.example/1"],
 ];
-function page(signedIn = true) {
+function page(signedIn = true, cards = false) {
   const dom = new JSDOM(`<!doctype html><body>${signedIn ? `<button id="tg">My Program <i>toggle_off</i></button><div id="results"></div>` : `<input type="password">`}</body>`,
     { runScripts: "outside-only", pretendToBeVisual: true, url: "https://waterlooworks.uwaterloo.ca/myAccount/co-op/direct/jobs.htm" });
   const w = dom.window, d = w.document;
@@ -27,7 +27,10 @@ function page(signedIn = true) {
     }</tbody></table><div class="pagination"><a class="pagination__link ${pageNo === 1 ? "disabled" : ""}" aria-label="Go to first page">fast_rewind</a><a class="pagination__link ${pageNo * 3 >= POSTINGS.length ? "disabled" : ""}" aria-label="Go to next page">keyboard_arrow_right</a></div>`;
   };
   if (signedIn) {
-    d.getElementById("tg").addEventListener("click", () => { d.getElementById("tg").innerHTML = "My Program <i>toggle_on</i>"; pageNo = 1; draw(); });
+    let cardMode = cards;
+    const show = () => (cardMode ? (d.getElementById("results").innerHTML = `<ul class="doc-viewer__card-list"><li><div class="doc-viewer__card">AI Development Student</div></li></ul><button aria-label="Table Mode">table_view</button>`) : draw());
+    d.getElementById("tg").addEventListener("click", () => { d.getElementById("tg").innerHTML = "My Program <i>toggle_on</i>"; pageNo = 1; show(); });
+    d.addEventListener("click", (ev) => { if (ev.target.closest && ev.target.closest("button[aria-label='Table Mode']")) { cardMode = false; draw(); } });
     d.addEventListener("click", (ev) => {
       const a = ev.target.closest && ev.target.closest("a");
       if (!a) return;
@@ -64,6 +67,11 @@ function page(signedIn = true) {
   assert.match(jdi.fields["Job Summary"], /Build things\.\nWith a team\./);
   assert.equal(r.postings[1].fields["If By Email, Send To"], "jobs@acme.example");
   assert.ok(!r.postings[3].fields && !p.d.querySelector(".modal.is--visible"));
+  // WaterlooWorks left in Card Mode (no ID or Term): the reader switches to the table first
+  const c = page(true, true);
+  const rc = await c.w.__wwCollect({ terms: ["2027 - Spring"], known: ["494001"] });
+  assert.equal(rc.seen, 5);
+  assert.deepEqual(rc.postings.map((x) => x.id), ["495603", "495498", "494001"]);
   // not signed in: says so instead of guessing
   assert.deepEqual(await page(false).w.__wwCollect({ terms: ["2027 - Spring"] }), { error: "signin" });
   // asked by the worker: answers at once, then sends the result as its own message
