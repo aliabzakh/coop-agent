@@ -282,6 +282,12 @@ def test_eightfold_page_points_to_its_hiring_system():
     assert scrape.eightfold_target("https://boards.greenhouse.io/x/jobs/1", Client(wd)) is None                      # not an Eightfold page
 
 
+def test_abbreviated_term_length_in_title():
+    t = {**targets(), "title_exclude": [r"\b(8|12|16)[- ]month"]}
+    job = {"title": "Associate AI-Enablement Developer - 8 mth Coop", "company": "Euna", "terms": ["Summer 2027"], "locations": ["Ottawa, ON"], "posted": None}
+    assert not evaluate(job, t)[0]
+
+
 def test_vault():
     import tempfile
     from agent import vault

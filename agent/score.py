@@ -230,8 +230,9 @@ def evaluate(job, t):
     if terms and not any(x in wanted for x in terms):
         if not (terms == ["N/A"] and age_days <= t.get("untermed_max_age_days", 21)):
             return False, 0, [f"term {terms}"]
+    spelled = re.sub(r"\b(\d+)[- ]?(mths?|mos?)\b", r"\1-month", title, flags=re.I)     # "8 mth Coop" is an 8-month one
     for pat in t.get("title_exclude", []):
-        if re.search(pat, title, re.I):
+        if re.search(pat, title, re.I) or re.search(pat, spelled, re.I):
             return False, 0, [f"title matches /{pat}/"]
     if (job.get("company") or "").strip().lower() in {str(x).strip().lower() for x in t.get("blocked_companies") or []}:
         return False, 0, ["company blocked by you"]
