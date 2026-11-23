@@ -49,6 +49,19 @@ def top(n=15):
     return picked
 
 
+def _greenhouse(url):
+    """(board, job id) of a Greenhouse posting, also one on a company's own careers site with ?gh_jid=
+    (its board is usually named after the domain: epicgames.com -> epicgames). Else None."""
+    m = re.search(r"greenhouse\.io/(?:embed/job_app\?for=([\w-]+)&token=(\d+)|([\w-]+)/jobs/(\d+))", url or "")
+    if m:
+        return m.group(1) or m.group(3), m.group(2) or m.group(4)
+    jid = re.search(r"[?&]gh_jid=(\d+)", url or "")
+    host = re.match(r"https?://([^/:?#]+)", url or "")
+    if jid and host and host.group(1).count("."):
+        return host.group(1).split(".")[-2], jid.group(1)
+    return None
+
+
 def precheck(job, client=None):
     """Read the posting's own page and run the job-page check (term length, Master's / PhD only,
     year of study, language, US citizenship) before anyone opens it in Chrome. Returns a reason to
@@ -64,9 +77,20 @@ def precheck(job, client=None):
         dover = re.search(r"app\.dover\.io/apply/(?:job/)?(?:[^/]+/)?([0-9a-f-]{36})", job["url"])
         eightfold = EIGHTFOLD.match(job["url"])
         bamboo = re.search(r"https?://([\w-]+)\.bamboohr\.com/careers/(\d+)", job["url"])
+        gh_board, gh_id = _greenhouse(job["url"]) or (None, None)
         wd = re.match(r"https?://(([\w-]+)\.wd\d+\.myworkdayjobs\.com)/(?:[a-z]{2}-[A-Z]{2}/)?([^/]+)/job/(.+?)(?:/apply.*)?$", job["url"].split("?")[0])
         smart = re.search(r"jobs\.smartrecruiters\.com/([^/]+)/(\d+)", job["url"])
-        if wd:                              # Workday's own job JSON (some employers refuse it: then it can't tell)
+        gh_data = None
+        if gh_board:
+            r = (client or httpx).get(f"https://boards-api.greenhouse.io/v1/boards/{gh_board}/jobs/{gh_id}", params={"content": "true"}, timeout=20)
+            if r.status_code == 200:
+                gh_data = r.json()
+            elif r.status_code == 404 and "greenhouse.io" in job["url"]:
+                return "the posting is closed"
+        if gh_data:
+            import html as _h
+            html = f"<h1>{gh_data.get('title') or ''}</h1>{_h.unescape(gh_data.get('content') or '')}"
+        elif wd:                              # Workday's own job JSON (some employers refuse it: then it can't tell)
             r = (client or httpx).get(f"https://{wd.group(1)}/wday/cxs/{wd.group(2)}/{wd.group(3)}/job/{wd.group(4)}", timeout=20,
                                   headers={"Accept": "application/json", "User-Agent": "Mozilla/5.0 (Macintosh) coop-agent/0.1 (personal use)"})
             if r.status_code in (404, 410):

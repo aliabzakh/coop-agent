@@ -366,6 +366,13 @@ def test_precheck_reads_the_posting_before_chrome():
     ulti = '<html><body><div id="app"></div><script>US.Opportunity.OpportunityDetail({"Id":"8f","Title":"Software Developer Intern (Datahub)",' \
            '"Description":"<p>This is a 16-month internship from May 2027 to August 2028 for students in their 3rd year and above.</p>' + "We build things. " * 20 + '"});</script></body></html>'
     assert chrome_run.precheck(job, C(ulti)) == "for 3rd year students and above (you're in year 1)"
+    assert chrome_run._greenhouse("https://epicgames.com/careers/jobs/6138140004?gh_jid=6138140004") == ("epicgames", "6138140004")
+    assert chrome_run._greenhouse("https://job-boards.greenhouse.io/addepar1/jobs/8927575002") == ("addepar1", "8927575002")
+    assert chrome_run._greenhouse("https://job-boards.greenhouse.io/embed/job_app?for=roblox&token=8386080") == ("roblox", "8386080")
+    class GH(R):
+        def json(self): return {"title": "Machine Learning Intern - Special Projects", "content": "&lt;p&gt;For current PhD students and recent PhD graduates.&lt;/p&gt;" + pad}
+    epic = {**job, "url": "https://epicgames.com/careers/jobs/6138140004?gh_jid=6138140004"}
+    assert chrome_run.precheck(epic, type("E", (), {"get": lambda self, u, **k: GH("")})()) == "Master's / PhD students only"
     class Gone(R):
         status_code = 404
     assert chrome_run.precheck(job, type("G", (), {"get": lambda self, *a, **k: Gone("")})()) == "the posting is closed"
