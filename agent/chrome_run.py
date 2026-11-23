@@ -64,8 +64,20 @@ def precheck(job, client=None):
         dover = re.search(r"app\.dover\.io/apply/(?:job/)?(?:[^/]+/)?([0-9a-f-]{36})", job["url"])
         eightfold = EIGHTFOLD.match(job["url"])
         bamboo = re.search(r"https?://([\w-]+)\.bamboohr\.com/careers/(\d+)", job["url"])
+        wd = re.match(r"https?://(([\w-]+)\.wd\d+\.myworkdayjobs\.com)/(?:[a-z]{2}-[A-Z]{2}/)?([^/]+)/job/(.+?)(?:/apply.*)?$", job["url"].split("?")[0])
         smart = re.search(r"jobs\.smartrecruiters\.com/([^/]+)/(\d+)", job["url"])
-        if smart:
+        if wd:                              # Workday's own job JSON (some employers refuse it: then it can't tell)
+            r = (client or httpx).get(f"https://{wd.group(1)}/wday/cxs/{wd.group(2)}/{wd.group(3)}/job/{wd.group(4)}", timeout=20,
+                                  headers={"Accept": "application/json", "User-Agent": "Mozilla/5.0 (Macintosh) coop-agent/0.1 (personal use)"})
+            if r.status_code in (404, 410):
+                return "the posting is closed"
+            if r.status_code >= 400:
+                return None
+            i = r.json().get("jobPostingInfo") or {}
+            if not i.get("title"):
+                return "the posting is closed"
+            html = f"<h1>{i['title']}</h1>{i.get('jobDescription') or ''}"
+        elif smart:
             d = get(f"https://api.smartrecruiters.com/v1/companies/{smart.group(1)}/postings/{smart.group(2)}").json()
             if not d.get("name") or d.get("active") is False:
                 return "the posting is closed"

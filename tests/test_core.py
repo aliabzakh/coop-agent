@@ -340,6 +340,12 @@ def test_precheck_reads_the_posting_before_chrome():
     class Moved(R):
         url = "https://job-boards.greenhouse.io/addepar1?error=true"
     assert chrome_run.precheck(job, type("M", (), {"get": lambda self, *a, **k: Moved(pad)})()) == "the posting is closed"
+    class WD(R):
+        def json(self): return {"jobPostingInfo": {"title": "2027 Summer Intern", "jobDescription": "<p>We are unable to sponsor visas, including H-1B and OPT.</p>" + pad}}
+    asked = []
+    wdj = {**job, "url": "https://nvidia.wd5.myworkdayjobs.com/NVIDIAExternalCareerSite/job/US-CA-Santa-Clara/Intern_JR1", "locations": ["Santa Clara, CA"]}
+    assert chrome_run.precheck(wdj, type("W", (), {"get": lambda self, u, **k: asked.append(u) or WD("")})()) == "US job with no visa sponsorship (your profile needs it for the US)"
+    assert asked == ["https://nvidia.wd5.myworkdayjobs.com/wday/cxs/nvidia/NVIDIAExternalCareerSite/job/US-CA-Santa-Clara/Intern_JR1"]
     class NF(R):
         def json(self): return {"result": None, "error": "not_found"}
     bam = {**job, "url": "https://birdseyeaccount.bamboohr.com/careers/290"}
