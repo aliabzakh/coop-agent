@@ -257,6 +257,14 @@ def test_area_code_phone_picker():
     assert plan["cc"]["value"] == "+1 825 Canada" and plan["n"]["value"] == "5550142", plan
 
 
+def test_french_work_authorization():
+    # Autodesk asked both in French, with Oui / Non
+    fields = [{"key": "a", "label": "Êtes-vous légalement autorisé(e) à travailler au Canada?", "type": "select", "required": True, "options": ["Sélectionner", "Oui", "Non"]},
+              {"key": "s", "label": "Aurez-vous besoin d'un parrainage pour un visa de travail?", "type": "select", "required": True, "options": ["Oui", "Non"]}]
+    plan = {s["key"]: s["value"] for s in build_plan(fields, CA_JOB)}
+    assert plan == {"a": "Oui", "s": "Non"}, plan
+
+
 def test_vault():
     import tempfile
     from agent import vault

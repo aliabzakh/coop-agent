@@ -44,7 +44,8 @@ def choose(value, options):
         if _n(o) == v:
             return o
     if v in ("yes", "no"):
-        return next((o for o in opts if _n(o).split(" ")[0] in (v, v + ",")), None) or \
+        words = {"yes": ("yes", "oui", "sí", "si"), "no": ("no", "non")}[v]        # a French (or Spanish) form says Oui / Non
+        return next((o for o in opts if _n(o).split(" ")[0].rstrip(",") in words), None) or \
             (next((o for o in opts if re.match(r"(never|none|not (applicable|currently)|n a$|i (do not|don.?t) (have|hold)|i have (not|never))", _n(o))), None) if v == "no" else None)
     for o in opts:
         if _n(o).startswith(v) or (len(_n(o)) > 3 and _n(o) in v) or (len(v) > 3 and v in _n(o)):
@@ -274,9 +275,10 @@ def rules(p):
         (L(r"^(?!.*(sponsor|visa|h-?1b)).*\b(cpt|opt)\b"), lambda f, j: "No"),     # a sponsorship question that lists "F-1/OPT/CPT" as examples stays one
         # "Will you require sponsorship?" first; then "Are you authorized to work ... (without sponsorship)?",
         # which must be answered from `authorized`, not from `needs_sponsorship`.
-        (L(r"\b(requir|need)\w*\b.{0,60}(sponsor|visa)|sponsorship (now|in the future)|future.{0,30}sponsor"
+        (L(r"\b(requir|need)\w*\b.{0,60}(sponsor|visa)|sponsorship (now|in the future)|future.{0,30}sponsor|parrainage|commandite|besoin.{0,40}(visa|permis)"
            r"|(file|commence|submit)\b.{0,40}\b(petition|immigration (case|status|benefit))|employment.?based immigration"), sponsor),
-        (L(r"authori[sz]ed to work|legally (eligible|permitted|able|allowed) to work|right to work|eligible to work|work eligib|(have|hold)\b.{0,20}\bwork authori[sz]ation|authori[sz]ation to work"), auth),
+        (L(r"authori[sz]ed to work|legally (eligible|permitted|able|allowed) to work|right to work|eligible to work|work eligib|(have|hold)\b.{0,20}\bwork authori[sz]ation|authori[sz]ation to work"
+           r"|autoris\S* [àa] travailler|admissible\S* [àa] travailler|droit de travailler"), auth),
         (L(r"sponsor|visa|immigration (support|assistance)|work permit|work authori[sz]ation status"), sponsor),
         # "This is an 8-month co-op term. Are you able to commit to the full 8-month duration?" Your terms are 4 months.
         (L(r"\b(8|eight|12|twelve)[- ]?month|full[- ]year (co-?op|internship)"), lambda f, j: "No" if re.search(r"\b(able|commit|available|can you)\b", f["label"], re.I) else None),
