@@ -82,6 +82,19 @@ def needs_review(job, t):
 CITIZEN_ONLY = re.compile(
     r"(u\.?s\.? (citizen|person)s? (only|is required|are required|status (is )?required))|"
     r"(must be (a )?u\.?s\.? (citizen|person))|\bitar\b|active (security )?clearance|green card holders? only", re.I)   # \b: "military" (every EEO statement) holds "itar"
+# "We are unable to sponsor ... including STEM-OPT and H-1B", "must be authorized to work in the US without sponsorship"
+NO_SPONSOR = re.compile(r"(unable|not able|cannot|can ?not|do(es)? not|won.?t|will not)\s+(to\s+)?(offer|provide|support|sponsor)\w*[^.\n]{0,60}\b(sponsor\w*|visa|h-?1b|opt)\b"
+                        r"|\bwithout (the need for )?(current or future )?(visa )?sponsorship\b|\bno (visa )?sponsorship\b|not eligible for (visa )?sponsorship", re.I)
+
+
+def _us_needs_sponsorship():
+    try:
+        from .config import profile
+        return bool(((profile().get("work_authorization") or {}).get("united_states") or {}).get("needs_sponsorship"))
+    except Exception:
+        return False
+
+
 DEGREE_ONLY = re.compile(r"(currently (enrolled|pursuing)( in)? an? (ph\.?d|master'?s|graduate)( degree)?( program)?)", re.I)
 # Master's / PhD-only postings, from their description. "PhD preferred" is not; any mention of a
 # bachelor's or undergraduates nearby means undergrads may apply.
@@ -229,6 +242,8 @@ def page_blockers(text, job_countries, year=None):
         return lang
     if "United States" in job_countries and CITIZEN_ONLY.search(text):
         return "requires US citizenship / US-person status"
+    if set(job_countries) == {"United States"} and NO_SPONSOR.search(text) and _us_needs_sponsorship():
+        return "US job with no visa sponsorship (your profile needs it for the US)"
     m = DEGREE_ONLY.search(text)
     if (m and not re.search(r"bachelor|undergrad", text[max(0, m.start() - 200):m.end() + 200], re.I)) or grad_only(text):
         return "Master's / PhD students only"

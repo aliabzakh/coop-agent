@@ -88,8 +88,8 @@ def precheck(job, client=None):
             html = f"<h1>{d.get('name') or ''}</h1>{d.get('job_description') or ''}"
         else:
             r = get(job["url"])
-            if r.status_code in (404, 410):
-                return "the posting is closed"
+            if r.status_code in (404, 410) or re.search(r"[?&]error=true", str(getattr(r, "url", "") or "")):
+                return "the posting is closed"      # Greenhouse sends a closed job to its board with ?error=true
             html = r.text if r.status_code < 400 else ""
     except Exception:
         return None

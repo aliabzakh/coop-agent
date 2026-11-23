@@ -299,6 +299,13 @@ def test_long_work_term_on_the_job_page():
     assert page_blockers("Requires 12 months of experience with Python. Summer internship.", ["Canada"]) is None
 
 
+def test_us_job_without_sponsorship():
+    aops = "Applicants must be legally authorized to work in the United States. We are unable to offer sponsorship, including STEM-OPT and H-1B."
+    assert page_blockers(aops, ["United States"]) == "US job with no visa sponsorship (your profile needs it for the US)"
+    assert page_blockers(aops, ["United States", "Canada"]) is None          # there's a Canadian location too
+    assert page_blockers("We sponsor visas for interns.", ["United States"]) is None
+
+
 def test_minimum_year_of_study_on_the_job_page():
     aim = "We're looking for 3rd year students and above (2+ years of CS education), available immediately."
     assert page_blockers(aim, ["Canada"], year=1) == "for 3rd year students and above (you're in year 1)"
@@ -330,6 +337,9 @@ def test_precheck_reads_the_posting_before_chrome():
     class Gone(R):
         status_code = 404
     assert chrome_run.precheck(job, type("G", (), {"get": lambda self, *a, **k: Gone("")})()) == "the posting is closed"
+    class Moved(R):
+        url = "https://job-boards.greenhouse.io/addepar1?error=true"
+    assert chrome_run.precheck(job, type("M", (), {"get": lambda self, *a, **k: Moved(pad)})()) == "the posting is closed"
     class NF(R):
         def json(self): return {"result": None, "error": "not_found"}
     bam = {**job, "url": "https://birdseyeaccount.bamboohr.com/careers/290"}
