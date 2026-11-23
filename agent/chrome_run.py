@@ -54,12 +54,26 @@ def precheck(job, client=None):
     year of study, language, US citizenship) before anyone opens it in Chrome. Returns a reason to
     skip, or None. The page text is kept as the job's description when it had none."""
     import httpx
-    from .scrape import _strip
+    from .scrape import EIGHTFOLD, _strip
     from .score import countries, page_blockers
+    from urllib.parse import parse_qsl, urlsplit
+    get = lambda u, **k: (client or httpx).get(u, timeout=20, follow_redirects=True,
+                                               headers={"User-Agent": "Mozilla/5.0 (Macintosh) coop-agent/0.1 (personal use)"}, **k)
     try:
-        r = (client or httpx).get(job["url"], timeout=20, follow_redirects=True,
-                                  headers={"User-Agent": "Mozilla/5.0 (Macintosh) coop-agent/0.1 (personal use)"})
-        html = r.text if r.status_code < 400 else ""
+        # pages built by scripts have nothing in their HTML: read the hiring system's own job API instead
+        dover = re.search(r"app\.dover\.io/apply/(?:job/)?(?:[^/]+/)?([0-9a-f-]{36})", job["url"])
+        eightfold = EIGHTFOLD.match(job["url"])
+        if dover:
+            d = get(f"https://app.dover.io/api/v1/inbound/application-portal-job/{dover.group(1)}").json()
+            html = f"<h1>{d.get('title') or ''}</h1>{d.get('user_provided_description') or ''}"
+        elif eightfold:
+            host = eightfold.group(1)
+            domain = dict(parse_qsl(urlsplit(job["url"]).query)).get("domain") or ".".join(host.split(".")[-2:])
+            d = get(f"https://{host}/api/apply/v2/jobs/{eightfold.group(2)}", params={"domain": domain}).json()
+            html = f"<h1>{d.get('name') or ''}</h1>{d.get('job_description') or ''}"
+        else:
+            r = get(job["url"])
+            html = r.text if r.status_code < 400 else ""
     except Exception:
         return None
     html = re.sub(r"(?is)<(script|style|noscript)\b.*?</\1>", " ", html)

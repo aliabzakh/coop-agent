@@ -319,6 +319,16 @@ def test_precheck_reads_the_posting_before_chrome():
     assert chrome_run.precheck(job, C(phd)) == "Master's / PhD students only"
     assert chrome_run.precheck(job, C(f"<p>Summer 2027 internship, 4 months.</p>{pad}")) is None
     assert chrome_run.precheck(job, C("<div id=root></div>")) is None            # a script-built page: can't tell
+    # Dover's page is built by scripts: its job API has the description
+    class J(R):
+        def json(self): return {"title": "ML Engineering Intern (Spring 2027)", "user_provided_description": "<p>This is a 16 month work term, May 2027 to Aug 2028.</p>" + pad}
+    class CJ:
+        asked = []
+        def get(self, u, **k): self.asked.append(u); return J("")
+    cj = CJ()
+    dov = {**job, "url": "https://app.dover.io/apply/job/3fc01281-55eb-4a4c-a569-4d78c8ac7627"}
+    assert chrome_run.precheck(dov, cj) == "8+ month work term only (yours is 4 months)"
+    assert cj.asked == ["https://app.dover.io/api/v1/inbound/application-portal-job/3fc01281-55eb-4a4c-a569-4d78c8ac7627"]
 
 
 def test_vault():
