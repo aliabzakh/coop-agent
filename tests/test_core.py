@@ -520,6 +520,7 @@ def test_source_parsing():
     assert sources._terms("ML Intern (Summer 2027)") == ["Summer 2027"] and sources._terms("ML Intern") == ["N/A"]
     assert sources._job("x", "Acme", "Intern", "https://a.b/1", [], None, "t")["locations"] == ["(location not listed)"]
     assert scrape.clean_url("https://a.b/j/?utm_source=Simplify&ref=Simplify&gh_jid=7") == "https://a.b/j?gh_jid=7"
+    assert scrape.clean_url("https://apply.workable.com/falcomm/j/64D0E86EFE/") == scrape.clean_url("https://apply.workable.com/j/64D0E86EFE") == "https://apply.workable.com/j/64D0E86EFE"
     assert scrape._same("Acme", "SWE Intern - Summer 2027") == scrape._same("ACME", "SWE Intern")
     # hiring-system IDs in place of a company name fall back to the company's domain
     assert sources.dreamwork_company({"company": "Fa Evmr Saasfaprod1", "companyDomain": "nokia.com"}) == "Nokia"

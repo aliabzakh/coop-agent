@@ -67,7 +67,9 @@ def _strip(html):
 
 def clean_url(url):
     """Drop tracking parameters so the same posting from two lists looks the same."""
-    parts = urlsplit((url or "").strip())
+    # one Workable job has two addresses (apply.workable.com/<company>/j/ID and /j/ID): keep the short one
+    url = re.sub(r"^https?://apply\.workable\.com/(?:[\w-]+/)?j/([0-9A-Za-z]+).*$", r"https://apply.workable.com/j/\1", (url or "").strip())
+    parts = urlsplit(url)
     q = [(k, v) for k, v in parse_qsl(parts.query, keep_blank_values=True)
          if not (k.lower().startswith("utm_") or k.lower() in ("ref", "src", "source", "referrer"))]
     return urlunsplit((parts.scheme, parts.netloc, parts.path.rstrip("/") or "/", urlencode(q), ""))
