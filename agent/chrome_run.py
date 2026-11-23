@@ -63,7 +63,12 @@ def precheck(job, client=None):
         # pages built by scripts have nothing in their HTML: read the hiring system's own job API instead
         dover = re.search(r"app\.dover\.io/apply/(?:job/)?(?:[^/]+/)?([0-9a-f-]{36})", job["url"])
         eightfold = EIGHTFOLD.match(job["url"])
-        if dover:
+        bamboo = re.search(r"https?://([\w-]+)\.bamboohr\.com/careers/(\d+)", job["url"])
+        if bamboo:
+            d = get(f"https://{bamboo.group(1)}.bamboohr.com/careers/{bamboo.group(2)}/detail").json()
+            o = (d.get("result") or d).get("jobOpening") or {}
+            html = f"<h1>{o.get('jobOpeningName') or ''}</h1>{o.get('description') or ''}"
+        elif dover:
             d = get(f"https://app.dover.io/api/v1/inbound/application-portal-job/{dover.group(1)}").json()
             html = f"<h1>{d.get('title') or ''}</h1>{d.get('user_provided_description') or ''}"
         elif eightfold:
@@ -80,6 +85,10 @@ def precheck(job, client=None):
     text = re.sub(r"[ \t]+", " ", re.sub(r"\s*\n\s*", "\n", _strip(html))).strip()
     if len(text) < 200:
         return None                     # a page built by scripts: nothing to judge by
+    # the posting's own title names another season ("Data and AI Winter Student", "Fall 2027 Co-op")
+    head = " ".join(_strip(m) for m in re.findall(r"(?is)<(?:title|h1)\b[^>]*>(.*?)</(?:title|h1)>", html)[:3])
+    if re.search(r"\b(winter|fall|autumn)\b", head, re.I) and not re.search(r"\b(summer|spring|may)\b", head, re.I):
+        return "the posting is for a " + re.search(r"\b(winter|fall|autumn)\b", head, re.I).group(1).lower() + " term (yours is May–Aug 2027)"
     if not job.get("jd"):
         db.set_job(job["id"], jd=text[:20000])
     return page_blockers(text, countries(job.get("locations") or []))
