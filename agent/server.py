@@ -106,6 +106,30 @@ def _ext_version():
     return hashlib.sha1(sig.encode()).hexdigest()[:12]
 
 
+def _recent_by_company(c):
+    """Applications sent per company in the last 30 days (the per-company cap)."""
+    return dict(c.execute(
+        "SELECT j.company, COUNT(*) FROM applications a JOIN jobs j ON j.id=a.job_id "
+        "WHERE a.status='applied' AND a.finished>=? GROUP BY j.company", (db.now() - 30 * 86400,)).fetchall())
+
+
+def _mark_blended(queue, t, recent):
+    """What Blended does with each row of the queue table, in the order it picks: "next" on the job it
+    takes next, and why it passes over the others (they stay in the table for you)."""
+    ats, cap, nxt = blended_ats(), t["caps"]["per_company_per_30_days"], None
+    for x in queue:
+        mine = x.get("source") == "manual"
+        x["skip"] = ("needs your approval (Approve)" if x.get("status") == "new"
+                     else "not on Greenhouse, Lever, Ashby or Workday: apply from the Support page" if x.get("ats") not in ats
+                     else f"{cap} applications to {x['company']} in the last 30 days" if not mine and recent.get(x.get("company"), 0) >= cap
+                     else "")
+        if not x["skip"] and nxt is None:
+            nxt = x["id"]
+    for x in queue:
+        x["next"] = x["id"] == nxt
+    return queue
+
+
 @app.get("/api/next", dependencies=[Depends(auth)])
 def next_job(skip: str = ""):
     """The next job for the agent. skip: hiring systems to leave out ("workday" in the popup's
@@ -118,9 +142,7 @@ def next_job(skip: str = ""):
     with db.conn() as c:
         # anything left in_progress for 30+ minutes goes back to the queue
         c.execute("UPDATE jobs SET status='queued' WHERE status='in_progress' AND updated < ?", (db.now() - 1800,))
-        recent = dict(c.execute(
-            "SELECT j.company, COUNT(*) FROM applications a JOIN jobs j ON j.id=a.job_id "
-            "WHERE a.status='applied' AND a.finished>=? GROUP BY j.company", (db.now() - 30 * 86400,)).fetchall())
+        recent = _recent_by_company(c)
         # Blended only takes jobs on the hiring systems it can finish (Greenhouse, Lever, Ashby, Workday);
         # the rest are listed on the dashboard's Support page. Same order as the tables: yours first, then
         # current score (which already weighs how new a posting is).
@@ -129,8 +151,12 @@ def next_job(skip: str = ""):
         rows = c.execute(f"SELECT * FROM jobs WHERE status='queued' AND ats IN ({','.join('?' * len(ats))}) "
                          "ORDER BY COALESCE(priority,0) DESC, score DESC, posted DESC, id DESC LIMIT 200",
                          tuple(ats)).fetchall()
+    from .score import ats_of
     for r in rows:
         job = db.row(r)
+        if ats_of(job.get("url")) != job.get("ats"):      # a company careers site saved under a hiring system's name: not Blended's
+            db.set_job(job["id"], ats=ats_of(job.get("url")))
+            continue
         mine = job.get("source") == "manual"     # you added it: no filters, no per-company cap
         keep, _, why = (True, 0, []) if mine else evaluate(job, t)  # filters may have changed since this job was scraped
         if not keep:
@@ -595,6 +621,7 @@ def dashboard_data():
         # every WaterlooWorks posting shows, even below the top 100: there are few, and they have deadlines
         have = {x["id"] for x in queue}
         queue = _ranked(queue + [x for x in _queue(c, "AND source='waterlooworks'", (), 1000) if x["id"] not in have])
+        queue = _mark_blended(queue, targets(), _recent_by_company(c))
     open_q = _open_by_job()
     # "Questions for you": tick boxes only, one card for the same question on several forms
     q, seen = [], {}
@@ -647,13 +674,14 @@ def answer(body: AnswerIn):
 
 
 def _requeue_if_done(job_id, note="answers added, retrying"):
-    """A Stuck job whose last open question is answered goes back in the queue, ahead of the rest."""
+    """A Stuck job whose last open question is answered goes back in the queue, ranked by its score
+    like every other job (only jobs you added go first)."""
     with db.conn() as c:
         left = c.execute("SELECT COUNT(*) FROM questions WHERE job_id=? AND status='open'", (job_id,)).fetchone()[0]
         st = (c.execute("SELECT status FROM jobs WHERE id=?", (job_id,)).fetchone() or {"status": ""})["status"]
     if left or st not in ("needs_you", "failed"):
         return False
-    db.set_job(job_id, status="queued", note=note, priority=1)
+    db.set_job(job_id, status="queued", note=note, priority=0)
     return True
 
 

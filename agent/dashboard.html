@@ -409,7 +409,10 @@ function jobTable(t){
     :`<div class="empty">${t.all.length?"Nothing matches.":t.empty}</div>`;
   drawBulk();return rows}
 // The job column: company (opens the posting in your jobs window), title, system, and why it scored what it did.
-const jobInfo=x=>`<span class="co">${postLink(x)}</span> · ${esc(x.title)} <span class="pill">${esc(x.ats)}</span>${x.source==="waterlooworks"?` <span class="pill applied" title="${esc(x.note||"")}">WaterlooWorks</span>${due(x)}${x.level?` <span class="mute">${esc(x.level)}</span>`:""}`:""}${x.source==="manual"?` <span class="pill ready" title="You added this one; it goes before the rest">added by you</span>`:""}${x.tailored?` <a class="pill fresh" href="/files/${esc(x.id)}/resume?t=${T}" target="_blank" title="This job uploads its own tailored résumé">tailored résumé</a>`:""}<div class="why">${esc(x.reasons)}</div>`;
+// In Today's queue: the job Blended takes next, and the ones it passes over (with why, on hover).
+const SKIPS=[[/approval/,"waits for approval"],[/Support/,"Support page only"],[/applications to/,"company cap"]];
+const blendedPill=x=>x.next?` <span class="pill ready" title="Blended takes this one next">next up</span>`:x.skip?` <span class="pill mute" title="${esc(x.skip)}">Blended skips · ${esc((SKIPS.find(([r])=>r.test(x.skip))||[0,"skip"])[1])}</span>`:"";
+const jobInfo=x=>`<span class="co">${postLink(x)}</span> · ${esc(x.title)} <span class="pill">${esc(x.ats)}</span>${blendedPill(x)}${x.source==="waterlooworks"?` <span class="pill applied" title="${esc(x.note||"")}">WaterlooWorks</span>${due(x)}${x.level?` <span class="mute">${esc(x.level)}</span>`:""}`:""}${x.source==="manual"?` <span class="pill ready" title="You added this one; it goes before the rest">added by you</span>`:""}${x.tailored?` <a class="pill fresh" href="/files/${esc(x.id)}/resume?t=${T}" target="_blank" title="This job uploads its own tailored résumé">tailored résumé</a>`:""}<div class="why">${esc(x.reasons)}</div>`;
 const postLink=(x,inner)=>`<a href="${esc(x.url)}" target="_blank" onclick="return openLink(event,this.href)">${inner??esc(x.company)}</a>`;
 // Job postings open in one window of their own: the first link makes it, later ones add a tab to it.
 // Without the extension (or with ⌘/Ctrl/Shift/middle click) the browser opens it as usual.
@@ -422,7 +425,8 @@ const QT={sel:SEL,selName:"SEL",idsName:"QT.ids",redraw:"drawQueue",setFilter:"q
 function qSetFilter(k){qFilter=k;store.set("qFilter",k);qShown=25;drawQueue()}
 function drawQueue(){
   if(!D)return;
-  queueCount.textContent=`${D.queue.length} by current score · Greenhouse, Lever, Ashby and Workday (the rest are on the Support tab)`;
+  const skipped=D.queue.filter(x=>x.skip).length;
+  queueCount.textContent=`${D.queue.length} by current score · Greenhouse, Lever, Ashby and Workday (the rest are on the Support tab)`+(skipped?` · ${skipped} marked "Blended skips" are passed over until you act on them`:"");
   Object.assign(QT,{all:D.queue,filter:qFilter,shown:qShown,search:qsearch,chips:qchips,box:queue});jobTable(QT);
 }
 qsearch.oninput=()=>{qShown=25;drawQueue()};

@@ -1,5 +1,6 @@
 """Decide whether a posting fits, and how early to apply to it."""
 import re
+from urllib.parse import urlsplit
 import threading
 import time
 
@@ -287,15 +288,25 @@ def page_blockers(text, job_countries, year=None):
     return None
 
 
+# The four systems Blended applies on are known by their own hosts only. A company's own careers site
+# that embeds one of them (stripe.com/jobs?gh_jid=..., careers.withwaymo.com) is "other": Blended
+# doesn't take pages it doesn't know. scrape.resolve_greenhouse() moves those to Greenhouse's own form.
+ATS_HOSTS = (("greenhouse", r"(^|\.)greenhouse\.io$"), ("lever", r"(^|\.)lever\.co$"), ("ashby", r"(^|\.)ashbyhq\.com$"),
+             ("workday", r"\.(myworkdayjobs|myworkdaysite)\.com$"))
+
+
 def ats_of(url):
     u = (url or "").lower()
-    for key, name in (("greenhouse", "greenhouse"), ("gh_jid=", "greenhouse"), ("lever.co", "lever"),
-                      ("ashbyhq", "ashby"), ("myworkdayjobs", "workday"), ("icims", "icims"),
+    host = (urlsplit(u if "://" in u else "https://" + u).hostname or "")
+    for name, rx in ATS_HOSTS:
+        if re.search(rx, host):
+            return name
+    for key, name in (("icims", "icims"),
                       ("smartrecruiters", "smartrecruiters"), ("workable", "workable"),
                       ("recruitee", "recruitee"), ("personio", "personio"), ("oraclecloud", "oracle"),
                       ("eightfold", "eightfold"), ("taleo", "taleo"), ("successfactors", "successfactors"),
                       ("paylocity", "paylocity"), ("jobvite", "jobvite"), ("rippling", "rippling")):
-        if key in u:
+        if key in host:
             return name
     return "other"
 
@@ -391,8 +402,10 @@ def rescore_all(t=None):
     with db.conn() as c:
         rows = [db.row(r) for r in c.execute(   # jobs you added stay as you added them
             "SELECT * FROM jobs WHERE status IN ('queued','new') AND COALESCE(source,'')<>'manual'")]
-    keep_rows, drop_rows = [], []
+    keep_rows, drop_rows, ats_rows = [], [], []
     for job in rows:                      # score outside any write lock: this loop is slow
+        if job.get("ats") not in ("waterlooworks", "email") and job.get("url") and ats_of(job["url"]) != job.get("ats"):
+            ats_rows.append((ats_of(job["url"]), job["id"]))     # how hiring systems are told apart changed since it was saved
         keep, score, why = evaluate(job, t)
         if keep:
             keep_rows.append((score, ", ".join(why), job["id"]))
@@ -400,8 +413,10 @@ def rescore_all(t=None):
             drop_rows.append((", ".join(why), job["id"]))
     kept, dropped = len(keep_rows), len(drop_rows)
     with db.conn() as c:                  # then one short write
-        c.executemany("UPDATE jobs SET score=?, reasons=? WHERE id=?", keep_rows)
+        # only jobs you added go before the rest: a retried Stuck job is ranked by its score like any other
+        c.executemany("UPDATE jobs SET score=?, reasons=?, priority=0 WHERE id=?", keep_rows)
         c.executemany("UPDATE jobs SET status='filtered', reasons=? WHERE id=?", drop_rows)
+        c.executemany("UPDATE jobs SET ats=? WHERE id=?", ats_rows)
     trimmed = trim_queue(t)
     return kept - trimmed, dropped + trimmed
 

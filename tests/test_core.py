@@ -633,9 +633,10 @@ def test_blended_queue_looks_and_issues():
     db.DATA = server.DATA = tmp
     try:
         with db.conn() as c:
+            HOSTS = {"icims": "https://careers-x.icims.com/jobs/", "greenhouse": "https://boards.greenhouse.io/x/jobs/", "workday": "https://x.wd5.myworkdayjobs.com/c/job/"}
             for jid, ats, prio in (("ic", "icims", 9), ("gh", "greenhouse", 5), ("wd", "workday", 1)):
                 c.execute("INSERT INTO jobs(id,company,title,url,ats,locations,terms,status,source,priority,posted,score,created,updated) "
-                          "VALUES(?,?,?,?,?,'[]','[]','queued','manual',?,1,1,1,1)", (jid, "Co " + jid, "Intern", f"https://x/{jid}", ats, prio))
+                          "VALUES(?,?,?,?,?,'[]','[]','queued','manual',?,1,1,1,1)", (jid, "Co " + jid, "Intern", HOSTS[ats] + jid, ats, prio))
         assert server.next_job()["job"]["id"] == "gh"            # iCIMS ranks first but isn't Blended's
         nowd = server.next_job(skip="workday")                    # "Blended, no Workday" never takes the Workday job
         assert nowd["job"] is None and "Workday" not in nowd["reason"], nowd
@@ -882,7 +883,7 @@ def test_essays_through_the_claude_project():
         assert "1. Why Addepar? (150 words max)" in j["prompt"] and "=== 1 ===" in j["prompt"] and "wealth software" in j["prompt"]
         out = server.essays_save(server.EssaysIn(job_id="x1", reply="=== 1 ===\nBecause portfolios.\n=== 2 ===\nSightline."))
         assert out["saved"] == 3 and sorted(out["requeued"]) == ["x1", "x2"] and out["missing"] == 0     # x2's same question too
-        assert db.get_job("x2")["status"] == "queued" and db.get_job("x2")["priority"] == 1
+        assert db.get_job("x2")["status"] == "queued" and db.get_job("x2")["priority"] == 0     # back in the queue, ranked by score
         with db.conn() as c:
             kept = {(r["job_id"], r["answer"]) for r in c.execute("SELECT job_id, answer FROM job_answers")}
             assert ("x2", "Because portfolios.") in kept and ("x1", "Sightline.") in kept
@@ -969,6 +970,65 @@ def test_queue_is_current_score_and_capped():
         assert statuses[worst] == "filtered" and "outside the top 3" in db.get_job(worst)["reasons"] and db.get_job(worst)["jd"] is None
     finally:
         db.DATA, server.DATA, server.targets = real
+
+
+def test_blended_systems_are_known_by_their_own_hosts():
+    from agent.score import ats_of
+    assert ats_of("https://job-boards.eu.greenhouse.io/axiomaticai/jobs/4848121101") == "greenhouse"
+    assert ats_of("https://jobs.eu.lever.co/quantinuum/ef4b4db2-4ce1-47f5-bfd1-12dfc8a90107/apply") == "lever"
+    assert ats_of("https://jobs.ashbyhq.com/strava/e4e04f82") == "ashby"
+    assert ats_of("https://wd3.myworkdaysite.com/recruiting/acme/External/job/X_JR1") == "workday"
+    # a company's own careers site, or a word in the address, isn't the hiring system
+    assert ats_of("https://stripe.com/jobs/search?gh_jid=8128745") == "other"
+    assert ats_of("https://jobs.paccar.com/job/Denton-2027-Summer-Internship-Greenhouse-Gas-TX") == "other"
+    assert ats_of("https://clever.com/about/careers") == "other"
+    # ...but its Greenhouse job is moved to Greenhouse's own form when the board is found
+    class R:
+        def __init__(self, code): self.status_code = code
+    asked = []
+    def get(url, **k):
+        asked.append(url)
+        return R(200 if "/boards/roku/" in url else 404)
+    to = scrape.greenhouse_target("https://www.weareroku.com/jobs/8258241?gh_jid=8258241", "Roku", type("C", (), {"get": staticmethod(get)})())
+    assert to == "https://job-boards.greenhouse.io/embed/job_app?for=roku&token=8258241" and ats_of(to) == "greenhouse", (to, asked)
+    assert scrape.greenhouse_target("https://acme.example/jobs?gh_jid=1", "Acme", type("C", (), {"get": staticmethod(lambda u, **k: R(404))})()) is None
+
+
+def test_stuck_retries_rank_by_score_and_the_queue_says_what_blended_skips():
+    import tempfile, time
+    from agent import server
+    tmp = pathlib.Path(tempfile.mkdtemp())
+    real = (db.DATA, server.DATA, server.targets)
+    db.DATA = server.DATA = tmp
+    t = {**targets(), "queue_size": 0}
+    server.targets = lambda: t
+    try:
+        now = int(time.time())
+        with db.conn() as c:
+            for jid, title, days, prio, status, url in (
+                    ("retry", "Software Intern", 40, 1, "queued", "https://acme.wd5.myworkdayjobs.com/c/job/x_JR1"),       # an old Stuck job put back
+                    ("best", "Machine Learning Intern", 0, 0, "queued", "https://boards.greenhouse.io/b/jobs/1"),
+                    ("approve", "Machine Learning Intern", 0, 0, "new", "https://jobs.lever.co/c/0e0e0e0e-0000-0000-0000-000000000000"),
+                    ("careers", "Machine Learning Intern", 0, 0, "queued", "https://stripe.com/jobs/search?gh_jid=9")):
+                c.execute("INSERT INTO jobs(id,company,title,url,ats,locations,terms,category,status,source,priority,posted,score,created,updated) "
+                          "VALUES(?,?,?,?,?,'[\"Toronto, ON\"]','[\"Summer 2027\"]','AI/ML/Data',?,'simplify',?,?,0,1,1)",
+                          (jid, "Co " + jid, title, url, "greenhouse" if "gh_jid" in url else score_ats(url), status, prio, now - days * 86400))
+            c.execute("INSERT INTO jobs(id,company,title,url,ats,status,priority) VALUES('stuck','Co s','Intern','https://boards.greenhouse.io/s/jobs/2','greenhouse','needs_you',0)")
+        assert server.next_job()["job"]["id"] == "best"           # the retried Stuck job waits its turn by score
+        assert db.get_job("retry")["priority"] == 0 and db.get_job("careers")["ats"] == "other"
+        assert server._requeue_if_done("stuck") and db.get_job("stuck")["priority"] == 0
+        db.set_job("best", status="applied")
+        q = server.dashboard_data()["queue"]
+        mark = {x["id"]: (x["next"], x["skip"]) for x in q}
+        assert mark["approve"][0] is False and "approval" in mark["approve"][1], mark
+        assert sum(n for n, _ in mark.values()) == 1 and "careers" not in mark                  # the careers site is on the Support page
+    finally:
+        db.DATA, server.DATA, server.targets = real
+
+
+def score_ats(url):
+    from agent.score import ats_of
+    return ats_of(url)
 
 
 def test_rejection_emails_match_the_right_job():

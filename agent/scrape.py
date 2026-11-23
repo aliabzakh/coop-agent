@@ -133,6 +133,61 @@ def listing_target(url, client=None):
     return None
 
 
+# A Greenhouse job shown on the company's own careers site (stripe.com/jobs/search?gh_jid=123): the same
+# form is served by Greenhouse itself at job-boards.greenhouse.io/embed/job_app?for=<board>&token=<id>.
+# The board's name isn't in the address, so a few guesses (the domain, the company name) are checked
+# against Greenhouse's job API; a job whose board isn't found stays "other" (Support page).
+GH_JID = re.compile(r"[?&]gh_jid=(\d+)", re.I)
+
+
+def _gh_boards(url, company=""):
+    """Likely Greenhouse board names for a careers site: stripe.com -> stripe, careers.withwaymo.com ->
+    withwaymo, waymo; and the company's name ("Jump Trading" -> jumptrading, jump-trading)."""
+    host = (urlsplit(url).hostname or "").lower()
+    labels = [x for x in host.split(".")[:-1] if x not in ("www", "careers", "jobs", "job", "apply", "co", "com")]
+    out = []
+    if labels:
+        out += [labels[-1], re.sub(r"^(with|join|weare|workat|workwith)", "", labels[-1])]
+    name = re.sub(r"\b(inc|llc|ltd|corp|corporation|company|group|technologies|technology)\b\.?", "", (company or "").lower())
+    out += [re.sub(r"[^a-z0-9]", "", name), re.sub(r"[^a-z0-9]+", "-", name).strip("-")]
+    return list(dict.fromkeys(b for b in out if b))[:5]
+
+
+def greenhouse_target(url, company="", client=None):
+    """Greenhouse's own form for a job on a company careers site with ?gh_jid=, or None."""
+    m = GH_JID.search(url or "")
+    if not m or ats_of(url) == "greenhouse":
+        return None
+    get = (client or httpx).get
+    for board in _gh_boards(url, company):
+        try:
+            r = get(f"https://boards-api.greenhouse.io/v1/boards/{board}/jobs/{m.group(1)}", timeout=15)
+        except Exception:
+            continue
+        if r.status_code == 200:
+            return f"https://job-boards.greenhouse.io/embed/job_app?for={board}&token={m.group(1)}"
+    return None
+
+
+def resolve_greenhouse(log=print, client=None):
+    """Point queued jobs on company careers sites (?gh_jid=) at Greenhouse's own form, so Blended can
+    take them; the ones whose board can't be found are left on the Support page. Returns how many moved."""
+    with db.conn() as c:
+        rows = [db.row(r) for r in c.execute("SELECT id, url, company, ats FROM jobs WHERE status IN ('queued','new') "
+                                             "AND url LIKE '%gh_jid=%' AND url NOT LIKE '%greenhouse.io%'")]
+    moved = 0
+    for j in rows:
+        to = greenhouse_target(j["url"], j["company"], client)
+        if to:
+            db.set_job(j["id"], url=to, ats="greenhouse")
+            moved += 1
+        elif j["ats"] != "other":
+            db.set_job(j["id"], ats="other")
+    if rows:
+        log(f"  Greenhouse on company sites: {moved} of {len(rows)} moved to Greenhouse's own form; the rest are on the Support page")
+    return moved
+
+
 def resolve_eightfold(log=print, client=None):
     """Point queued Eightfold jobs and job-board listings at the hiring system their Apply goes to.
     Returns how many moved."""
@@ -213,5 +268,6 @@ def run(log=print):
                 flush()
                 log(f"  {name}: {n_added} new, {n_kept} passed your filters")
         resolve_eightfold(log, client)
+        resolve_greenhouse(log, client)
     log(f"scrape: {added} new postings, {queued} passed your filters")
     return added, queued

@@ -107,6 +107,9 @@ def add_job(url, title="", company="", text="", locations=None, front=True, queu
             return db.get_job(job["id"])     # already applied, or just a letter: leave its status
         db.set_job(job["id"], **fields, **extra)
         return db.get_job(job["id"])
+    if ats_of(url) != "greenhouse" and "gh_jid=" in url:    # a company careers site: Greenhouse's own form, when its board is found
+        from .scrape import greenhouse_target
+        url = greenhouse_target(url, company) or url
     jid = "u-" + hashlib.sha1(url.encode()).hexdigest()[:16]
     with db.conn() as c:
         c.execute("INSERT INTO jobs(id,company,title,url,ats,locations,terms,category,posted,source,score,reasons,jd,status,note,priority,created,updated) "

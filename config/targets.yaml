@@ -107,7 +107,8 @@ pacing_seconds: [25, 45]  # pause between applications, in seconds (the popup co
 # systems; every other job is listed on the dashboard's Support page for you to apply to yourself.
 blended_ats: ["greenhouse", "lever", "ashby", "workday"]
 # Of those, where the extension presses the final Submit itself. The rest (Workday) are filled up
-# to Submit and wait for you under "Ready to submit".
+# to Submit and wait for you under "Ready to submit" -- unless the popup's Mode is
+# "Blended + Workday submit", which submits Workday too.
 auto_submit_ats: ["greenhouse", "lever", "ashby"]
 
 # When Claude is called. Filling is done by rules; Claude writes cover letters, and looks at a page
