@@ -326,6 +326,14 @@ def test_precheck_reads_the_posting_before_chrome():
         "the posting is for a winter term (yours is May–Aug 2027)"
     assert chrome_run.precheck(job, C(f"<h1>Summer 2027 Intern</h1>{pad}<p>Winter is coming.</p>")) is None
     assert chrome_run.precheck(job, C(f"<h1>Software Development Co-op – Summer 2026</h1>{pad}")) == "the posting is for 2026 (yours is 2027)"
+    assert chrome_run.precheck(job, C(f"<h1>AI/ML Engineer Intern, Master's - Summer 2027</h1>{pad}")) == "Master's / PhD students only"
+    class Gone(R):
+        status_code = 404
+    assert chrome_run.precheck(job, type("G", (), {"get": lambda self, *a, **k: Gone("")})()) == "the posting is closed"
+    class NF(R):
+        def json(self): return {"result": None, "error": "not_found"}
+    bam = {**job, "url": "https://birdseyeaccount.bamboohr.com/careers/290"}
+    assert chrome_run.precheck(bam, type("B", (), {"get": lambda self, *a, **k: NF("")})()) == "the posting is closed"
     assert page_blockers("This is a temporary full time role for a minimum of 8 months.", ["Canada"])
     # Dover's page is built by scripts: its job API has the description
     class J(R):

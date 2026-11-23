@@ -64,12 +64,22 @@ def precheck(job, client=None):
         dover = re.search(r"app\.dover\.io/apply/(?:job/)?(?:[^/]+/)?([0-9a-f-]{36})", job["url"])
         eightfold = EIGHTFOLD.match(job["url"])
         bamboo = re.search(r"https?://([\w-]+)\.bamboohr\.com/careers/(\d+)", job["url"])
-        if bamboo:
+        smart = re.search(r"jobs\.smartrecruiters\.com/([^/]+)/(\d+)", job["url"])
+        if smart:
+            d = get(f"https://api.smartrecruiters.com/v1/companies/{smart.group(1)}/postings/{smart.group(2)}").json()
+            if not d.get("name") or d.get("active") is False:
+                return "the posting is closed"
+            html = f"<h1>{d['name']}</h1>" + "".join(f"<div>{x.get('text') or ''}</div>" for x in ((d.get("jobAd") or {}).get("sections") or {}).values())
+        elif bamboo:
             d = get(f"https://{bamboo.group(1)}.bamboohr.com/careers/{bamboo.group(2)}/detail").json()
-            o = (d.get("result") or d).get("jobOpening") or {}
+            o = (d.get("result") or d).get("jobOpening") or {} if isinstance(d, dict) else {}
+            if not o.get("jobOpeningName"):
+                return "the posting is closed"
             html = f"<h1>{o.get('jobOpeningName') or ''}</h1>{o.get('description') or ''}"
         elif dover:
             d = get(f"https://app.dover.io/api/v1/inbound/application-portal-job/{dover.group(1)}").json()
+            if d.get("active") is False:
+                return "the posting is closed"
             html = f"<h1>{d.get('title') or ''}</h1>{d.get('user_provided_description') or ''}"
         elif eightfold:
             host = eightfold.group(1)
@@ -78,6 +88,8 @@ def precheck(job, client=None):
             html = f"<h1>{d.get('name') or ''}</h1>{d.get('job_description') or ''}"
         else:
             r = get(job["url"])
+            if r.status_code in (404, 410):
+                return "the posting is closed"
             html = r.text if r.status_code < 400 else ""
     except Exception:
         return None
@@ -85,6 +97,9 @@ def precheck(job, client=None):
     text = re.sub(r"[ \t]+", " ", re.sub(r"\s*\n\s*", "\n", _strip(html))).strip()
     if len(text) < 200:
         return None                     # a page built by scripts: nothing to judge by
+    head0 = " ".join(_strip(m) for m in re.findall(r"(?is)<(?:title|h1)\b[^>]*>(.*?)</(?:title|h1)>", html)[:3])
+    if re.search(r"\b(master'?s|m\.?s\.?c?|ph\.?\s?d|doctoral|mba)\b", head0, re.I) and not re.search(r"bachelor|undergrad", head0, re.I):
+        return "Master's / PhD students only"
     # the posting's own title names another season ("Data and AI Winter Student", "Fall 2027 Co-op")
     head = " ".join(_strip(m) for m in re.findall(r"(?is)<(?:title|h1)\b[^>]*>(.*?)</(?:title|h1)>", html)[:3])
     from .config import targets
