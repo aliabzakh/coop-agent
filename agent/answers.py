@@ -185,11 +185,12 @@ def rules(p):
                      and not re.search(r"\bnot\b|do not|don.t", o, re.I)), None) or "Yes"
 
     def current_employer(f):
-        """Most recent employer: the first job in your history. Current employer: only a job that hasn't ended
-        (a student design team isn't an employer), so as a full-time student there is none."""
+        """Most recent employer: the job that ended last (Mathnasium, Aug 2026, not the first one listed). One with
+        no end is a student design team, not an employer. Current employer: as a full-time student, none."""
         jobs = p.get("experience") or []
         if re.search(r"most recent|previous|last", f["label"], re.I) or not re.search(r"current|present", f["label"], re.I):
-            return jobs[0].get("company") if jobs else None
+            ended = [x for x in jobs if x.get("end")]
+            return max(ended, key=lambda x: str(x["end"])).get("company") if ended else (jobs[0].get("company") if jobs else None)
         return "None (full-time student)" if f["type"] in ("text", "textarea") else None
 
     def file_field(f, job):

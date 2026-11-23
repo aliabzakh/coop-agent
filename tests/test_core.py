@@ -367,7 +367,7 @@ def test_snowflake_hours_and_recent_work():
     fields = [{"key": "h", "label": "How many hours per week are you able to work?", "type": "text", "required": True},
               {"key": "w", "label": "Where have you most recently worked?", "type": "text", "required": True}]
     plan = {s["key"]: s.get("value") for s in build_plan(fields, CA_JOB, use_llm=False)}
-    assert plan["h"] == "40" and plan["w"], plan
+    assert plan["h"] == "40" and plan["w"] == "Mathnasium Riverside", plan          # ended Aug 2026, the latest; not the first listed
 
 
 def test_vault():
