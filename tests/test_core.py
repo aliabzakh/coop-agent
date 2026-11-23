@@ -325,6 +325,8 @@ def test_precheck_reads_the_posting_before_chrome():
     assert chrome_run.precheck(job, C(f"<title>Data and Artificial Intelligence Winter Student | Meridian</title>{pad}<p>4-Month Term</p>")) == \
         "the posting is for a winter term (yours is May–Aug 2027)"
     assert chrome_run.precheck(job, C(f"<h1>Summer 2027 Intern</h1>{pad}<p>Winter is coming.</p>")) is None
+    assert chrome_run.precheck(job, C(f"<h1>Software Development Co-op – Summer 2026</h1>{pad}")) == "the posting is for 2026 (yours is 2027)"
+    assert page_blockers("This is a temporary full time role for a minimum of 8 months.", ["Canada"])
     # Dover's page is built by scripts: its job API has the description
     class J(R):
         def json(self): return {"title": "ML Engineering Intern (Spring 2027)", "user_provided_description": "<p>This is a 16 month work term, May 2027 to Aug 2028.</p>" + pad}

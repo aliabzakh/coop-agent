@@ -87,6 +87,11 @@ def precheck(job, client=None):
         return None                     # a page built by scripts: nothing to judge by
     # the posting's own title names another season ("Data and AI Winter Student", "Fall 2027 Co-op")
     head = " ".join(_strip(m) for m in re.findall(r"(?is)<(?:title|h1)\b[^>]*>(.*?)</(?:title|h1)>", html)[:3])
+    from .config import targets
+    wanted = {y for x in targets().get("terms", []) for y in re.findall(r"\b20\d\d\b", str(x))}
+    years = set(re.findall(r"\b(?:summer|spring|fall|winter|autumn|may)\W{0,3}(20\d\d)\b", head, re.I))
+    if wanted and years and not years & wanted:             # "Software Development Co-op – Summer 2026"
+        return f"the posting is for {', '.join(sorted(years))} (yours is {', '.join(sorted(wanted))})"
     if re.search(r"\b(winter|fall|autumn)\b", head, re.I) and not re.search(r"\b(summer|spring|may)\b", head, re.I):
         return "the posting is for a " + re.search(r"\b(winter|fall|autumn)\b", head, re.I).group(1).lower() + " term (yours is May–Aug 2027)"
     if not job.get("jd"):
