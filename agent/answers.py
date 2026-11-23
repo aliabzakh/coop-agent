@@ -489,6 +489,26 @@ def build_plan(fields, job, page_text="", variant=None, use_llm=None, support=Fa
         for s in plan:
             if s.get("value") == p["contact"]["phone"] and s["action"] == "fill":
                 s["value"] = re.sub(r"^\+?1[\s.-]*", "", p["contact"]["phone"]).strip()
+    # A picker that lists one entry per area code ("+1 825 Canada", Eightfold's forms) takes the area
+    # code, and the number box beside it then wants only the 7-digit local number.
+    digits = re.sub(r"\D", "", p["contact"]["phone"])
+    digits = digits[1:] if len(digits) == 11 and digits.startswith("1") else digits
+    if len(digits) == 10:
+        area_rx = re.compile(r"^\W*\+?1\W*\(?(\d{3})\)?\b")
+        for f in fields:
+            opts = f.get("options") or []
+            if len({m.group(1) for o in opts if (m := area_rx.match(str(o)))}) < 5:
+                continue
+            mine = [o for o in opts if (m := area_rx.match(str(o))) and m.group(1) == digits[:3] and re.search(r"canada", str(o), re.I)] \
+                or [o for o in opts if (m := area_rx.match(str(o))) and m.group(1) == digits[:3]]
+            if not mine:
+                continue
+            plan = [s for s in plan if s["key"] != f["key"]]
+            todo = [x for x in todo if x["key"] != f["key"]]
+            plan.append({"key": f["key"], "action": "select", "value": mine[0], "source": "profile: phone area code"})
+            for s in plan:
+                if s["action"] == "fill" and re.sub(r"\D", "", str(s.get("value") or "")).endswith(digits):
+                    s["value"] = digits[3:]
     for s in plan:      # a school list without yours (a US-only list): "Other" is the fallback
         f = by_key[s["key"]]
         if f["type"] in ("combobox", "listbox", "prompt") and s.get("value") == p["education"]["school"] and not s.get("alts"):

@@ -248,6 +248,15 @@ def test_workday_country_territory_phone_code():
     assert plan["s"]["value"] == "825-555-0142" and plan["d"]["value"] == "Mobile"
     assert build_plan([{"key": "p", "label": "Postal Code", "type": "text", "required": True}], CA_JOB)[0]["value"] != "+1"
 
+def test_area_code_phone_picker():
+    # Autodesk's Eightfold form: the picker lists "+1 825 Canada", "+1 403 Canada"...; the number box then takes 7 digits
+    opts = ["+1 201 United States", "+1 204 Canada", "+1 403 Canada", "+1 587 Canada", "+1 780 Canada", "+1 825 Canada", "+1 825 United States", "+44 United Kingdom"]
+    fields = [{"key": "cc", "label": "Phone", "type": "select", "required": True, "options": opts},
+              {"key": "n", "label": "Phone number", "type": "tel", "required": True}]
+    plan = {s["key"]: s for s in build_plan(fields, CA_JOB)}
+    assert plan["cc"]["value"] == "+1 825 Canada" and plan["n"]["value"] == "5550142", plan
+
+
 def test_vault():
     import tempfile
     from agent import vault
