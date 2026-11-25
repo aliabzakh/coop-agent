@@ -147,7 +147,7 @@ accounts:
 # Jobs filled to the final Submit (or that need you) wait under "Ready to submit" / "Stuck" while the
 # agent moves on to the next job. (How often Claude may look at a page is claude.looks above.)
 navigator:
-  park_limit: 20     # pause the queue when this many jobs are waiting for you
+  park_limit: 50     # pause the queue when this many jobs are waiting for you
   keep_tabs: false   # false = a filled form's tab is closed and saved; "Open" in the dashboard brings it
                      # back, filled again, in your window. true = keep every waiting tab open in the agent's window.
 
