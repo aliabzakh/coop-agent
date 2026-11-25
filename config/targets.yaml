@@ -98,7 +98,7 @@ recency:                  # on top of that, newer postings score higher; refresh
 auto_queue: true          # false = approve each job in the dashboard first
 
 caps:
-  per_day: 20
+  per_day: 100
   per_company_per_30_days: 3
 
 pacing_seconds: [25, 45]  # pause between applications, in seconds (the popup counts it down; 45 at most)
