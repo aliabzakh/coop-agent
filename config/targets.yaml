@@ -142,7 +142,7 @@ schedule:
 # Microsoft, Apple, LinkedIn...) and never sends a password to Claude.
 accounts:
   create: true         # false = never sign in or create accounts; those jobs wait for you
-  other_sites: false   # true = also on career sites that aren't a known hiring system (company-built ones)
+  other_sites: true    # true = also on career sites that aren't a known hiring system (company-built ones)
 
 # Jobs filled to the final Submit (or that need you) wait under "Ready to submit" / "Stuck" while the
 # agent moves on to the next job. (How often Claude may look at a page is claude.looks above.)
