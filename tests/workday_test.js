@@ -110,15 +110,17 @@ const PAGE1 = step(1, "My Information") + `<div data-automation-id="applyFlowMyI
   <label for="bee">Enter website. This input is for robots only, do not enter if you're human.</label><input id="bee" data-automation-id="beecatcher">
 </div>` + footer();
 
+// Like Workday: "MM" / "YYYY" is a display <div>; the input under it is hidden until clicked.
+const seg = (id, part, shown) => `<div data-automation-id="dateSection${part}"><input id="${id}-dateSection${part}-input" data-automation-id="dateSection${part}-input" aria-label="${part}" aria-required="true" aria-hidden="true" tabindex="-1"><div data-automation-id="dateSection${part}-display" aria-hidden="true">${shown}</div></div>`;
 const dates = (id, label) => `<div data-automation-id="formField-${id}"><fieldset><legend><label>${label}<abbr>*</abbr></label></legend><div data-automation-id="dateInputWrapper">
-  <input id="${id}-dateSectionMonth-input" data-automation-id="dateSectionMonth-input" aria-label="Month" aria-required="true"><input id="${id}-dateSectionYear-input" data-automation-id="dateSectionYear-input" aria-label="Year" aria-required="true"></div></fieldset></div>`;
-const job = (n) => `<div data-automation-id="workExperience-${n}"><h4>Work Experience ${n}</h4>${textIn(`workExperience-${n}--jobTitle`, "Job Title")}${textIn(`workExperience-${n}--companyName`, "Company")}
+  ${seg(id, "Month", "MM")}${seg(id, "Year", "YYYY")}</div></fieldset></div>`;
+const job = (n) => `<div role="group" aria-labelledby="we-${n}"><div><div><h4 id="we-${n}">Work Experience ${n}</h4></div></div>${textIn(`workExperience-${n}--jobTitle`, "Job Title")}${textIn(`workExperience-${n}--companyName`, "Company")}
   ${textIn(`workExperience-${n}--location`, "Location", false)}<div data-automation-id="formField-currentlyWorkHere"><label for="workExperience-${n}--currentlyWorkHere">I currently work here</label><input id="workExperience-${n}--currentlyWorkHere" type="checkbox"></div>
   ${dates(`workExperience-${n}--startDate`, "From")}${dates(`workExperience-${n}--endDate`, "To")}
   ${field(`workExperience-${n}--roleDescription`, "Role Description", `<textarea id="workExperience-${n}--roleDescription"></textarea>`, false)}</div>`;
 const school = (n) => `<div data-automation-id="education-${n}"><h4>Education ${n}</h4>${prompt(`education-${n}--schoolName`, "School or University")}
   ${listbox(`education-${n}--degree`, "Degree", "Associate's Degree|Bachelor's Degree|Master's Degree")}${prompt(`education-${n}--fieldOfStudy`, "Field of Study")}
-  <div data-automation-id="formField-lastYearAttended"><label>To (Actual or Expected)</label><input id="education-${n}--lastYearAttended-dateSectionYear-input" data-automation-id="dateSectionYear-input" aria-label="Year"></div></div>`;
+  <div data-automation-id="formField-lastYearAttended"><label>To (Actual or Expected)</label><div data-automation-id="dateInputWrapper">${seg(`education-${n}--lastYearAttended`, "Year", "YYYY")}</div></div></div>`;
 const PAGE2 = step(2, "My Experience") + `<div data-automation-id="applyFlowMyExpPage">
   <div data-automation-id="workExperienceSection"><h3>Work Experience</h3><div id="jobs"></div><button data-automation-id="add-button" id="addJob" type="button">Add</button></div>
   <div data-automation-id="educationSection"><h3>Education</h3><div id="schools"></div><button data-automation-id="add-button" id="addSchool" type="button">Add</button></div>
@@ -167,6 +169,9 @@ const PAGE3 = step(3, "Review") + `<div data-automation-id="applyFlowReviewPage"
         title1: val("workExperience-1--jobTitle"), co2: val("workExperience-2--companyName"), loc1: val("workExperience-1--location"),
         from1: val("workExperience-1--startDate-dateSectionMonth-input") + "/" + val("workExperience-1--startDate-dateSectionYear-input"),
         to3: val("workExperience-3--endDate-dateSectionMonth-input") + "/" + val("workExperience-3--endDate-dateSectionYear-input"),
+        title4: val("workExperience-4--jobTitle"), co4: val("workExperience-4--companyName"),
+        to4: val("workExperience-4--endDate-dateSectionMonth-input") + "/" + val("workExperience-4--endDate-dateSectionYear-input"),
+        from2: val("workExperience-2--startDate-dateSectionMonth-input") + "/" + val("workExperience-2--startDate-dateSectionYear-input"),
         desc1: val("workExperience-1--roleDescription"), school: pills("education-1--schoolName"), degree: d.getElementById("education-1--degree").textContent,
         major: pills("education-1--fieldOfStudy"), gradYear: val("education-1--lastYearAttended-dateSectionYear-input"), cv: /Resume\.pdf/.test(d.getElementById("cv").parentElement.textContent) };
       app.innerHTML = PAGE3;
@@ -181,7 +186,7 @@ const PAGE3 = step(3, "Review") + `<div data-automation-id="applyFlowReviewPage"
     phoneType: "Personal Mobile", phone: "825-555-0142", ext: "", bee: "", worked: true, source: ["Other"], code: ["Canada (+1)"], country: "Canada" });
   assert.ok(seen.page1.street && seen.page1.postal && /@gmail\.com$/.test(seen.page1.email));
   assert.deepEqual({ ...seen.page2, desc1: /pipeline/.test(seen.page2.desc1) }, { jobs: 4, schools: 1, title1: "Intern - Data and Reporting", co2: "Voltaic Racing",
-    loc1: "Halifax, NS", from1: "07/2025", to3: "02/2026", desc1: true, school: ["University of Waterloo"], degree: "Bachelor's Degree", major: ["Software Engineering"], gradYear: "2030", cv: true });
+    loc1: "Halifax, NS", from1: "07/2025", to3: "02/2026", title4: "Grader and Classroom Assistant", co4: "Mathnasium Riverside", to4: "08/2026", from2: "09/2026", desc1: true, school: ["University of Waterloo"], degree: "Bachelor's Degree", major: ["Software Engineering"], gradYear: "2030", cv: true });
   assert.equal(log.parked.kind, "ready");
   assert.equal(log.navigate, 0, "no Claude look was needed");
   assert.equal(log.uploads, 1);

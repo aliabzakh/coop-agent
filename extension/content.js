@@ -340,8 +340,9 @@
       const isBtn = el.tagName === "BUTTON";
       if (!isBtn && SKIP_INPUT.test(el.type || "")) continue;
       if (el.closest("[data-ca-ignore], nav, header, footer")) continue;
-      if (el.type !== "file" && !visible(el) && !(el.type === "radio" || el.type === "checkbox")) continue;
-      if (isTrap(el) || isGhost(el)) continue;
+      if (isWdDate(el)) { if (!wdDateShown(el)) continue; }
+      else if (el.type !== "file" && !visible(el) && !(el.type === "radio" || el.type === "checkbox")) continue;
+      else if (isTrap(el) || isGhost(el)) continue;
       if (el.type === "checkbox" && el.parentElement && yesNoPair(el.parentElement)) continue;    // read as its Yes / No buttons below
       if (el.type === "file" && /autofill|auto-fill/i.test(el.closest("[class*='autofill' i]") ? "autofill" : labelFor(el))) continue;   // Ashby's "Autofill from resume" re-renders the form and wipes what was typed
       let label = labelFor(el);
@@ -400,7 +401,10 @@
       fields.push({ key: "ca" + i++, type: "buttons", label: cleanLabel(label), required: /[*✱]/.test(label) || /required/i.test(l?.className || "") || !!box.querySelector("[required]"),
         options: btns.map(text), els: btns, section: sectionOf(box) || undefined });
     }
-    for (const f of fields) REG[f.key] = f;
+    // Repeating blocks (Workday's four jobs) can share a heading, so "Job Title" shows up four times
+    // under "Work Experience": number the repeats, or the fourth would count the first one's tries.
+    const seenIds = {};
+    for (const f of fields) { const k = fieldBase(f); f.nth = seenIds[k] = (seenIds[k] ?? -1) + 1; REG[f.key] = f; }
     return fields.filter((f) => f.label || f.type === "file").map(({ els, ...rest }) => rest);
   }
 
@@ -418,6 +422,34 @@
   };
 
   // ------------------------------------------------------------------ fill primitives
+  // Workday's split date boxes (From MM / YYYY): what you see is a "-display" <div> showing "MM" or
+  // "YYYY"; the real <input> sits under it, unseen until clicked, so it fails every visibility test
+  // though it's where a person types. Its box being on screen is what counts.
+  const isWdDate = (el) => el?.tagName === "INPUT" && /dateSection(Month|Day|Year)-input/.test(el.getAttribute("data-automation-id") || "");
+  const wdDateShown = (el) => visible(el.closest("[data-automation-id='dateInputWrapper']") || el.parentElement);
+  // Typed one digit at a time, the way Workday's box expects: click its display to wake the input,
+  // then key, input and keyup per digit (a key the site handles itself isn't typed twice).
+  async function typeWdDate(el, value) {
+    const shown = el.parentElement?.querySelector("[data-automation-id$='-display']");
+    realClick(shown && visible(shown) ? shown : el);
+    el.focus();
+    await sleep(150);
+    const set = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value").set;
+    if (el.value) { set.call(el, ""); el.dispatchEvent(new InputEvent("input", { bubbles: true, inputType: "deleteContentBackward" })); }
+    for (const ch of String(value)) {
+      const k = { key: ch, code: /\d/.test(ch) ? "Digit" + ch : undefined, keyCode: ch.charCodeAt(0), which: ch.charCodeAt(0), bubbles: true, cancelable: true };
+      const before = el.value;
+      const go = el.dispatchEvent(new KeyboardEvent("keydown", k));
+      el.dispatchEvent(new KeyboardEvent("keypress", k));
+      if (go && el.value === before) { set.call(el, before + ch); el.dispatchEvent(new InputEvent("input", { bubbles: true, inputType: "insertText", data: ch })); }
+      el.dispatchEvent(new KeyboardEvent("keyup", k));
+      await sleep(40);
+    }
+    el.dispatchEvent(new Event("change", { bubbles: true }));
+    el.dispatchEvent(new FocusEvent("blur", { bubbles: true }));
+    await sleep(200);
+    return !!el.value.trim() || (!!shown && /\d/.test(text(shown)));
+  }
   function setNative(el, value) {
     const proto = el.tagName === "TEXTAREA" ? HTMLTextAreaElement.prototype : el.tagName === "SELECT" ? HTMLSelectElement.prototype : HTMLInputElement.prototype;
     el.focus();
@@ -544,6 +576,7 @@
         if (f.type === "listbox") return pickListbox(el, step.value);
         if (f.type === "combobox") return comboWithAlts(el, step);
         if (suggests(el)) return typeahead(el, fit(el, step.value));
+        if (isWdDate(el)) return typeWdDate(el, step.value);
         setNative(el, fit(el, step.value));
         return true;
       case "select":
@@ -784,7 +817,16 @@
     const sel = "input, textarea, select, button, a[href], [role=button], [role=combobox], [role=option], [role=radio], [role=checkbox], [role=tab], [role=link], [contenteditable=true]";
     for (const el of deepAll(sel)) {
       if (out.length >= 260) break;
-      if (seen.has(el) || el.closest("[data-ca-ignore]") || (ignoreHidden && el.closest("[aria-hidden=true]"))) continue;
+      if (seen.has(el) || el.closest("[data-ca-ignore]")) continue;
+      if (isWdDate(el)) {                        // a split date box: Claude sees it as the box it is ("From Month")
+        seen.add(el);
+        if (!wdDateShown(el)) continue;
+        const part = /dateSection(Month|Day|Year)/.exec(el.getAttribute("data-automation-id"))[1];
+        add(el, { kind: "text", label: `${cleanLabel(labelFor(el))} ${part}`.trim(), value: el.value || "", required: isRequired(el, labelFor(el)) || undefined,
+          placeholder: part === "Year" ? "YYYY" : part === "Month" ? "MM" : "DD" });
+        continue;
+      }
+      if (ignoreHidden && el.closest("[aria-hidden=true]")) continue;
       seen.add(el);
       const tag = el.tagName, type = (el.type || "").toLowerCase(), role = el.getAttribute("role") || "";
       if (inPills(el)) continue;                 // what a search box already holds is its value, not an option
@@ -862,6 +904,7 @@
         if (String(el.isContentEditable ? text(el) : el.value ?? "").trim() === String(a.value ?? "").trim()) return true;   // already says that
         el.scrollIntoView?.({ block: "center" });
         if (el.isContentEditable) { el.focus(); el.textContent = a.value; el.dispatchEvent(new Event("input", { bubbles: true })); return true; }
+        if (isWdDate(el)) return typeWdDate(el, a.value);
         setNative(el, fit(el, a.value));
         el.dispatchEvent(new KeyboardEvent("keyup", { key: a.value.slice(-1) || "a", bubbles: true }));
         await sleep(500);
@@ -1149,7 +1192,8 @@
     : f.type === "prompt" ? promptPills(f.els[0]).length > 0
     : f.type === "file" ? hasFile(f.els[0])
     : f.els.some(hasValue);
-  const fieldId = (f) => `${f.type}|${norm(f.section || "")}|${norm(f.label)}`;
+  const fieldBase = (f) => `${f.type}|${norm(f.section || "")}|${norm(f.label)}`;
+  const fieldId = (f) => `${fieldBase(f)}|${f.nth || 0}`;
   // What a field holds right now, as a person would read it.
   function valueOf(f) {
     const el = f.els[0];
