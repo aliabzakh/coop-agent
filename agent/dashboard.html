@@ -174,6 +174,12 @@ select.outc{width:auto;max-width:200px;padding:3px 6px;font-size:12.5px;margin-t
 
 <section id="tab-history" hidden>
   <div class="section"><div class="section-head"><h2>Applications <span class="count" id="hcount"></span></h2></div></div>
+  <form class="card" id="addHist" style="padding:12px;margin-bottom:12px" onsubmit="addHistory(event)">
+    <b>Add to History</b> <span class="mute">a job you applied to yourself, outside the agent: paste its link, or (WaterlooWorks, an email, a careers fair) the company and title. It's counted as you applying on that date.</span>
+    <div class="row"><input id="ahUrl" type="url" placeholder="Link to the posting" style="flex:1;min-width:0"></div>
+    <div class="row"><input id="ahCo" placeholder="Company" style="flex:1;min-width:140px"><input id="ahTitle" placeholder="Job title" style="flex:1;min-width:140px"><input id="ahWhere" placeholder="Where (optional)" style="flex:1;min-width:140px">
+      <input id="ahDate" type="date" title="When you applied (today if empty)" style="width:150px"><button class="primary" id="ahBtn">Add to History</button></div>
+  </form>
   <div class="bar">
     <input id="hsearch" placeholder="Search company or title">
     <span id="hchips"></span>
@@ -516,6 +522,15 @@ const HF=[["applied","Applied"],["ready","Ready to submit"],["needs_you","Needs 
 // A job marked applied is applied, whatever its last attempt says (an old "ready" row from before you submitted).
 const hst=r=>r.job_status==="applied"?"applied":r.status||r.job_status;
 async function loadHistory(){H=(await api("/api/history")).rows;drawHistory()}
+async function addHistory(ev){ev.preventDefault();
+  const body={url:ahUrl.value.trim(),company:ahCo.value.trim(),title:ahTitle.value.trim(),locations:ahWhere.value.trim()?[ahWhere.value.trim()]:[],date:ahDate.value};
+  if(!body.url&&!(body.company&&body.title))return toast("Paste a link, or give the company and the job title.");
+  ahBtn.disabled=true;ahBtn.textContent="Adding…";
+  try{const r=await api("/api/history/add",{method:"POST",body:JSON.stringify(body)});document.getElementById("addHist").reset();
+    toast(r.already?`${r.company} · ${r.title} was already in History as applied.`:`Added ${r.company} · ${r.title} to History`+(r.copies_removed?` (and took ${r.copies_removed} cop${r.copies_removed>1?"ies":"y"} of it out of the queue)`:"")+".");
+    hFilter="applied";store.set("hFilter",hFilter);loadHistory()}
+  catch(e){toast("Couldn't add it: "+e.message,7000)}
+  ahBtn.disabled=false;ahBtn.textContent="Add to History"}
 function drawHistory(){
   const q=hsearch.value.trim().toLowerCase();
   const counts=Object.fromEntries(HF.map(([k])=>[k,k==="all"?H.length:H.filter(r=>hst(r)===k).length]));

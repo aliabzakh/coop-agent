@@ -449,7 +449,14 @@ def test_vault():
         with db.conn() as c:                                                   # the database never holds a password
             assert a["password"] not in " ".join(map(str, c.execute("SELECT * FROM accounts").fetchone()))
         assert "blocked" in vault.credentials("accounts.google.com") and "blocked" in vault.credentials("login.microsoftonline.com")
-        assert "blocked" in vault.credentials("www.tesla.com")                 # not a known hiring system
+        t0 = vault.targets
+        try:                       # a company's own careers site: only with accounts.other_sites on
+            vault.targets = lambda: {**t0(), "accounts": {"create": True, "other_sites": False}}
+            assert "blocked" in vault.credentials("www.tesla.com")
+            vault.targets = lambda: {**t0(), "accounts": {"create": True, "other_sites": True}}
+            assert vault.allowed("www.tesla.com")[0] and not vault.allowed("accounts.google.com")[0]
+        finally:
+            vault.targets = t0
         vault.mark("old.icims.com", "exists")
         assert "already exists" in vault.credentials("old.icims.com")["blocked"]
         assert vault.same_site(host, host) and not vault.same_site(host, "evil.wd5.myworkdayjobs.com") and not vault.same_site(host, "evil.com")
@@ -1105,6 +1112,56 @@ def test_only_blended_counts_as_the_agent_and_project_chat_jobs_come_back_reserv
             assert c.execute("SELECT mode FROM applications WHERE job_id='wd'").fetchone()[0] == "blended"
     finally:
         db.DATA, server.DATA, chrome_run.precheck = real
+
+
+def test_applying_takes_every_copy_out_of_the_queue_and_you_can_add_to_history():
+    """One posting is often stored under several addresses (Workday's /en-US/, /apply/applyManually,
+    myworkdaysite vs myworkdayjobs). Submitting on any of them is that job, applying takes its copies
+    out of the queue, and a job you applied to elsewhere can be added to History on its date."""
+    import tempfile, datetime
+    from agent import server
+    from agent.scrape import posting_key, same_posting
+    mw = "https://magna.wd3.myworkdayjobs.com/en-US/magna/job/Brampton-Ontario-CA/AI-Vision---Machine-Learning-Co-op-Student_R00272147"
+    ms = "https://wd3.myworkdaysite.com/recruiting/magna/Magna/job/Brampton-Ontario-CA/AI-Vision---Machine-Learning-Co-op-Student_R00272147"
+    form = "https://wd3.myworkdaysite.com/en-US/recruiting/magna/Magna/job/Brampton%2C-Ontario%2C-CA/AI-Vision---Machine-Learning-Co-op-Student_R00272147/apply/applyManually"
+    assert posting_key(mw) == posting_key(ms) == posting_key(form) == "workday:magna:r00272147"
+    assert posting_key("https://job-boards.greenhouse.io/acme/jobs/7?gh_src=x") == posting_key("https://acme.com/careers?gh_jid=7")
+    assert posting_key("https://app.dover.io/apply/job/aaa") != posting_key("https://app.dover.io/apply/job/bbb")       # an id after /apply stays
+    assert posting_key("https://acme.com/jobs?id=5") != posting_key("https://acme.com/jobs?id=6")
+    assert not same_posting({"url": "https://go.example/1ao", "company": "Tesla"}, {"url": "https://go.example/1ao", "company": "Leidos"})
+    tmp = pathlib.Path(tempfile.mkdtemp())
+    real = (db.DATA, server.DATA)
+    db.DATA = server.DATA = tmp
+    try:
+        with db.conn() as c:
+            for jid, url, status in (("a", mw, "queued"), ("b", ms, "queued"), ("other", "https://magna.wd3.myworkdayjobs.com/magna/job/X/Software-Intern_R1", "queued"),
+                                     ("gh", "https://job-boards.greenhouse.io/acme/jobs/7", "queued"), ("gh2", "https://acme.com/careers?gh_jid=7", "new")):
+                c.execute("INSERT INTO jobs(id,company,title,url,ats,locations,terms,status,source,priority,score,created,updated) "
+                          "VALUES(?,?,?,?,?,'[]','[]',?,'simplify',0,50,1,1)", (jid, "Magna" if "magna" in url else "Acme", "Intern", url, score_ats(url), status))
+        # Support mode: you pressed Submit on the form's own address, and the confirmation showed
+        r = server.support_submitted(server.SupportSubmitIn(url=form, title="Apply", confirmed=True))
+        assert r["job_id"] in ("a", "b") and r["applied"], r
+        left = {x: db.get_job(x)["status"] for x in ("a", "b", "other")}
+        assert sorted(left.values()) == ["applied", "queued", "removed"] and left["other"] == "queued", left
+        # "I applied" on the Support tab takes the copy on the company's own page out too
+        assert server.job_status("gh", server.JobStatusIn(status="applied"))["copies_removed"] == 1
+        assert db.get_job("gh2")["status"] == "removed"
+        # Add to History: a posting with no link, applied last week, and one already applied
+        week = (datetime.date.today() - datetime.timedelta(days=7)).isoformat()
+        h = server.history_add(server.HistoryAddIn(company="Shopify", title="Dev Degree Intern", date=week))
+        assert not h["already"] and db.get_job(h["job_id"])["status"] == "applied"
+        with db.conn() as c:
+            row = c.execute("SELECT mode, finished FROM applications WHERE job_id=?", (h["job_id"],)).fetchone()
+        assert row["mode"] == "yourself" and row["finished"] < server._day_start()
+        assert server.history_add(server.HistoryAddIn(url=ms))["already"]          # Magna's other address: the job you already applied to
+        assert any(x["job_id"] == h["job_id"] for x in server.history()["rows"])
+        try:
+            server.history_add(server.HistoryAddIn(company="X", title="Y", date="2999-01-01"))
+            assert False, "a date in the future is refused"
+        except server.HTTPException as e:
+            assert e.status_code == 400
+    finally:
+        db.DATA, server.DATA = real
 
 
 if __name__ == "__main__":

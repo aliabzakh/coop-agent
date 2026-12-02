@@ -79,6 +79,45 @@ def clean_url(url):
     return urlunsplit((parts.scheme, parts.netloc, parts.path.rstrip("/") or "/", urlencode(q), ""))
 
 
+def posting_key(url):
+    """One key for every address of one posting: the hiring system's own job id where it has one
+    (Workday's requisition on myworkdayjobs.com or myworkdaysite.com, with or without /en-US/ and
+    /apply/...; Greenhouse, Lever, Ashby, iCIMS, SmartRecruiters), else the address without its locale,
+    apply step, query and case. "" for no address."""
+    from urllib.parse import unquote
+    u = unquote(unquote((url or "").strip())).lower()
+    if not u.startswith("http"):
+        return ""
+    m = re.search(r"https?://([\w-]+)\.wd\d+\.myworkdayjobs\.com/(?:[a-z]{2}-[a-z]{2}/)?[^/]+/job/(?:.*/)?[^/]*?_([a-z]*-?\d[\w-]*)(?:[/?#]|$)", u) \
+        or re.search(r"https?://wd\d+\.myworkdaysite\.com/(?:[a-z]{2}-[a-z]{2}/)?recruiting/([\w-]+)/[^/]+/job/(?:.*/)?[^/]*?_([a-z]*-?\d[\w-]*)(?:[/?#]|$)", u)
+    if m:
+        return f"workday:{m.group(1)}:{m.group(2)}"
+    for rx, kind in ((r"greenhouse\.io/(?:embed/job_app\?for=[\w-]+&token=|[\w-]+/jobs/)(\d+)", "greenhouse"), (r"[?&]gh_jid=(\d+)", "greenhouse"),
+                     (r"jobs\.lever\.co/[\w.-]+/([0-9a-f-]{36})", "lever"), (r"jobs\.ashbyhq\.com/[^/]+/([0-9a-f-]{36})", "ashby"),
+                     (r"://([\w-]+\.icims\.com)/jobs/(\d+)", "icims"), (r"smartrecruiters\.com/[^/]+/(\d+)", "smartrecruiters")):
+        m = re.search(rx, u)
+        if m:
+            return f"{kind}:" + ":".join(m.groups())
+    parts = urlsplit(u)
+    path = re.sub(r"^/[a-z]{2}(?:[-_][a-z]{2})?(?=/)", "", parts.path)
+    # the apply step of the same address (".../apply", ".../apply/applymanually"), never an id after it
+    path = re.sub(r"/(apply|application)(/(applymanually|autofillwithresume|usemylastapplication|start|form))?/?$", "", path).rstrip("/")
+    keep = sorted((k, v) for k, v in parse_qsl(parts.query) if re.search(r"id$|^(job|req|requisition|posting|position|opening|token|for)", k))
+    return f"{parts.netloc.removeprefix('www.')}{path}" + (f"?{urlencode(keep)}" if keep else "")
+
+
+def same_posting(a, b):
+    """Are jobs a and b one posting? Same hiring-system job id, or the same address at the same company
+    (a short link or a list page can stand for several jobs, so the address alone isn't enough)."""
+    ka, kb = posting_key(a.get("url")), posting_key(b.get("url"))
+    if not ka or ka != kb:
+        return False
+    if re.match(r"^(workday|greenhouse|lever|ashby|icims|smartrecruiters):", ka):
+        return True
+    ca, cb = (re.sub(r"[^a-z0-9]", "", (x.get("company") or "").lower()) for x in (a, b))
+    host = lambda x: re.sub(r"^www\.", "", urlsplit(x.get("url") or "").netloc.lower())
+    return bool(ca and cb and (ca in cb or cb in ca)) or host(a) == (a.get("company") or "").lower() or host(b) == (b.get("company") or "").lower()
+
 def _same(company, title):
     """Company + title, ignoring punctuation and a trailing term, to spot one job listed by two sources."""
     title = re.sub(r"\b(summer|fall|winter|spring)\s*'?(20\d\d)\b|\b20\d\d\b", "", title or "", flags=re.I)

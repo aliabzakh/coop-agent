@@ -365,6 +365,22 @@ class ResultIn(BaseModel):
     url: str = ""          # the page the form was on (to reopen it there)
 
 
+def _drop_copies(job_id):
+    """You applied to this job: its other copies (the same posting from another list, or under another
+    address) leave the queue, so it isn't offered again. Hidden everywhere, and never scraped back."""
+    from .scrape import same_posting
+    job = db.get_job(job_id)
+    if not job or not job.get("url"):
+        return []
+    with db.conn() as c:
+        rows = [db.row(r) for r in c.execute("SELECT id, company, title, url FROM jobs WHERE status IN ('queued','new','claimed') AND id<>?", (job_id,))]
+        gone = [r["id"] for r in rows if same_posting(job, r)]
+        for jid in gone:
+            c.execute("UPDATE jobs SET status='removed', priority=0, note=?, updated=? WHERE id=?",
+                      (f"same posting as {job['company']} · {job['title']}, which you applied to"[:500], db.now(), jid))
+    return gone
+
+
 @app.post("/api/result", dependencies=[Depends(auth)])
 def result(body: ResultIn):
     shot = ""
@@ -382,6 +398,8 @@ def result(body: ResultIn):
         note = essay_note(o["essays"], o["ticks"], note)
     db.set_job(body.job_id, status=body.status, note=note, priority=0,
                **({"resume_url": body.url[:1000]} if body.url.startswith("http") else {}))
+    if body.status == "applied":
+        _drop_copies(body.job_id)
     return {"ok": True}
 
 
@@ -716,7 +734,8 @@ def job_status(job_id: str, body: JobStatusIn):
                 # Filled outside the agent's queue (Claude in Chrome, ...): you applied, today.
                 mode = "yourself" if body.status == "applied" and last["mode"] not in AGENT_MODES else last["mode"]
                 c.execute("UPDATE applications SET status=?, finished=?, mode=? WHERE id=?", (body.status, db.now(), mode, last["id"]))
-    return {"ok": True}
+    copies = _drop_copies(job_id) if body.status == "applied" else []
+    return {"ok": True, "copies_removed": len(copies)}
 
 
 class OutcomeIn(BaseModel):
@@ -1009,19 +1028,40 @@ class SupportSubmitIn(BaseModel):
     confirmed: bool = False   # the confirmation page showed
 
 
-def _job_for_url(url, title=""):
-    """The job a page you're applying on belongs to: the queue's job with that link (or the posting it
-    came from), else the one Support's fill made for the page, else a new one."""
-    from urllib.parse import urlparse
-    from .score import ats_of
+def _find_job_for_url(url):
+    """The job this address belongs to: the queue's job with that link (or the posting it came from),
+    or the same posting under another address. None if there's none."""
     bare = url.split("#")[0].split("?")[0].rstrip("/")
     with db.conn() as c:
         rows = [db.row(r) for r in c.execute(
-            "SELECT * FROM jobs WHERE length(COALESCE(url,''))>12 AND (url=? OR url=? OR ? LIKE rtrim(url,'/') || '/%') "
+            "SELECT * FROM jobs WHERE status<>'removed' AND length(COALESCE(url,''))>12 AND (url=? OR url=? OR ? LIKE rtrim(url,'/') || '/%') "
             "ORDER BY (source='manual'), updated DESC LIMIT 5",
             (url, bare, bare))]
     if rows:
         return rows[0]
+    # the same posting under another address (Workday's /en-US/ and /apply/applyManually, a hiring
+    # system's job id on a company's own page...): a job still open first, then the newest
+    from .scrape import posting_key
+    key = posting_key(url)
+    if key:
+        with db.conn() as c:
+            same = [db.row(r) for r in c.execute("SELECT * FROM jobs WHERE status<>'removed' AND length(COALESCE(url,''))>12 ORDER BY updated DESC")
+                    if posting_key(r["url"]) == key]
+        hosted = re.match(r"^(workday|greenhouse|lever|ashby|icims|smartrecruiters):", key)
+        if same and (hosted or len({re.sub(r"[^a-z0-9]", "", (x["company"] or "").lower()) for x in same}) == 1):
+            same.sort(key=lambda x: x["status"] in ("applied", "skipped", "filtered"))
+            return same[0]
+    return None
+
+
+def _job_for_url(url, title=""):
+    """The job a page you're applying on belongs to (see _find_job_for_url), else a new one."""
+    from urllib.parse import urlparse
+    from .score import ats_of
+    found = _find_job_for_url(url)
+    if found:
+        return found
+    bare = url.split("#")[0].split("?")[0].rstrip("/")
     jid = "m-" + __import__("hashlib").sha1(bare.encode()).hexdigest()[:12]
     with db.conn() as c:
         c.execute("INSERT OR IGNORE INTO jobs(id,company,title,url,ats,locations,terms,status,posted,source,created,updated) "
@@ -1111,6 +1151,49 @@ def resume_file(variant: str, t: str = "", dl: int = 0):
 
 
 # ---------------------------------------------------------------- history + question bank
+class HistoryAddIn(BaseModel):
+    url: str = ""             # a link to the posting, or
+    company: str = ""         # company + title (WaterlooWorks, an email, a careers fair)
+    title: str = ""
+    locations: list[str] = []
+    date: str = ""            # YYYY-MM-DD you applied; empty = today
+
+
+@app.post("/api/history/add", dependencies=[Depends(auth)])
+def history_add(body: HistoryAddIn):
+    """A job you applied to yourself, outside the agent: into History as applied by you, on that date
+    (today counts toward "You applied today"). A job already in the queue (any address of the same
+    posting) is that job, and its copies leave the queue."""
+    from . import manual
+    import datetime
+    when = db.now()
+    if body.date.strip():
+        try:
+            d = datetime.date.fromisoformat(body.date.strip())
+        except ValueError:
+            raise HTTPException(400, "the date should look like 2026-12-02")
+        if d > datetime.date.today():
+            raise HTTPException(400, "that date hasn't happened yet")
+        if d < datetime.date.today():
+            when = int(time.mktime(d.timetuple())) + 12 * 3600
+    url = body.url.strip()
+    try:
+        job = (_find_job_for_url(url) if url.startswith("http") else None) or (
+            manual.add_job(url, body.title, body.company, "", body.locations, front=False, queue=False) if url
+            else manual.add_text_job(body.company, body.title, "", body.locations))
+    except ValueError as e:
+        raise HTTPException(400, str(e))
+    if job["status"] == "applied":
+        return {"job_id": job["id"], "company": job["company"], "title": job["title"], "already": True, "copies_removed": 0}
+    r = job_status(job["id"], JobStatusIn(status="applied"))
+    with db.conn() as c:
+        last = c.execute("SELECT id FROM applications WHERE job_id=? ORDER BY id DESC LIMIT 1", (job["id"],)).fetchone()
+        if last:
+            c.execute("UPDATE applications SET finished=?, started=MIN(COALESCE(started,?),?) WHERE id=?", (when, when, when, last["id"]))
+    db.set_job(job["id"], note="added to History by you")
+    return {"job_id": job["id"], "company": job["company"], "title": job["title"], "already": False, "copies_removed": r.get("copies_removed", 0)}
+
+
 @app.get("/api/history", dependencies=[Depends(auth)])
 def history():
     """Every job you applied to (or tried to), newest first, with its latest attempt."""
