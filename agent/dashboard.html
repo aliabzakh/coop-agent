@@ -468,12 +468,15 @@ const isParked=id=>(ACT.parked||[]).some(p=>p.job_id===id);
 async function pollActivity(){try{ACT=await api("/api/activity")}catch(e){ACT={}}drawNow()}
 // For Claude in Chrome in your Claude project ("do my top 10 jobs"): one short call from this tab per
 // step, so the chat never reads this page. fill(url) runs the extension's rules-only fill and résumé
-// upload on the open tab at that address (any Mode) and says which required fields are still open.
+// upload on the open tab at that address (any Mode) and says which required fields are still open;
+// account(url, id) runs the extension's sign-in / create-account step there (it types the password, never Claude).
 window.coop={
   top:(n=10,scope="other")=>api("/api/chrome/top",{method:"POST",body:JSON.stringify({n,scope})}),
   brief:id=>api("/api/chrome/brief/"+encodeURIComponent(id)),
   fill:async url=>{if(!ACT.ext_id)await pollActivity();const r=await ext({type:"fill_tab",url});
     return r&&Object.keys(r).length?r:{error:"the extension didn't answer: is it installed and paired? (reload this tab and try once more)"}},
+  account:async(url,id)=>{if(!ACT.ext_id)await pollActivity();const b=await api("/api/chrome/brief/"+encodeURIComponent(id));
+    const r=await ext({type:"account_tab",url,job:b.job});return r&&Object.keys(r).length?r:{error:"the extension didn't answer (reload this tab and try once more)"}},
   record:(id,status,note="",asks=[])=>api("/api/chrome/record",{method:"POST",body:JSON.stringify({job_id:id,status,note,asks})}),
   release:ids=>api("/api/chrome/release",{method:"POST",body:JSON.stringify({ids})}),
 };

@@ -1078,7 +1078,7 @@ def chrome_brief(job_id: str):
 
 class ChromeRecordIn(BaseModel):
     job_id: str
-    status: str               # ready | needs_you | skipped
+    status: str               # applied | ready | needs_you | skipped
     note: str = ""
     asks: list[str] = []      # questions only you can answer (they show under "Needs you")
 
@@ -1086,8 +1086,8 @@ class ChromeRecordIn(BaseModel):
 @app.post("/api/chrome/record", dependencies=[Depends(auth)])
 def chrome_record(body: ChromeRecordIn):
     from . import chrome_run
-    if body.status not in ("ready", "needs_you", "skipped"):
-        raise HTTPException(400, "status must be ready | needs_you | skipped")
+    if body.status not in ("applied", "ready", "needs_you", "skipped"):
+        raise HTTPException(400, "status must be applied | ready | needs_you | skipped")
     if not db.get_job(body.job_id):
         raise HTTPException(404)
     return chrome_run.record(body.job_id, body.status, body.note, [q for q in body.asks if q.strip()])

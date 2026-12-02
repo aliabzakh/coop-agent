@@ -404,14 +404,37 @@ async function startAll() {
 // The rules-only fill (Support's button / the popup's "Fill this page") on the open tab at this
 // address, then the résumé into its upload box. Asked by the dashboard, or by Claude in Chrome
 // through it, in any Mode.
-async function fillTabAt(url) {
+async function tabAt(url) {
   const strip = (u) => (u || "").split("#")[0].split("?")[0].replace(/\/+$/, "");
   const tabs = await chrome.tabs.query({});
-  const tab = tabs.find((t) => strip(t.url) === strip(url)) || tabs.find((t) => strip(t.url).startsWith(strip(url)));
+  return tabs.find((t) => strip(t.url) === strip(url)) || tabs.find((t) => strip(t.url).startsWith(strip(url))) || null;
+}
+async function fillTabAt(url) {
+  const tab = await tabAt(url);
   if (!tab) return { error: "no open tab at that address" };
   const fill = await supportOnTab(tab, "support_fill");
   const upload = await supportOnTab(tab, "support_upload");
   return { ok: !fill?.error, fill, upload };
+}
+
+// The extension's own account step (sign in, or create the account with a password it generates
+// and keeps in your Keychain, then the email code or link from Gmail) on the tab at this address, for
+// a job Claude in Chrome reserved from your project. Claude never sees or types the password: the
+// tab becomes one of the agent's own for "account" messages, as the queue's tabs are.
+async function accountTabAt(url, job) {
+  const tab = await tabAt(url);
+  if (!tab) return { error: "no open tab at that address" };
+  if (!job?.id) return { error: "which job? pass the reserved job" };
+  const st = await getState();
+  const chat = { ...(st.chatTabs || {}) };
+  const ctx = chat[tab.id]?.job?.id === job.id ? chat[tab.id].ctx || {} : {};
+  chat[tab.id] = { job, ctx, at: Date.now() };
+  for (const [id, x] of Object.entries(chat)) if (Date.now() - (x.at || 0) > 6 * 3600e3) delete chat[id];
+  await setState({ chatTabs: chat });
+  await inject(tab.id);
+  const f = await bestFrame(tab.id);
+  const r = await chrome.tabs.sendMessage(tab.id, { type: "account_step", job, ctx }, { frameId: f.id }).catch((e) => ({ error: e.message }));
+  return r || { error: "no answer from the page" };
 }
 
 // ------------------------------------------------------------------ Support mode
@@ -563,6 +586,7 @@ chrome.runtime.onMessage.addListener((msg, sender, reply) => {
     const st = await getState();
     const fromCurrent = st.current && sender.tab?.id === st.current.tabId;
     const here = st.parked[sender.tab?.id];          // a waiting tab (or one you reopened) that sent this
+    const chat = (st.chatTabs || {})[sender.tab?.id]; // a tab your project's Claude in Chrome asked the account step on
     switch (msg.type) {
       case "api": return reply(await api(msg.path, { method: msg.method, body: msg.body }).catch((e) => ({ error: e.message })));
       case "file": {
@@ -581,7 +605,7 @@ chrome.runtime.onMessage.addListener((msg, sender, reply) => {
       case "account": {
         // Sign-in details for the site this tab is on. Only for the agent's own job tabs, and the
         // host comes from the browser (the frame's real address), never from the page.
-        const mine = fromCurrent || !!st.parked[sender.tab?.id];
+        const mine = fromCurrent || !!st.parked[sender.tab?.id] || !!chat;
         let host = "";
         try { host = new URL(sender.url || sender.tab.url).hostname; } catch (_) { /* no address */ }
         if (!mine || !host) return reply({ error: "not one of the agent's own tabs" });
@@ -599,6 +623,7 @@ chrome.runtime.onMessage.addListener((msg, sender, reply) => {
       case "ctx":
         if (fromCurrent) await setState({ current: { ...st.current, ctx: { ...st.current.ctx, ...msg.patch } } });
         else if (here && here.reopen) { here.ctx = { ...(here.ctx || {}), ...msg.patch }; await setState({ parked: st.parked }); }
+        else if (chat) { chat.ctx = { ...(chat.ctx || {}), ...msg.patch }; await setState({ chatTabs: st.chatTabs }); }
         return reply({});
       case "turn":
         if (fromCurrent) {
@@ -705,6 +730,7 @@ chrome.runtime.onMessageExternal.addListener((msg, _sender, reply) => {
     if (msg.type === "start") return reply({ ok: true, running: !!(await startAll()).running });
     if (msg.type === "stop") return reply({ ok: true, running: !!(await stopAll()).running });
     if (msg.type === "fill_tab") return reply(await fillTabAt(msg.url || ""));
+    if (msg.type === "account_tab") return reply(await accountTabAt(msg.url || "", msg.job));
     if (msg.type === "open_job") return reply({ ok: await reopenJob(msg.job, msg.url || "") });
     if (msg.type === "open_link") return reply({ ok: await openInJobsWindow(msg.url).catch(() => false) });
     if (msg.type === "close_job") {     // you deleted the job in the dashboard: close its waiting tab too

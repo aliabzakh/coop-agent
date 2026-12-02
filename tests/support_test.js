@@ -78,3 +78,27 @@ function page() {
   console.log("ok: support — fills the easy fields by rules only (no Claude, no Next/Submit), uploads the 2031 résumé, Stop halts mid-fill; no Claude look when only your questions are left");
   process.exit(0);
 })().catch((e) => { console.error(e); process.exit(1); });
+
+// Claude in Chrome from your project: the extension's account step on a tab, through the dashboard.
+(async () => {
+  let { ask, log } = page();
+  const none = await ask({ type: "account_step", job: { id: "j1", company: "Acme" }, ctx: {} });
+  assert.ok(none.done && /no sign-in/.test(none.note), JSON.stringify(none));
+  // a create-account page on a site the agent may not make accounts on: it's yours, and nothing is typed
+  const dom = new JSDOM(`<!doctype html><body><h2>Create an account</h2><form><label for="e">Email</label><input id="e" type="email">
+    <label for="p1">Password</label><input id="p1" type="password"><label for="p2">Confirm password</label><input id="p2" type="password">
+    <button type="submit">Create account</button></form></body>`, { runScripts: "outside-only", pretendToBeVisual: true });
+  const w = dom.window; w.__caNoLayout = true; w.CSS = { escape: (s) => s };
+  let listener = null; const sent = [];
+  w.chrome = { runtime: { id: "x", onMessage: { addListener: (fn) => (listener = fn) }, sendMessage: (m, cb) => {
+    sent.push(m.type);
+    if (m.type === "account") return cb({ allowed: false, reason: "not a known hiring system" });
+    cb({});
+  } } };
+  w.eval(fs.readFileSync(ROOT + "/extension/content.js", "utf8"));
+  const r = await new Promise((res) => listener({ type: "account_step", job: { id: "j2", company: "Acme" }, ctx: {} }, {}, res));
+  assert.ok(r.needs_you && /not a known hiring system/.test(r.needs_you), JSON.stringify(r));
+  assert.equal(w.document.getElementById("p1").value, "", "no password typed");
+  assert.ok(sent.includes("account"));
+  console.log("ok: support — the account step runs for your project's Claude in Chrome (a page without one says so; a site it may not use is left to you)");
+})().catch((e) => { console.error(e); process.exit(1); });

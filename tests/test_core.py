@@ -1092,12 +1092,14 @@ def test_only_blended_counts_as_the_agent_and_project_chat_jobs_come_back_reserv
         assert [j["id"] for j in got] == ["cc"] and db.get_job("cc")["status"] == "claimed"
         assert api.post("/api/chrome/release", json={"ids": ["cc"]}, headers=h).json()["back_in_queue"] == ["cc"]
         assert api.post("/api/chrome/record", json={"job_id": "cc", "status": "ready", "note": "check"}, headers=h).json()["ok"]
-        assert api.post("/api/chrome/record", json={"job_id": "cc", "status": "applied"}, headers=h).status_code == 400
+        assert api.post("/api/chrome/record", json={"job_id": "cc", "status": "sent"}, headers=h).status_code == 400
         with db.conn() as c:
             c.execute("INSERT INTO applications(job_id,started,finished,mode,status) VALUES('wd',?,?,'blended','ready')", (db.now(), db.now()))
         server.job_status("cc", server.JobStatusIn(status="applied"))       # you pressed Submit on both
         server.job_status("wd", server.JobStatusIn(status="applied"))
         assert server._you_today() == 1 and server._counts()[0] == 1
+        api.post("/api/chrome/record", json={"job_id": "gh", "status": "applied", "note": "submitted"}, headers=h)
+        assert server._you_today() == 2 and server._counts()[0] == 1           # Claude in Chrome's submit is yours too
         with db.conn() as c:
             assert c.execute("SELECT mode FROM applications WHERE job_id='cc'").fetchone()[0] == "yourself"
             assert c.execute("SELECT mode FROM applications WHERE job_id='wd'").fetchone()[0] == "blended"
