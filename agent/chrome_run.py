@@ -18,7 +18,9 @@ from .score import evaluate
 CLAIM_HOURS = 6     # a claim the run never recorded goes back to the queue after this
 
 
-def top(n=15):
+def top(n=15, scope="all", note="Claude in Chrome run"):
+    """scope "other": only jobs on hiring systems Blended doesn't apply on (the extension does those
+    by itself, with no Claude usage)."""
     t = targets()
     from .score import rerank
     rerank(max_age=0, t=t)
@@ -30,6 +32,9 @@ def top(n=15):
         rows = [db.row(r) for r in c.execute(
             "SELECT * FROM jobs WHERE status='queued' ORDER BY COALESCE(priority,0) DESC, score DESC, posted DESC, id DESC LIMIT 400")]
     picked, per_company = [], {}
+    if scope == "other":
+        from .config import blended_ats
+        rows = [j for j in rows if j.get("ats") not in blended_ats()]
     for job in rows:
         keep, _, why = (True, 0, []) if job.get("source") == "manual" else evaluate(job, t)
         if keep and job.get("source") != "manual":
@@ -42,7 +47,7 @@ def top(n=15):
         if recent.get(co, 0) + per_company.get(co, 0) >= t["caps"]["per_company_per_30_days"]:
             continue
         per_company[co] = per_company.get(co, 0) + 1
-        db.set_job(job["id"], status="claimed", note="Claude in Chrome run")
+        db.set_job(job["id"], status="claimed", note=note)
         picked.append({k: job[k] for k in ("id", "company", "title", "url", "ats", "locations", "score")})
         if len(picked) >= n:
             break
@@ -213,6 +218,29 @@ def brief(job_id):
     }
 
 
+def chat_brief(job_id):
+    """brief() trimmed for a chat in your Claude project, which already holds your profile, résumé and
+    saved answers: only what's about this job. No résumé tailoring (the extension uploads your résumé)."""
+    from .navigator import _work_auth
+    job = db.get_job(job_id)
+    if not job:
+        raise KeyError(job_id)
+    return {"job": {k: job[k] for k in ("id", "company", "title", "url", "ats", "locations")},
+            "work_authorization_for_this_job": _work_auth(job),
+            "job_description": re.sub(r"\s+", " ", job.get("jd") or "").strip()[:2500]}
+
+
+def release(ids):
+    """Reserved jobs you didn't get to go back in the queue."""
+    back = []
+    for i in ids:
+        j = db.get_job(i)
+        if j and j["status"] == "claimed":
+            db.set_job(i, status="queued")
+            back.append(i)
+    return back
+
+
 def record(job_id, status, note="", asks=()):
     if status not in ("ready", "needs_you", "skipped", "applied"):
         raise SystemExit("status must be ready | needs_you | skipped | applied")
@@ -220,7 +248,7 @@ def record(job_id, status, note="", asks=()):
         raise SystemExit(f"unknown job {job_id}")
     with db.conn() as c:
         c.execute("INSERT INTO applications(job_id,started,finished,mode,status,plan,resume,screenshot,notes,trace) VALUES(?,?,?,?,?,?,?,?,?,?)",
-                  (job_id, db.now(), db.now(), "claude-chrome", status, "[]", str(DATA / "resumes" / job_id / "resume.pdf"), "", note[:2000], "[]"))
+                  (job_id, db.now(), db.now(), "yourself" if status == "applied" else "claude-chrome", status, "[]", str(DATA / "resumes" / job_id / "resume.pdf"), "", note[:2000], "[]"))
         for q in asks:
             if q and not c.execute("SELECT 1 FROM questions WHERE job_id=? AND label=? AND status='open'", (job_id, q)).fetchone():
                 c.execute("INSERT INTO questions(job_id,label,field_type,options,status,created) VALUES(?,?,'text','[]','open',?)",

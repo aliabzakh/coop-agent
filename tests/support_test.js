@@ -47,6 +47,8 @@ function page() {
   assert.equal(d.getElementById("em").value, "me@example.com");
   assert.equal(d.getElementById("why").value, "", "an open question is left for you");
   assert.equal(r.filled, 3);
+  // what's still open, for Claude in Chrome (the résumé slot is the upload's, so it isn't listed)
+  assert.deepEqual(r.todo.map((x) => x.label), ["Why do you want to work here?"], JSON.stringify(r.todo));
   const body = log.bodies.find((b) => b.fields);
   assert.ok(body.support === true && body.variant === "2031", "the plan is asked for as a Support fill");
   assert.ok(!log.paths.includes("/api/navigate"), "Claude is never called");

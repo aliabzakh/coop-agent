@@ -31,19 +31,27 @@ def _day_start():
     return int(time.mktime(time.localtime()[:3] + (0, 0, 0, 0, 0, -1)))
 
 
+# Only the extension's own queue runs count as the agent applying (Blended; "auto" was its name before
+# Blended). Anything else that ends up applied is you: Support, "I applied", and forms Claude in Chrome
+# filled for you to submit.
+AGENT_MODES = ("blended", "auto")
+_AGENT_IN = "COALESCE(mode,'') IN ('blended','auto')"
+
+
 def _counts():
     """Applied today by the agent (what the daily cap counts), this week in all, and jobs by status."""
     with db.conn() as c:
-        today = c.execute("SELECT COUNT(*) FROM applications WHERE status='applied' AND COALESCE(mode,'')<>'yourself' AND finished>=?", (_day_start(),)).fetchone()[0]
+        today = c.execute(f"SELECT COUNT(*) FROM applications WHERE status='applied' AND {_AGENT_IN} AND finished>=?", (_day_start(),)).fetchone()[0]
         by_status = dict(c.execute("SELECT status, COUNT(*) FROM jobs GROUP BY status").fetchall())
         week = c.execute("SELECT COUNT(*) FROM applications WHERE status='applied' AND finished>=?", (db.now() - 7 * 86400,)).fetchone()[0]
     return today, week, by_status
 
 
 def _you_today():
-    """Applications you did yourself today (Support, or any job you marked "I applied")."""
+    """Applications you did yourself today: everything applied that the agent's queue didn't submit
+    (Support, "I applied", forms Claude in Chrome filled and you submitted)."""
     with db.conn() as c:
-        return c.execute("SELECT COUNT(*) FROM applications WHERE status='applied' AND mode='yourself' AND finished>=?", (_day_start(),)).fetchone()[0]
+        return c.execute(f"SELECT COUNT(*) FROM applications WHERE status='applied' AND NOT {_AGENT_IN} AND finished>=?", (_day_start(),)).fetchone()[0]
 
 
 # ---------------------------------------------------------------- what's waiting for you
@@ -696,7 +704,7 @@ def job_status(job_id: str, body: JobStatusIn):
     db.set_job(job_id, status=body.status)
     if body.status in ("applied", "skipped"):   # History reads the application row, not the job
         with db.conn() as c:
-            last = c.execute("SELECT id, status FROM applications WHERE job_id=? ORDER BY id DESC LIMIT 1", (job_id,)).fetchone()
+            last = c.execute("SELECT id, status, mode FROM applications WHERE job_id=? ORDER BY id DESC LIMIT 1", (job_id,)).fetchone()
             if body.status == "applied" and last and last["status"] == "applied":
                 pass                                  # already counted; keep its date
             elif body.status == "applied" and not (last and last["status"] == "ready"):
@@ -704,8 +712,10 @@ def job_status(job_id: str, body: JobStatusIn):
                 # dated row, counted apart from the agent's applications and its daily cap.
                 c.execute("INSERT INTO applications(job_id,started,finished,mode,status) VALUES(?,?,?,'yourself','applied')",
                           (job_id, db.now(), db.now()))
-            elif last:                                # the agent filled it and you pressed Submit, or skipped
-                c.execute("UPDATE applications SET status=?, finished=? WHERE id=?", (body.status, db.now(), last["id"]))
+            elif last:                                # it was filled for you and you pressed Submit, or skipped
+                # Filled outside the agent's queue (Claude in Chrome, ...): you applied, today.
+                mode = "yourself" if body.status == "applied" and last["mode"] not in AGENT_MODES else last["mode"]
+                c.execute("UPDATE applications SET status=?, finished=?, mode=? WHERE id=?", (body.status, db.now(), mode, last["id"]))
     return {"ok": True}
 
 
@@ -1041,6 +1051,52 @@ def support_prompt(job_id: str, question: str = ""):
     if not job:
         raise HTTPException(404)
     return {"text": support.prompt_for(job, question)}
+
+
+# ---------------------------------------------------------------- your Claude project's "do my top N jobs" (Claude in Chrome)
+# Called from the dashboard tab through window.coop (dashboard.html), so the chat spends its usage
+# only on what the extension's rules can't fill.
+class ChromeTopIn(BaseModel):
+    n: int = 10
+    scope: str = "other"      # "other": hiring systems Blended doesn't do; "all": the whole queue
+
+
+@app.post("/api/chrome/top", dependencies=[Depends(auth)])
+def chrome_top(body: ChromeTopIn):
+    from . import chrome_run
+    return {"jobs": chrome_run.top(max(1, min(body.n, 25)), scope=body.scope, note="Claude in Chrome (project chat)")}
+
+
+@app.get("/api/chrome/brief/{job_id}", dependencies=[Depends(auth)])
+def chrome_brief(job_id: str):
+    from . import chrome_run
+    try:
+        return chrome_run.chat_brief(job_id)
+    except KeyError:
+        raise HTTPException(404)
+
+
+class ChromeRecordIn(BaseModel):
+    job_id: str
+    status: str               # ready | needs_you | skipped
+    note: str = ""
+    asks: list[str] = []      # questions only you can answer (they show under "Needs you")
+
+
+@app.post("/api/chrome/record", dependencies=[Depends(auth)])
+def chrome_record(body: ChromeRecordIn):
+    from . import chrome_run
+    if body.status not in ("ready", "needs_you", "skipped"):
+        raise HTTPException(400, "status must be ready | needs_you | skipped")
+    if not db.get_job(body.job_id):
+        raise HTTPException(404)
+    return chrome_run.record(body.job_id, body.status, body.note, [q for q in body.asks if q.strip()])
+
+
+@app.post("/api/chrome/release", dependencies=[Depends(auth)])
+def chrome_release(body: IdsIn):
+    from . import chrome_run
+    return {"back_in_queue": chrome_run.release(body.ids)}
 
 
 @app.get("/resume/{variant}.pdf")

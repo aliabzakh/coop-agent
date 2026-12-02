@@ -1068,6 +1068,43 @@ def test_extension_id_survives_a_server_restart():
         server.EXT_ID_FILE = real
 
 
+def test_only_blended_counts_as_the_agent_and_project_chat_jobs_come_back_reserved():
+    """A form filled outside Blended (Claude in Chrome from your project) that you submit counts as you
+    applying today, not the agent; a Blended Workday form you submit stays the agent's. The project
+    chat's top N leaves out hiring systems Blended does by itself."""
+    import tempfile
+    from agent import server, chrome_run
+    from fastapi.testclient import TestClient
+    tmp = pathlib.Path(tempfile.mkdtemp())
+    real = (db.DATA, server.DATA, chrome_run.precheck)
+    db.DATA = server.DATA = tmp
+    chrome_run.precheck = lambda job, client=None: None
+    try:
+        with db.conn() as c:
+            for jid, url in (("cc", "https://acme.icims.com/jobs/1/job"), ("wd", "https://acme.wd5.myworkdayjobs.com/c/job/x_JR1"),
+                             ("gh", "https://job-boards.greenhouse.io/acme/jobs/7")):
+                c.execute("INSERT INTO jobs(id,company,title,url,ats,locations,terms,category,status,source,priority,posted,score,created,updated) "
+                          "VALUES(?,?,'Software Intern',?,?,'[\"Toronto, ON\"]','[\"Summer 2027\"]','SWE','queued','manual',0,?,50,1,1)",
+                          (jid, "Co " + jid, url, score_ats(url), db.now()))
+        api = TestClient(server.app)
+        h = {"x-agent-token": server.TOKEN}
+        got = api.post("/api/chrome/top", json={"n": 5}, headers=h).json()["jobs"]
+        assert [j["id"] for j in got] == ["cc"] and db.get_job("cc")["status"] == "claimed"
+        assert api.post("/api/chrome/release", json={"ids": ["cc"]}, headers=h).json()["back_in_queue"] == ["cc"]
+        assert api.post("/api/chrome/record", json={"job_id": "cc", "status": "ready", "note": "check"}, headers=h).json()["ok"]
+        assert api.post("/api/chrome/record", json={"job_id": "cc", "status": "applied"}, headers=h).status_code == 400
+        with db.conn() as c:
+            c.execute("INSERT INTO applications(job_id,started,finished,mode,status) VALUES('wd',?,?,'blended','ready')", (db.now(), db.now()))
+        server.job_status("cc", server.JobStatusIn(status="applied"))       # you pressed Submit on both
+        server.job_status("wd", server.JobStatusIn(status="applied"))
+        assert server._you_today() == 1 and server._counts()[0] == 1
+        with db.conn() as c:
+            assert c.execute("SELECT mode FROM applications WHERE job_id='cc'").fetchone()[0] == "yourself"
+            assert c.execute("SELECT mode FROM applications WHERE job_id='wd'").fetchone()[0] == "blended"
+    finally:
+        db.DATA, server.DATA, chrome_run.precheck = real
+
+
 if __name__ == "__main__":
     for name, fn in list(globals().items()):
         if name.startswith("test_"):

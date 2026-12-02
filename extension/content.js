@@ -1535,11 +1535,16 @@
       const r = await fillByRules(job, ctx);
       const plan = r.plan || [];
       const filled = plan.filter((x) => x.filled === true).length, failed = plan.filter((x) => x.filled === false).length;
-      const left = Object.values(REG).filter((f) => f.required && !fieldFilled(f)).length;
+      const open = Object.values(REG).filter((f) => f.required && !fieldFilled(f));
+      const left = open.length;
       const msg = `Filled ${filled} field${filled === 1 ? "" : "s"} from your profile` + (failed ? ` · ${failed} didn't take (red)` : "")
         + (left ? ` · ${left} required left for you (orange)` : "");
       overlay(msg);
-      return { ok: true, filled, failed, left, msg };
+      // What's still open, so Claude in Chrome fills only these instead of reading the whole page.
+      // (The résumé slot is left out: the upload that follows this fill takes it.)
+      const todo = open.filter((f) => !(f.type === "file" && /resume|résumé|\bcv\b/i.test(f.label)))
+        .map((f) => ({ label: f.label.slice(0, 200), type: f.type, ...(f.options?.length ? { options: f.options.slice(0, 15) } : {}) }));
+      return { ok: true, filled, failed, left, msg, todo };
     } catch (e) {
       overlay("Couldn't fill this page: " + String(e.message || e).slice(0, 120));
       return { ok: false, error: String(e.message || e) };

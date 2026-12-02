@@ -466,6 +466,17 @@ async function tailorJob(id,btn,on){const old=btn.textContent;btn.disabled=true;
 let ACT={};
 const isParked=id=>(ACT.parked||[]).some(p=>p.job_id===id);
 async function pollActivity(){try{ACT=await api("/api/activity")}catch(e){ACT={}}drawNow()}
+// For Claude in Chrome in your Claude project ("do my top 10 jobs"): one short call from this tab per
+// step, so the chat never reads this page. fill(url) runs the extension's rules-only fill and résumé
+// upload on the open tab at that address (any Mode) and says which required fields are still open.
+window.coop={
+  top:(n=10,scope="other")=>api("/api/chrome/top",{method:"POST",body:JSON.stringify({n,scope})}),
+  brief:id=>api("/api/chrome/brief/"+encodeURIComponent(id)),
+  fill:async url=>{if(!ACT.ext_id)await pollActivity();const r=await ext({type:"fill_tab",url});
+    return r&&Object.keys(r).length?r:{error:"the extension didn't answer: is it installed and paired? (reload this tab and try once more)"}},
+  record:(id,status,note="",asks=[])=>api("/api/chrome/record",{method:"POST",body:JSON.stringify({job_id:id,status,note,asks})}),
+  release:ids=>api("/api/chrome/release",{method:"POST",body:JSON.stringify({ids})}),
+};
 function drawNow(){
   const a=ACT;let t,cls="";
   if(!a.at)t="Extension hasn't checked in yet. Open its popup and press Start.";
@@ -516,7 +527,7 @@ function drawHistory(){
     const files=[r.has_resume?`<a href="/files/${esc(r.job_id)}/resume?t=${T}" target="_blank">résumé</a>`:"",r.has_cover?`<a href="/files/${esc(r.job_id)}/cover?t=${T}" target="_blank">cover letter</a>`:"",r.screenshot?`<a href="/shots/${esc(r.screenshot)}?t=${T}" target="_blank">screenshot</a>`:""].filter(Boolean).join(" · ");
     const sent=(r.answers||[]).filter(a=>a.a&&a.a!=="__RESUME__");
     return `<tr><td class="sel"><input type="checkbox" ${HSEL.has(r.job_id)?"checked":""} onclick="pick(HSEL,'${esc(r.job_id)}',this.checked)"></td><td class="mute" style="white-space:nowrap">${day(r.finished)}</td>
-      <td><a href="${esc(r.url)}" target="_blank">${esc(r.company)} · ${esc(r.title)}</a><div class="mute">${esc(r.ats||"")}${r.mode==="yourself"?" · applied yourself":r.mode?" · "+esc(r.mode)+" mode":""}${r.attempts>1?" · "+r.attempts+" attempts":""}</div></td>
+      <td><a href="${esc(r.url)}" target="_blank">${esc(r.company)} · ${esc(r.title)}</a><div class="mute">${esc(r.ats||"")}${r.status==="applied"&&!["blended","auto"].includes(r.mode)?" · applied yourself":r.mode?" · "+esc(r.mode)+" mode":""}${r.attempts>1?" · "+r.attempts+" attempts":""}</div></td>
       <td class="mute">${esc(r.type||"")}</td>
       <td class="mute">${esc((r.locations||[]).slice(0,2).join("; "))}</td>
       <td><span class="pill ${esc(st)}">${esc(st==="needs_you"?"needs you":st)}</span>${r.confirmed?` <span class="pill applied">email ✓</span>`:""}${r.notes?`<div class="mute">${esc(r.notes)}</div>`:""}
