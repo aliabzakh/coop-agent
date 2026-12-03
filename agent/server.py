@@ -603,7 +603,7 @@ def tabs_open():
 
 @app.get("/api/activity", dependencies=[Depends(auth)])
 def activity_out():
-    return {**ACTIVITY, "stale": db.now() - ACTIVITY.get("at", 0) > 90}
+    return {**ACTIVITY, "stale": db.now() - ACTIVITY.get("at", 0) > 90, "ext_version": _ext_version()}
 
 
 # ---------------------------------------------------------------- dashboard
@@ -940,7 +940,7 @@ def claude_prompt(body: AskIn):
 def support_sheet(variant: str = ""):
     from . import letters, support
     variant = variant if variant in tailor.VARIANTS else resume_variant()
-    support.project_context()     # keeps data/claude_project.md (your Claude project's instructions) current
+    support.project_context()     # keeps data/claude_project/ (your Claude project: instructions, profile, résumé) current
     lets = [{"job_id": l["job_id"], "company": l.get("company"), "title": l.get("title"), "status": l.get("status"), "updated": l.get("updated"),
              "has_pdf": (DATA / "resumes" / l["job_id"] / "cover" / "resume.pdf").exists()} for l in letters.all_letters()[:12]]
     return {"variant": variant, "default_variant": resume_variant(), "basics": support.basics(variant), "entries": support.entries(variant),

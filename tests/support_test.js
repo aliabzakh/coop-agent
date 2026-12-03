@@ -76,11 +76,12 @@ function page() {
   assert.ok(filled < 3, `stopped part-way (filled ${filled} of 3)`);
   assert.match(d.getElementById("__ca_status")?.textContent || "Stopped", /Stopped|Filled|Co-op/);
   console.log("ok: support — fills the easy fields by rules only (no Claude, no Next/Submit), uploads the 2031 résumé, Stop halts mid-fill; no Claude look when only your questions are left");
+  await accountTests();
   process.exit(0);
 })().catch((e) => { console.error(e); process.exit(1); });
 
 // Claude in Chrome from your project: the extension's account step on a tab, through the dashboard.
-(async () => {
+async function accountTests() {
   let { ask, log } = page();
   const none = await ask({ type: "account_step", job: { id: "j1", company: "Acme" }, ctx: {} });
   assert.ok(none.done && /no sign-in/.test(none.note), JSON.stringify(none));
@@ -100,5 +101,10 @@ function page() {
   assert.ok(r.needs_you && /not a known hiring system/.test(r.needs_you), JSON.stringify(r));
   assert.equal(w.document.getElementById("p1").value, "", "no password typed");
   assert.ok(sent.includes("account"));
-  console.log("ok: support — the account step runs for your project's Claude in Chrome (a page without one says so; a site it may not use is left to you)");
-})().catch((e) => { console.error(e); process.exit(1); });
+  // two calls at once (the dashboard asks again while the first is still waiting): one step runs, both get its answer
+  const peeks = sent.filter((t) => t === "account").length;
+  const [r1, r2] = await Promise.all([1, 2].map(() => new Promise((res) => listener({ type: "account_step", job: { id: "j2", company: "Acme" }, ctx: {} }, {}, res))));
+  assert.deepEqual(r1, r2);
+  assert.equal(sent.filter((t) => t === "account").length - peeks, 1, "one account step, not two");
+  console.log("ok: support — the account step runs for your project's Claude in Chrome (a page without one says so; a site it may not use is left to you; two calls at once run one step)");
+}

@@ -157,6 +157,26 @@ const settle = () => new Promise((r) => setTimeout(r, 30));
   const filled = await ext({ type: "fill_tab", url: "https://jobs.example.com/apply/42" });
   assert.ok(filled.ok && w.calls.some((c) => c[0] === "send" && c[1] === 1 && c[2] === "support_fill") && w.calls.some((c) => c[0] === "send" && c[1] === 1 && c[2] === "support_upload"), JSON.stringify(filled));
   assert.deepEqual(await ext({ type: "fill_tab", url: "https://elsewhere.example.com/x" }), { error: "no open tab at that address" });
-  console.log("ok: worker — filled tabs are closed and saved, Open refills in your window, passwords only to the agent's own tab, Stop stops the page, Blended look budgets, Workday submit mode, Support runs no queue");
+
+  // the dashboard's call notices the extension's files changed while the queue is off: it reloads first
+  let reloaded = 0;
+  w.run(`chrome.runtime.getManifest = () => ({ version: "0.6.0" })`);
+  w.run(`chrome.runtime.reload = () => { globalThis.__reloads = (globalThis.__reloads || 0) + 1; }`);
+  w.store.extLoaded = "old";
+  assert.deepEqual(await ext({ type: "ping", v: "new" }), { reloading: true });
+  await settle(); reloaded = w.run(`globalThis.__reloads || 0`);
+  assert.equal(reloaded, 1, "an old copy reloads itself");
+  w.store.extLoaded = "new";
+  assert.deepEqual(await ext({ type: "ping", v: "new" }), { ok: true, version: "0.6.0" });
+  assert.deepEqual(await ext({ type: "nope", v: "new" }), { unknown: "nope" }, "a step it doesn't know says so instead of answering nothing");
+  // the account step answers within its time limit, and a page that moves on is "moved", not an error
+  const JOBC = { id: "c1", company: "Acme", title: "Intern" };
+  w.run(`chrome.tabs.sendMessage = () => new Promise(() => {})`);
+  const slow = await ext({ type: "account_tab", url: "https://jobs.example.com/apply/42", job: JOBC, v: "new" });
+  assert.ok(slow.working && /call coop.account again/.test(slow.note), JSON.stringify(slow));
+  w.run(`chrome.tabs.sendMessage = async () => { throw new Error("The message port closed before a response was received.") }`);
+  assert.ok((await ext({ type: "account_tab", url: "https://jobs.example.com/apply/42", job: JOBC, v: "new" })).moved);
+  assert.ok(w.store.st.chatTabs[1].job.id === "c1", "the tab is one of the agent's own for its account messages");
+  console.log("ok: worker — filled tabs are closed and saved, Open refills in your window, passwords only to the agent's own tab, Stop stops the page, Blended look budgets, Workday submit mode, Support runs no queue; an out-of-date copy reloads on the dashboard's call; the account step never hangs");
   process.exit(0);
 })().catch((e) => { console.error(e); process.exit(1); });

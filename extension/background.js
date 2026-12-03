@@ -433,8 +433,29 @@ async function accountTabAt(url, job) {
   await setState({ chatTabs: chat });
   await inject(tab.id);
   const f = await bestFrame(tab.id);
-  const r = await chrome.tabs.sendMessage(tab.id, { type: "account_step", job, ctx }, { frameId: f.id }).catch((e) => ({ error: e.message }));
-  return r || { error: "no answer from the page" };
+  // The page keeps one step running per tab, so a second call while it's still going (waiting for the
+  // confirmation email can take a minute or two) joins it instead of starting another. Each call
+  // answers within 15 s, so Claude in Chrome's own call never times out waiting.
+  const step = chrome.tabs.sendMessage(tab.id, { type: "account_step", job, ctx }, { frameId: f.id })
+    .then((r) => r || { error: "no answer from the page" })
+    .catch((e) => (/port closed|receiving end|back\/forward|frame was removed/i.test(e.message)
+      ? { moved: true, note: "the page moved on: call it again if it still asks to sign in" } : { error: e.message }));
+  return (await Promise.race([step, sleep(15000).then(() => null)]))
+    || { working: true, note: "still signing in or waiting for the confirmation email: wait about 10 s and call coop.account again" };
+}
+
+// A change to the extension's files on disk (a fix, the nightly fixer) while the queue is off: the
+// queue's tick never runs then, so the dashboard's call is the one that notices. v is the version
+// the server reports now; extLoaded is the one this copy was loaded from.
+async function outdated(v) {
+  if (!v) return false;
+  const { extLoaded } = await chrome.storage.local.get({ extLoaded: "" });
+  if (!extLoaded) { await chrome.storage.local.set({ extLoaded: v }); return false; }
+  if (extLoaded === v) return false;
+  const st = await getState();
+  if (st.current || Object.values(st.parked).some((p) => p.reopen || p.resumeRequested)) return false;   // not mid-job
+  await chrome.storage.local.set({ extLoaded: "" });
+  return true;
 }
 
 // ------------------------------------------------------------------ Support mode
@@ -720,6 +741,10 @@ chrome.runtime.onMessage.addListener((msg, sender, reply) => {
 // The dashboard (http://127.0.0.1:8765) can bring a waiting tab to the front.
 chrome.runtime.onMessageExternal.addListener((msg, _sender, reply) => {
   (async () => {
+    if (await outdated(msg.v)) {        // reload to pick up the change; the dashboard asks again
+      reply({ reloading: true });
+      return setTimeout(() => chrome.runtime.reload(), 300);
+    }
     if (msg.type === "focus_job") return reply({ ok: await focusJob(msg.job_id) });
     if (msg.type === "resume_job") {
       const st = await getState();
@@ -740,7 +765,8 @@ chrome.runtime.onMessageExternal.addListener((msg, _sender, reply) => {
       return reply({ ok: !!entry });
     }
     if (msg.type === "show_window") { const w = await agentWindow(); if (w) await chrome.windows.update(w, { focused: true }); return reply({ ok: !!w }); }
-    reply({});
+    if (msg.type === "ping") return reply({ ok: true, version: chrome.runtime.getManifest().version });
+    reply({ unknown: msg.type });
   })();
   return true;
 });
@@ -751,7 +777,10 @@ chrome.alarms.onAlarm.addListener((a) => a.name === "tick" && tick());
 // banner back and are watched for your Submit again.
 chrome.runtime.onInstalled.addListener(async ({ reason }) => {
   syncSupport();
-  await chrome.storage.local.set({ extLoaded: "" });      // noted again on the next tick
+  // The version this copy was loaded from, so a later change on disk is noticed (by the queue's tick,
+  // or by the dashboard's next call while the queue is off).
+  const s = await api("/api/status", { tries: 1 }).catch(() => null);
+  await chrome.storage.local.set({ extLoaded: s?.ext_version || "" });
   if (reason !== "update") return;      // "update" also covers reloading the unpacked extension
   const st = await getState();
   for (const id of Object.keys(st.parked)) {

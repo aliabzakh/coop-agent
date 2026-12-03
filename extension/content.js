@@ -1565,12 +1565,17 @@
     if (msg.type === "support_fill") { supportFill(msg.job, msg.variant).then(reply); return true; }
     if (msg.type === "support_upload") { supportUpload(msg.job, msg.variant, msg.name).then(reply); return true; }
     if (msg.type === "account_step") {        // your project's Claude in Chrome, through the dashboard
-      const ctx = { ...(msg.ctx || {}), plan: [], tried: {} };
-      accountStep(msg.job, ctx).then((r) => reply(
-        r === null ? { done: true, note: accountPage() ? "a password box inside the form was filled; carry on with the form" : "no sign-in or account page here" }
-          : r === "moved" ? { moved: true, note: "the page moved on: call it again if it still asks to sign in" }
-            : { needs_you: r.needs_you || "needs you", wall: r.wall || "signin" }))
-        .catch((e) => reply({ error: String(e?.message || e).slice(0, 200) }));
+      // one step at a time on a page: a call that comes while one is running waits for that one
+      if (!window.__caAcctRun) {
+        const ctx = { ...(msg.ctx || {}), plan: [], tried: {} };
+        window.__caAcctRun = accountStep(msg.job, ctx).then((r) =>
+          r === null ? { done: true, note: accountPage() ? "a password box inside the form was filled; carry on with the form" : "no sign-in or account page here" }
+            : r === "moved" ? { moved: true, note: "the page moved on: call it again if it still asks to sign in" }
+              : { needs_you: r.needs_you || "needs you", wall: r.wall || "signin" })
+          .catch((e) => ({ error: String(e?.message || e).slice(0, 200) }))
+          .finally(() => { window.__caAcctRun = null; });
+      }
+      window.__caAcctRun.then(reply);
       return true;
     }
     if (msg.type === "run") {

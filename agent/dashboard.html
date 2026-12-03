@@ -479,10 +479,8 @@ async function pollActivity(){try{ACT=await api("/api/activity")}catch(e){ACT={}
 window.coop={
   top:(n=10,scope="other")=>api("/api/chrome/top",{method:"POST",body:JSON.stringify({n,scope})}),
   brief:id=>api("/api/chrome/brief/"+encodeURIComponent(id)),
-  fill:async url=>{if(!ACT.ext_id)await pollActivity();const r=await ext({type:"fill_tab",url});
-    return r&&Object.keys(r).length?r:{error:"the extension didn't answer: is it installed and paired? (reload this tab and try once more)"}},
-  account:async(url,id)=>{if(!ACT.ext_id)await pollActivity();const b=await api("/api/chrome/brief/"+encodeURIComponent(id));
-    const r=await ext({type:"account_tab",url,job:b.job});return r&&Object.keys(r).length?r:{error:"the extension didn't answer (reload this tab and try once more)"}},
+  fill:url=>extCall({type:"fill_tab",url}),
+  account:async(url,id)=>{const b=await api("/api/chrome/brief/"+encodeURIComponent(id));return extCall({type:"account_tab",url,job:b.job})},
   record:(id,status,note="",asks=[])=>api("/api/chrome/record",{method:"POST",body:JSON.stringify({job_id:id,status,note,asks})}),
   release:ids=>api("/api/chrome/release",{method:"POST",body:JSON.stringify({ids})}),
 };
@@ -499,6 +497,15 @@ function drawNow(){
   waitBtn.hidden=!n;waitBtn.textContent=`${n} open tab${n>1?"s":""} →`;
 }
 function ext(msg){return new Promise(r=>{try{if(!ACT.ext_id||!window.chrome||!chrome.runtime)return r({});chrome.runtime.sendMessage(ACT.ext_id,msg,res=>r(res||{}))}catch(e){r({})}})}
+// For coop.fill / coop.account: tells the extension which version is on disk now, so an old copy
+// reloads itself first (it answers {reloading}; we wait and ask once more). Never hangs: 40 s at most.
+async function extCall(msg){await pollActivity();
+  const go=()=>Promise.race([ext({...msg,v:ACT.ext_version||""}),new Promise(r=>setTimeout(()=>r({timeout:true}),40000))]);
+  let r=await go();
+  if(r.reloading){await new Promise(x=>setTimeout(x,4000));await pollActivity();r=await go()}
+  if(r.timeout)return{error:"the extension took too long to answer; call again"};
+  if(r.unknown||!Object.keys(r).length)return{error:"the Co-op extension in Chrome is an older copy that doesn't know this step. Stop and tell the user: press reload on Co-op Agent at chrome://extensions, then reload the dashboard tab"};
+  return r}
 async function openTab(id){const x=[...D.ready,...D.needs].find(j=>j.id===id);if(!x)return;
   const job={id:x.id,company:x.company,title:x.title,url:x.url,ats:x.ats,locations:x.locations||[]};
   const r=await ext({type:"open_job",job,url:x.resume_url||""});
