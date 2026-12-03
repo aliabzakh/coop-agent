@@ -44,8 +44,18 @@ def test_emails():
 def test_never_guesses_unknown_facts():
     step = plan_for("What year did you graduate from high school?", "text", None)
     assert step["action"] == "ask"
-    # no university GPA yet is a fact the profile does give (gpa: ""), said the way you've answered it before
-    assert plan_for("What is your current cumulative GPA?", "text", None)["value"] == "N/A - first-year student, no university GPA yet"
+    # the GPA is in the profile (3.85 on a 4.0 scale): as written, the range that holds it, Yes to a minimum
+    assert plan_for("What is your current cumulative GPA?", "text", None)["value"] == "3.85"
+    assert plan_for("What is your GPA?", "combobox", ["Below 3.0", "3.0 - 3.49", "3.5 - 4.0", "N/A"])["value"] == "3.5 - 4.0"
+    assert plan_for("Please indicate your cumulative grade point average to date.", "combobox",
+                    ["3.0 to 3.49 (80 to 89%; B)", "3.5 to 4.0 (90 to 100%; A)"])["value"].startswith("3.5 to 4.0")
+    assert plan_for("GPA", "combobox", ["3.0+", "3.5+", "3.8+"])["value"] == "3.8+"
+    assert plan_for("Do you have a minimum of a 3.0 GPA?", "combobox", ["Yes", "No"])["value"] == "Yes"
+    assert plan_for("Do you have a 3.95 GPA or higher?", "combobox", ["Yes", "No"])["value"] == "No"
+    assert plan_for("Masters GPA: Please convert your GPA to a 4.0 scale. Select \"Not Applicable\" if you do not have a Masters GPA",
+                    "combobox", ["3.5-4.0", "Not Applicable"])["value"] == "Not Applicable"
+    assert plan_for("Please provide your cumulative GPA on a 4.0 scale.", "text", None)["value"] == "3.85"
+    assert plan_for("What scale is your GPA on?", "combobox", ["4.0", "4.3", "100%"])["value"] == "4.0"
 
 
 def test_traps():
@@ -926,10 +936,10 @@ def test_support_submit_keeps_answers_and_marks_applied():
 
 def test_factual_pass_gets_choice_questions_and_parses_any_reply():
     """A pick worded "Describe your experience ..." goes to Claude's factual pass (it's not writing); a reply
-    with something after its JSON still parses; no GPA yet is "N/A"; no employer means no binding contract."""
+    with something after its JSON still parses; the GPA's range is picked; no employer means no binding contract."""
     from agent import answers
-    assert plan_for("What is your current GPA?", "combobox", ["3.5-4.0", "3.0-3.49", "N/A"])["value"] == "N/A"
-    assert plan_for("What is your current GPA?", "text", None)["value"].startswith("N/A - first-year")
+    assert plan_for("What is your current GPA?", "combobox", ["3.5-4.0", "3.0-3.49", "N/A"])["value"] == "3.5-4.0"
+    assert plan_for("What is your current GPA?", "text", None)["value"] == "3.85"
     assert plan_for("Are you bound by any contract that could restrict your ability to carry out the job?", "combobox")["value"] == "No"
     real = (llm.complete, llm.available, answers.claude_settings)
     sent = []

@@ -203,6 +203,35 @@ def rules(p):
             return next((o for o in opts if re.match(r"^(n ?a|not applicable|none|no gpa|i (do not|don.?t) have)", _n(o))), None)
         return "N/A - first-year student, no university GPA yet" if f["type"] in ("text", "textarea") else None
 
+    def gpa(f):
+        """Your GPA (profile education.gpa, on education.gpa_scale): as written, or the list's range that
+        holds it; "minimum of a 3.0 GPA?" -> Yes / No; a Master's / PhD GPA you don't have -> N/A."""
+        label, opts = f["label"], f.get("options") or []
+        if re.search(r"master|doctor|ph\.? ?d|\bmba\b|graduate (school )?gpa", label, re.I) and not re.search(r"undergrad|bachelor", label, re.I):
+            return no_gpa(f)
+        g = str(e.get("gpa") or "").strip()
+        if not g:
+            return no_gpa(f)
+        scale = str(e.get("gpa_scale") or "4.0")
+        if re.search(r"(gpa|grade point).{0,25}\bscale\b|\bscale\b.{0,25}(gpa|grade point)", label, re.I) and not re.search(r"\b(on|to|out of) a \d", label, re.I):
+            return choose(scale, opts) if opts else scale          # "What scale is your GPA on?"
+        v = float(g)
+        need = re.search(r"(minimum|at least|min\.?|above|over|greater than|higher than|exceed)\D{0,25}([0-4]\.\d{1,2})|([0-4]\.\d{1,2})\D{0,12}(or (higher|above|better|greater)|\+|minimum)", label, re.I)
+        if need and (not opts or choose("yes", opts)):
+            return choose(yn(v >= float(need.group(2) or need.group(3))), opts) if opts else yn(v >= float(need.group(2) or need.group(3)))
+        if not opts:
+            return g
+        def nums(o):
+            return [float(x) for x in re.findall(r"\d+(?:\.\d+)?", o) if float(x) <= 4.0]
+        for o in opts:                     # "3.5 - 4.0", "3.5 to 4.0 (90 to 100%; A)"
+            n = nums(o)
+            if len(n) >= 2 and min(n[:2]) <= v <= max(n[:2]):
+                return o
+        floors = [(nums(o)[0], o) for o in opts if len(nums(o)) == 1 and re.search(r"\+|above|higher|greater|over|or more", o, re.I) and v >= nums(o)[0]]
+        if floors:                         # "3.5+", "Above 3.5", "3.5 and higher": the highest one that holds it
+            return max(floors)[1]
+        return next((o for o in opts if nums(o) == [v]), None)    # "3.9"
+
     # profile.yaml -> experience_policy: resume_only. You've worked nowhere and done nothing that isn't on
     # your résumé, so "Have you worked for X?", "published a paper?", "other employers during the term?" are No.
     only = p.get("experience_policy") == "resume_only"
@@ -307,7 +336,7 @@ def rules(p):
          lambda f, j: choose(e["major"], f.get("options")) or choose("computer science", f.get("options")) or e["major"]),
         (L(r"(highest|level of) (level of )?(education|degree)|degree status|education level"), education_level),
         (L(r"degree"), lambda f, j: choose("bachelor", f.get("options")) or e["degree"] if f.get("options") else e["degree"]),
-        (L(r"\bgpa\b|grade point"), lambda f, j: e.get("gpa") or no_gpa(f)),
+        (L(r"\bgpa\b|grade point"), lambda f, j: gpa(f)),
         (L(r"\b18\b|age of majority|legal age"), lambda f, j: None if p.get("over_18") is None else yn(p["over_18"])),
         (L(r"relocat"), lambda f, j: yn(pref["willing_to_relocate"])),
         # "Can you work out of McLean, VA for the duration of the internship?"

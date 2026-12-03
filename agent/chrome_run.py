@@ -1,8 +1,11 @@
 """Helpers for the 3 am Claude in Chrome run, which fills the top jobs in your own Chrome and
 leaves them open for you to submit. It works from the same queue as the extension:
 
-  python -m agent top N              reserve the N best queued jobs (status "claimed") and print them
+  python -m agent top N [--other]    reserve the N best queued jobs (status "claimed") and print them
+                                     (--other: only hiring systems Blended doesn't do; for /apply)
   python -m agent brief JOB_ID       everything needed to fill that job's form, as JSON
+  python -m agent job JOB_ID         just the job: work authorization for it and its description
+  python -m agent release ID...      reserved jobs you didn't get to go back in the queue
   python -m agent record JOB_ID STATUS "note" [--ask "question"]...
                                      STATUS: ready | needs_you | skipped | applied
 """
@@ -259,7 +262,13 @@ def record(job_id, status, note="", asks=()):
 
 def main(cmd, argv):
     if cmd == "top":
-        print(json.dumps(top(int(argv[0]) if argv else 15), indent=1, ensure_ascii=False))
+        n = int(next((a for a in argv if a.isdigit()), 15))
+        note = "Claude Code /apply" if "--other" in argv or "--apply" in argv else "Claude in Chrome run"
+        print(json.dumps(top(n, scope="other" if "--other" in argv else "all", note=note), indent=1, ensure_ascii=False))
+    elif cmd == "job":
+        print(json.dumps(chat_brief(argv[0]), indent=1, ensure_ascii=False, default=str))
+    elif cmd == "release":
+        print(json.dumps({"released": release(argv)}))
     elif cmd == "precheck":
         n = int(next((a for a in argv if a.isdigit()), 40))
         print(json.dumps(precheck_queue(n, log=lambda *_: None, every_ats="--all" in argv), indent=1, ensure_ascii=False))
