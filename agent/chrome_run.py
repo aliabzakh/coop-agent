@@ -21,6 +21,12 @@ from .score import evaluate
 CLAIM_HOURS = 6     # a claim the run never recorded goes back to the queue after this
 
 
+# Postings that want something only you can make before they'll read the application
+YOUR_WORK = re.compile(r"(?:must|required?|please|need to|should)\W+(?:\w+\W+){0,8}?(?:submit|include|record|upload|share|attach)\W+(?:\w+\W+){0,4}?"
+                       r"(a (?:short |brief |\d+[- ]minute )?video|a (?:youtube|loom) (?:link|video)|a (?:take[- ]home|coding) (?:assignment|challenge|test)|a creative project)"
+                       r"|(?:applications|submissions) without (?:a |an )?(?:working |accessible )?(youtube link|video)", re.I)
+
+
 def apply_fit(job, t=None):
     """Is this a role you'd want, by its title (targets.yaml -> apply)? Returns a reason it isn't, or None."""
     a = (t or targets()).get("apply") or {}
@@ -124,6 +130,13 @@ def top(n=15, scope="all", note="Claude in Chrome run", strict=None, dry=False, 
                 if strict and not rep.get("read"):
                     if log:
                         log(f"  passed over (posting couldn't be read): {co} · {job['title']}")
+                    continue
+                work = strict and YOUR_WORK.search(rep.get("text") or "")
+                if work:            # a video or a take-home only you can make: not finishable in one go
+                    if log:
+                        log(f"  passed over (needs {(work.group(1) or 'a video').lower()} from you): {co} · {job['title']}")
+                    if not dry:
+                        db.set_job(job["id"], note=f"needs {(work.group(1) or 'a video').lower()} from you before applying")
                     continue
             per_company[co] = per_company.get(co, 0) + 1
             if not dry:
@@ -252,6 +265,7 @@ def precheck(job, client=None, report=None):
     if len(text) < 200:
         return None                     # a page built by scripts: nothing to judge by
     report["read"] = True
+    report["text"] = text[:30000]
     head0 = " ".join(_strip(m) for m in re.findall(r"(?is)<(?:title|h1)\b[^>]*>(.*?)</(?:title|h1)>", html)[:3])
     if re.search(r"\b(master'?s|m\.?s\.?c?|ph\.?\s?d|doctoral|mba)\b", head0, re.I) and not re.search(r"bachelor|undergrad", head0, re.I):
         return "Master's / PhD students only"

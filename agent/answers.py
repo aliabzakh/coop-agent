@@ -168,6 +168,12 @@ def rules(p):
 
     def education_level(f, job):
         opts = f.get("options")
+        # "the level of education you have COMPLETED": still studying, so high school
+        if e.get("currently_enrolled") and re.search(r"\b(completed|attained|obtained|achieved|earned|finished)\b", f["label"], re.I) \
+                and not re.search(r"pursu|currently|working (on|toward)|enrolled", f["label"], re.I):
+            if not opts:
+                return "High school diploma"
+            return choose("high school", opts) or choose("secondary", opts) or next((o for o in opts if re.search(r"high ?school|secondary", o, re.I)), None)
         if not opts:
             return e["degree"]
         for guess in ("bachelor", "undergraduate", "bs currently pursuing", "currently pursuing", "ba currently pursuing", "college"):
@@ -178,10 +184,22 @@ def rules(p):
 
     def citizenship(f, job):
         opts = f.get("options")
+        # "I am one of the following: (a) a citizen of the United States; (b) a lawful permanent resident ..." (export control)
+        if (not opts or (choose("yes", opts) and choose("no", opts))) and re.search(r"united states|\bu\.?s\.?a?\b|america", f["label"], re.I) \
+                and re.search(r"\b(are|am|is) (you|i)\b|i am one of", f["label"], re.I):
+            return choose("no", opts) if opts else "No"
         if not opts:
             return p["work_authorization"]["citizenship"]
         return choose("canad", opts) or next((o for o in opts if re.search(
             r"neither|none of|foreign|non-?u\.?s|not a u\.?s|other", o, re.I)), None)
+
+    def today_part(f):
+        import datetime
+        d = datetime.date.today()
+        part = re.search(r"(month|day|year)$", f["label"].strip(), re.I)
+        if part:
+            return {"month": f"{d.month:02d}", "day": f"{d.day:02d}", "year": str(d.year)}[part.group(1).lower()]
+        return d.isoformat() if f["type"] == "date" else d.strftime("%m/%d/%Y")
 
     def year_of_study(f, job):
         return choose("1st year", f.get("options")) or choose("first year", f.get("options")) or choose("freshman", f.get("options")) or "1st year (1A)"
@@ -328,6 +346,9 @@ def rules(p):
         # which must be answered from `authorized`, not from `needs_sponsorship`.
         (L(r"\b(requir|need)\w*\b.{0,60}(sponsor|visa)|sponsorship (now|in the future)|future.{0,30}sponsor|parrainage|commandite|besoin.{0,40}(visa|permis)"
            r"|(file|commence|submit)\b.{0,40}\b(petition|immigration (case|status|benefit))|employment.?based immigration"), sponsor),
+        # "Please specify the country you are legally eligible to work in?" (a name, not a yes/no)
+        (L(r"(which|what|specify|list|name) (the |all )?countr(y|ies)\b.{0,40}\b(eligible|authori[sz]ed|permitted|allowed|legally)|countr(y|ies) (you are|you're|in which you are) (legally )?(eligible|authori[sz]ed|permitted)"),
+         lambda f, j: (choose("canada", f.get("options")) if f.get("options") else p["work_authorization"]["citizenship"].replace("Canadian", "Canada"))),
         (L(r"authori[sz]ed to work|legally (eligible|permitted|able|allowed) to work|right to work|eligible to work|work eligib|(have|hold)\b.{0,20}\bwork authori[sz]ation|authori[sz]ation to work"
            r"|autoris\S* [àa] travailler|admissible\S* [àa] travailler|droit de travailler"), auth),
         (L(r"sponsor|visa|immigration (support|assistance)|work permit|work authori[sz]ation status"), sponsor),
@@ -337,6 +358,11 @@ def rules(p):
         (L(r"reasonable accommodation|accommodations? (during|for) (the|this) (hiring|interview|application)"),
          lambda f, j: "None needed" if f["type"] in ("text", "textarea") else (choose("no", f.get("options")) if f.get("options") else None)),
         # before the education rules: "...limits one or more of your major life activities, including ... learning"
+        # Self-identification forms with one tick box per answer: "I do not want to answer" (your profile declines)
+        (L(r"^(i )?(do not|don.?t) (want|wish) to (answer|disclose|self.?identify)|^decline to (answer|self.?identify|disclose)|^prefer not to (say|answer|disclose)|^i choose not to"),
+         lambda f, j: "Yes" if f["type"] == "checkbox" and not f.get("options") and "decline" in str(p["eeo"].get("disability", "")).lower() else None),
+        # the form's own "Date" (CC-305's Month / Day / Year): today
+        (L(r"^(today'?s |signature |signed )?date( (month|day|year))?$|^date signed"), lambda f, j: today_part(f)),
         (L(r"disabilit"), lambda f, j: p["eeo"]["disability"]),
         (L(r"(year|level) of study|academic (year|standing)|class standing|current (year|level)|year in school"), year_of_study),
         (L(r"high school diploma|\bged\b"), lambda f, j: "Yes"),            # in university, so yes
@@ -357,7 +383,8 @@ def rules(p):
         (L(r"discipline|\bmajor\b|field of study|program of study|area of study|concentration"),
          lambda f, j: choose(e["major"], f.get("options")) or choose("computer science", f.get("options")) or e["major"]),
         (L(r"(highest|level of) (level of )?(education|degree)|degree status|education level"), education_level),
-        (L(r"degree"), lambda f, j: choose("bachelor", f.get("options")) or e["degree"] if f.get("options") else e["degree"]),
+        (L(r"degree"), lambda f, j: (choose("bachelor", f.get("options")) or next((o for o in f["options"] if re.fullmatch(r"b\.?\s?(s|sc|a\.?sc|eng|e)\.?", o.strip(), re.I)), None))
+                                     if f.get("options") else e["degree"]),
         (L(r"\bgpa\b|grade point"), lambda f, j: gpa(f)),
         (L(r"\b18\b|age of majority|legal age"), lambda f, j: None if p.get("over_18") is None else yn(p["over_18"])),
         (L(r"relocat"), lambda f, j: yn(pref["willing_to_relocate"])),
@@ -417,7 +444,12 @@ def _finish(field, value, source):
     # offers matches as you type (Workday's school / source pickers): its options aren't known up front.
     if t in ("select", "radio", "combobox", "buttons", "checkbox", "listbox", "prompt"):
         if t == "checkbox" and not opts:          # a single tick box
-            return {"key": field["key"], "action": "check", "value": _n(value) in ("yes", "true", "1"), "source": source}
+            yes = _n(value) in ("yes", "true", "1")
+            # a box that says the opposite of the question ("Not interested in relocating"): tick it for a No
+            if _n(value) in ("yes", "no", "true", "false") and source == "profile" \
+                    and not re.search(r"(want|wish) to (answer|disclose|self)|decline|prefer not", field.get("label") or "", re.I) and re.search(r"^(not|no|never)\b|\b(not|no longer) (interested|willing|able|open)\b|\bi (do not|don.?t|am not|cannot|can.?t)\b|\bunable\b|\bunwilling\b", field.get("label") or "", re.I):
+                yes = not yes
+            return {"key": field["key"], "action": "check", "value": yes, "source": source}
         picked = choose(value, opts) if opts else value
         if picked is None and t not in ("combobox", "prompt"):
             return None

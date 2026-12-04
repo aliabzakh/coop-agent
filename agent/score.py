@@ -86,7 +86,9 @@ CITIZEN_ONLY = re.compile(
 # "We are unable to sponsor ... including STEM-OPT and H-1B", "must be authorized to work in the US without sponsorship"
 NO_SPONSOR = re.compile(r"(unable|not able|cannot|can ?not|do(es)? not|won.?t|will not)\s+(to\s+)?(offer|provide|support|sponsor)\w*[^.\n]{0,60}\b(sponsor\w*|visa|h-?1b|opt)\b"
                         r"|\bwithout (the need for )?(current or future )?(visa )?sponsorship\b|\bno (visa )?sponsorship\b|not eligible for (visa )?sponsorship"
-                        r"|\b(must|will) not (now or in the future )?require\b[^.\n]{0,60}\bsponsorship|\bj-?1\b[^.\n]{0,40}\bnot eligible", re.I)
+                        r"|\b(must|will) not (now or in the future )?require\b[^.\n]{0,60}\bsponsorship|\bj-?1\b[^.\n]{0,40}\bnot eligible"
+                        # "must be authorized to work for any employer in the U.S." / "Authorization to work in the U.S. (including CPT and OPT)"
+                        r"|authori[sz]ed to work for any employer in the (u\.?s|united states)|authori[sz]ation to work in the (u\.?s\.?|united states) \(including cpt", re.I)
 
 
 def _us_needs_sponsorship():
@@ -232,6 +234,8 @@ GRAD_WINDOW = re.compile(r"graduat\w*[^.\n]{0,60}?\b(20\d\d)\b[^.\n]{0,30}?\b(?:
 # "must be available January 2027 - April/May 2027": a Winter term, not May–Aug
 _MON = r"(jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*\.?"
 TERM_RANGE = re.compile(rf"\b{_MON}\s+(20\d\d)\s*(?:-|–|to|through|until)\s*{_MON}(?:\s*/\s*{_MON})?\s+(20\d\d)\b", re.I)
+# "Spring Program: January 25 - April 30, 2026": the same with days, the year only at the end (or not at all)
+TERM_RANGE_DAYS = re.compile(rf"\b{_MON}\s+\d{{1,2}}(?:st|nd|rd|th)?,?\s*(?:20\d\d)?\s*(?:-|–|to|through|until)\s*{_MON}\s+\d{{1,2}}(?:st|nd|rd|th)?\b(?:,?\s*(20\d\d))?", re.I)
 START_IN = re.compile(rf"\b(begin|start|commenc)\w*\b[^.\n]{{0,25}}?\b{_MON}\s+(20\d\d)\b", re.I)
 SUMMER_START = re.compile(r"\b(may|june|summer)\b\W{0,3}(20\d\d)?\s*(-|–|to|through|start)", re.I)
 
@@ -254,6 +258,10 @@ def _your_year():
         return None
 
 
+# "Must Be Able To Start Right Away" (CARIAD's contract "interns"): you're in school until your term
+START_NOW = re.compile(r"(must|need to|required to|should) be (able|available) to start (right away|immediately|asap|now)\b|\bimmediate start (is )?required", re.I)
+
+
 def page_blockers(text, job_countries, year=None):
     """Cheap eligibility check on the job page itself. Returns a reason or None."""
     if not text:
@@ -267,6 +275,9 @@ def page_blockers(text, job_countries, year=None):
     for m in TERM_RANGE.finditer(text):
         start = m.group(1).lower()[:3]
         if start in ("jan", "feb", "mar", "sep", "oct", "nov", "dec") and not SUMMER_START.search(text):
+            return f"the term is {m.group(0)} (yours is May–Aug 2027)"
+    for m in TERM_RANGE_DAYS.finditer(text):
+        if m.group(1).lower()[:3] in ("jan", "feb", "mar", "sep", "oct", "nov", "dec") and not SUMMER_START.search(text):
             return f"the term is {m.group(0)} (yours is May–Aug 2027)"
     grad = _your_grad_year()
     for m in GRAD_WINDOW.finditer(text) if grad else ():
@@ -288,6 +299,8 @@ def page_blockers(text, job_countries, year=None):
         return "Master's / PhD students only"
     if LONG_TERM.search(text) and not FOUR_MONTH.search(text):
         return "6+ month work term only (yours is 4 months)"
+    if START_NOW.search(text) and not SUMMER_START.search(text):
+        return "must start right away (yours is May–Aug 2027)"
     for m in START_IN.finditer(text):           # "This role will begin in January 2027" (Later)
         if m.group(2).lower()[:3] in ("jan", "feb", "mar", "sep", "oct", "nov", "dec") and not SUMMER_START.search(text):
             when = re.search(r"[A-Za-z]+\.?\s+20\d\d$", m.group(0)).group(0)

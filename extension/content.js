@@ -282,7 +282,15 @@
     wants = wants.map((w) => String(w ?? "").trim()).filter((w, i, all) => w && all.findIndex((x) => norm(x) === norm(w)) === i);
     const before = promptPills(el).length;
     const got = () => promptPills(el).length > before;
-    const match = (rows, want) => rows.find((o) => norm(text(o)) === norm(want)) || best(rows, want, text);
+    // "Job board" against "Job Board: Facebook", "Job Board: Indeed", ...: not the first of the family,
+    // its "Other" (or nothing, so the next answer is tried)
+    const match = (rows, want) => {
+      const exact = rows.find((o) => norm(text(o)) === norm(want));
+      if (exact) return exact;
+      const fam = rows.filter((o) => norm(text(o)).startsWith(norm(want)));
+      if (fam.length > 1) return fam.find((o) => /\b(other|general|online|internet)\b/i.test(text(o).replace(new RegExp("^" + want.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"), "i"), ""))) || null;
+      return best(rows, want, text);
+    };
     for (const want of wants.slice(0, 3)) {      // 1. search: the site looks it up across every category
       await openPrompt(el);
       const shown = promptRows().map(text).join("|");
@@ -1025,6 +1033,8 @@
       await save();
       return "moved";
     }
+    // An attempt the page cut short (it moved before saying anything) gets one more go
+    if (kind === "create" && a.creates === 1 && !a.last && !a.created && !a.retried) { a.retried = true; a.creates = 0; }
     if (kind === "create" ? a.creates >= 1 : a.signins >= 2) return wall(kind === "create" ? "couldn't create the account: " + (a.last || "the site didn't accept it") : "couldn't sign in with the saved password");
     const creds = await acct("get");
     if (creds.error || creds.blocked || !creds.password) return wall(`an account is needed here (${creds.blocked || creds.error || "no password"})`);

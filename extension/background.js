@@ -410,7 +410,11 @@ async function tabAt(url) {
   return tabs.find((t) => strip(t.url) === strip(url)) || tabs.find((t) => strip(t.url).startsWith(strip(url))) || null;
 }
 async function fillTabAt(url, jobId = "") {
-  const tab = await tabAt(url);
+  let tab = await tabAt(url);
+  if (!tab && jobId) {
+    const hit = Object.entries((await getState()).chatTabs || {}).find(([, x]) => x.job?.id === jobId);
+    if (hit) tab = await chrome.tabs.get(+hit[0]).catch(() => null);
+  }
   if (!tab) return { error: "no open tab at that address" };
   // the reserved job (its country, its answers), not a nameless page: from the call, or the account step
   jobId = jobId || (await getState()).chatTabs?.[tab.id]?.job?.id || "";
@@ -424,7 +428,11 @@ async function fillTabAt(url, jobId = "") {
 // a job Claude in Chrome reserved from your project. Claude never sees or types the password: the
 // tab becomes one of the agent's own for "account" messages, as the queue's tabs are.
 async function accountTabAt(url, job, tabId) {
-  const tab = tabId ? await chrome.tabs.get(tabId).catch(() => null) : await tabAt(url);
+  let tab = tabId ? await chrome.tabs.get(tabId).catch(() => null) : await tabAt(url);
+  if (!tab && job?.id) {      // the site moved the page (to its /login?redirect=...): the tab this job's step ran on
+    const hit = Object.entries((await getState()).chatTabs || {}).find(([, x]) => x.job?.id === job.id);
+    if (hit) tab = await chrome.tabs.get(+hit[0]).catch(() => null);
+  }
   if (!tab) return { error: "no open tab at that address" };
   if (!job?.id) return { error: "which job? pass the reserved job" };
   const st = await getState();
