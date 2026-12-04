@@ -193,9 +193,10 @@ def _job_at(url):
     u = (url or "").split("#")[0].split("?")[0].rstrip("/")
     if not u:
         return None
-    for tail in ("/apply/applyManually", "/apply", "/application"):
+    for tail in ("/apply/applyManually", "/apply/autofillWithResume", "/apply/useMyLastApplication", "/apply", "/application"):
         if u.endswith(tail):
             u = u[: -len(tail)]
+    u = re.sub(r"(myworkday(?:jobs|site)\.com)/[a-z]{2}-[A-Z]{2}/", r"\1/", u)   # Workday's /en-CA/ language prefix
     with db.conn() as c:
         r = c.execute("SELECT * FROM jobs WHERE url=? OR url=? OR resume_url LIKE ? ORDER BY updated DESC LIMIT 1", (u, u + "/", u + "%")).fetchone()
     return db.row(r)
@@ -434,6 +435,34 @@ def account(body: AccountIn):
 def accounts():
     from . import vault
     return {"accounts": vault.listing()}
+
+
+@app.get("/api/account_queue", dependencies=[Depends(auth)])
+def account_queue():
+    """Sites waiting on an account before /apply can take their jobs (the dashboard's Accounts to make)."""
+    from . import chrome_run
+    return {"sites": chrome_run.account_queue()}
+
+
+@app.post("/api/accounts/{host}/copy", dependencies=[Depends(auth)])
+def account_copy(host: str):
+    """Put the site's password on the Mac's clipboard (made now if there's none). It isn't sent back."""
+    from . import vault
+    try:
+        return {"copied": vault.copy_password(host)}
+    except RuntimeError as e:
+        return {"copied": False, "error": str(e)}
+
+
+@app.post("/api/accounts/{host}/{what}", dependencies=[Depends(auth)])
+def account_set(host: str, what: str):
+    """done: you made the account (or reset its password) with the copied password; skip: stop listing it."""
+    from . import vault
+    states = {"done": ("active", "made by you"), "skip": ("skipped", "skipped by you"), "retry": ("queued", "")}
+    if what not in states:
+        raise HTTPException(404, "done | skip | retry")
+    vault.mark(host, *states[what])
+    return {"ok": True}
 
 
 @app.delete("/api/accounts/{host}", dependencies=[Depends(auth)])

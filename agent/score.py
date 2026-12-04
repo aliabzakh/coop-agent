@@ -208,7 +208,7 @@ def language_blocker(text):
 
 # "an 8 or 12 month co-op starting January 2027": your term is 4 months, so the posting isn't open to you
 _LONG = r"(6|8|12|16|six|eight|twelve|sixteen)"
-LONG_TERM = re.compile(rf"\b{_LONG}(\s*(or|/|to|-)\s*{_LONG})?[- ]?(months?|mths?)\b[^.\n]{{0,40}}\b(term|co-?op|intern\w*|placement|work term|starting|start)"
+LONG_TERM = re.compile(rf"\b{_LONG}(\s*(or|/|to|-)\s*{_LONG})?[- ]?(months?|mths?)\b[^.\n]{{0,40}}\b(term|co-?op|intern\w*|placement|work term|starting|start|contract|position|program)"
                        rf"|\b(minimum|at least)( of)? {_LONG}[- ]?(months?|mths?)\b"
                        rf"|\b(term|co-?op|internship|placement|duration)\b[^.\n]{{0,25}}\b{_LONG}(\s*(or|/|to|-)\s*{_LONG})?[- ]?(months?|mths?)\b", re.I)
 FOUR_MONTH = re.compile(r"\b(4|four)[- ]?(months?|mths?)\b|\b4\s*(,|or|/)\s*8\b"
@@ -219,6 +219,10 @@ FOUR_MONTH = re.compile(r"\b(4|four)[- ]?(months?|mths?)\b|\b4\s*(,|or|/)\s*8\b"
 _ORD = {"sophomore": 2, "junior": 3, "senior": 4, "2": 2, "2nd": 2, "second": 2, "3": 3, "3rd": 3, "third": 3, "4": 4, "4th": 4, "fourth": 4, "final": 4}
 MIN_YEAR = re.compile(r"\b(2nd|second|3rd|third|4th|fourth|final|sophomore|junior|senior)(?:[- ]year)?\b[^.\n]{0,40}?\b(and (above|up|higher|beyond)|or (above|higher|later|beyond))"
                       r"|\b(minimum|at least|completed)\b[^.\n]{0,25}\b(2nd|second|3rd|third|4th|fourth)[- ]year\b", re.I)
+
+
+# "must be enrolled at a Quebec university", "students registered in a Québec institution": you study in Ontario
+PROVINCE_ONLY = re.compile(r"\b(?:enrolled|studying|registered|a student)\b[^.\n]{0,30}\b(?:at|in)\s+an?\s+(qu[ée]bec|british columbia|alberta|nova scotia|manitoba|saskatchewan)\b[^.\n]{0,15}\b(universit|college|c[ée]gep|institution|school|post-?secondary)", re.I)
 
 
 # "expected graduation between December 2027 and Summer 2028", "graduating in 2027 or 2028"
@@ -272,6 +276,9 @@ def page_blockers(text, job_countries, year=None):
     lang = language_blocker(text)
     if lang:
         return lang
+    m = PROVINCE_ONLY.search(text)
+    if m:
+        return f"only for students at a {m.group(1).title()} school"
     if "United States" in job_countries and CITIZEN_ONLY.search(text):
         return "requires US citizenship / US-person status"
     if set(job_countries) == {"United States"} and NO_SPONSOR.search(text) and _us_needs_sponsorship():

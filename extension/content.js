@@ -240,6 +240,12 @@
   const promptPills = (el) => [...new Set([...promptBox(el).querySelectorAll("[data-automation-id='selectedItem'], [data-automation-id='selectedItemList'] [role=option]")].map(text).filter(Boolean))];
   const promptList = () => [...document.querySelectorAll("[data-automation-id='activeListContainer']")].filter(visible).pop() || null;
   const promptRows = () => { const l = promptList(); return l ? [...l.querySelectorAll("[role=option]")] : []; };
+  // Tick boxes that share a name are one question's options ("Python", "Java", ...), unless each
+  // carries the same label: Workday names every "I currently work here" box alike, one per job.
+  const tickGroup = (el) => {
+    const same = [...rootOf(el).querySelectorAll(`input[type=checkbox][name="${CSS.escape(el.name)}"]`)];
+    return same.length > 1 && new Set(same.map((b) => cleanLabel(optionLabel(b)).toLowerCase())).size > 1;
+  };
   const isLeaf = (o) => !!o.querySelector("input[type=radio], input[type=checkbox]") || !o.querySelector("svg");   // categories carry a chevron
   function pressEnter(el) {
     for (const t of ["keydown", "keypress", "keyup"]) el.dispatchEvent(new KeyboardEvent(t, { key: "Enter", code: "Enter", keyCode: 13, which: 13, bubbles: true, cancelable: true }));
@@ -352,7 +358,7 @@
         || (el.tagName === "SELECT" && /^(month|day|year)\b/i.exec(text(el.options[0]))) || [])[1];
       if (part && !new RegExp(part, "i").test(label)) label = `${label} ${part[0].toUpperCase()}${part.slice(1).toLowerCase()}`.trim();
       const where = { hint: hintOf(el) || undefined, section: sectionOf(el) || undefined };
-      if (el.type === "radio" || (el.type === "checkbox" && el.name && rootOf(el).querySelectorAll(`input[type=checkbox][name="${CSS.escape(el.name)}"]`).length > 1)) {
+      if (el.type === "radio" || (el.type === "checkbox" && el.name && tickGroup(el))) {
         const gk = el.type + ":" + (el.name || label);
         if (!groups[gk]) {
           const c = containerOf(el.closest("fieldset") || el);
@@ -405,7 +411,9 @@
     // under "Work Experience": number the repeats, or the fourth would count the first one's tries.
     const seenIds = {};
     for (const f of fields) { const k = fieldBase(f); f.nth = seenIds[k] = (seenIds[k] ?? -1) + 1; REG[f.key] = f; }
-    return fields.filter((f) => f.label || f.type === "file").map(({ els, ...rest }) => rest);
+    // text boxes say what they hold: a saved Workday form lists its jobs in its own order
+    return fields.filter((f) => f.label || f.type === "file")
+      .map(({ els, ...rest }) => rest.type === "text" && els[0]?.value ? { ...rest, value: String(els[0].value).slice(0, 200) } : rest);
   }
 
   window.__caProbe = () => {
@@ -457,6 +465,8 @@
     el.dispatchEvent(new Event("input", { bubbles: true }));
     el.dispatchEvent(new Event("change", { bubbles: true }));
     el.dispatchEvent(new FocusEvent("blur", { bubbles: true }));
+    // React 17+ hears blur as "focusout": Workday keeps a typed value only once it sees that
+    el.dispatchEvent(new FocusEvent("focusout", { bubbles: true }));
   }
   // Word overlap only counts the words that say something ("University of Waterloo" is not
   // "Academy of Art University"), and must cover most of them; a year must match exactly.
@@ -975,7 +985,7 @@
     if (a.hadPw === undefined) { a.hadPw = !!info.state; }       // a password from an earlier visit: the account may already exist
     if (info.error || !info.allowed) return wall(`this site wants you to sign in or create an account (${info.reason || info.error})`);
     if (kind === "chooser") {
-      if (a.switches++ > 4) return wall("couldn't get past the sign-in choices");
+      if (a.switches++ > 7) return wall("couldn't get past the sign-in choices");
       realClick(clickables(document).find((b) => EMAIL_FIRST.test(btnText(b))));
       await save(); await sleep(1800);
       return "moved";
@@ -1002,7 +1012,7 @@
       const link = [...clickables(scope), ...clickables(near), ...clickables(document)].find((b) => rx.test(btnText(b)) && !SOCIAL.test(btnText(b)));
       const trySaved = !link && kind === "signin" && info.state === "new";     // made earlier (iCIMS makes it with the profile form): just sign in
       if (!trySaved) {
-        if (!link || a.switches++ > 4) return wall(want === "create" ? "sign-in page with no way to create an account" : "couldn't find the sign-in form");
+        if (!link || a.switches++ > 7) return wall(want === "create" ? "sign-in page with no way to create an account" : "couldn't find the sign-in form");
         status(want === "signin" ? "Going to the sign-in form" : "Going to Create Account");
         realClick(link);
         await save(); await sleep(1800);
@@ -1035,6 +1045,7 @@
       || scope.querySelector("button[type=submit], input[type=submit]");
     if (!btn) return wall("couldn't find the button to " + (kind === "create" ? "create the account" : "sign in"));
     if (kind === "create") a.creates++; else a.signins++;
+    a.switches = 0;                 // each real attempt gets its own way round the sign-in / create screens
     await save();
     const since = Math.floor(Date.now() / 1000) - 15;
     const verifyBefore = ACCT_VERIFY.test(pageText().slice(0, 3000));   // a page that already talked about verifying says nothing new
@@ -1047,8 +1058,17 @@
       if (kind === "create" && ACCT_EXISTS.test(msg)) { a.exists = true; a.last = "the email already has an account"; await save(); return "moved"; }   // try signing in next
       // Workday goes back to its sign-in form with "verify your account from the email we sent": the
       // password box is still there, so the notice counts wherever it shows.
+      // On a sign-in form, "verify your account first" is about an account made earlier: its email is older.
       if (ACCT_VERIFY.test(msg) || (i >= 1 && !verifyBefore && ACCT_VERIFY.test(pageText().slice(0, 3000)))
-        || (gone && formFields() < 3 && ACCT_VERIFY.test(pageText().slice(0, 3000)))) return verifyAccount(job, ctx, since);
+        || (gone && formFields() < 3 && ACCT_VERIFY.test(pageText().slice(0, 3000)))) return verifyAccount(job, ctx, kind === "signin" ? since - 3 * 86400 : since);
+      // Some Workday sites go straight back to a plain sign-in form after Create Account, saying
+      // nothing (Trane): the account was made and a "verify your candidate account" email is on its way.
+      if (kind === "create" && i >= 2 && !ACCT_BAD.test(msg) && accountPage() === "signin" && pwFields().length === 1) {
+        a.created = true;
+        await acct("mark", { state: "active", note: "created by the agent" });
+        await save();
+        return verifyAccount(job, ctx, since);
+      }
       if (kind === "signin" && !gone && i >= 1 && /verif|activat|confirm (your )?(e-?mail|account)/i.test(msg) && !a.reverified) {
         a.reverified = true;          // made earlier, never confirmed: the link is still in Gmail
         return verifyAccount(job, ctx, since - 3 * 86400);
@@ -1090,6 +1110,18 @@
         continue;
       }
       const r = await send({ type: "api", path: "/api/verify_link", method: "POST", body: { host: location.hostname, since, timeout: 20 } });
+      // Nothing in Gmail (or only an expired link): ask the site to send it again, once (Workday's
+      // "Resend Account Verification"), and look for that email from now on.
+      const resend = !r.link && !ctx.acct.resent && clickables(document).find((b) => /^resend (account )?(verification|activation|confirmation)( e-?mail| link)?$|^resend( the)? (e-?mail|link)$/i.test(btnText(b)));
+      if (resend) {
+        ctx.acct.resent = true;
+        await send({ type: "ctx", patch: { acct: ctx.acct } });
+        status("Asking the site to send the confirmation email again");
+        realClick(resend);
+        since = Math.floor(Date.now() / 1000) - 15;
+        await sleep(2500);
+        continue;
+      }
       if (r.link && /^https:\/\//i.test(r.link)) {
         ctx.acct.verified = true;
         await send({ type: "ctx", patch: { acct: ctx.acct } });
@@ -1099,6 +1131,7 @@
         return "moved";
       }
       if (!pwFields().length && formFields() >= 3) return "moved";       // the site let us in anyway
+      if (i >= 2 && accountPage() === "signin" && !ACCT_VERIFY.test(acctMessages())) return "moved";   // no email: sign in; a "verify first" there looks again
     }
     return { needs_you: "confirm your email: the site sent a link to your Gmail. Open it, then press Continue", wall: "signin" };
   }
@@ -1184,7 +1217,13 @@
     : !!((e.value && e.value.trim()) || e.files?.length || (isCombo(e) && comboValue(e)));
   // A file slot that already shows a file the site kept (most ATSs move it into their own list
   // and empty the input), so it's never uploaded twice.
-  const hasFile = (el) => !!el.files?.length || /[\w)-]\.(pdf|docx?)\b/i.test(text(containerOf(el)));
+  const hasFile = (el) => !!el.files?.length || /[\w)-]\.(pdf|docx?)\b/i.test(text(containerOf(el))) || uploadedNear(el);
+  // Workday lists what's uploaded beside its drop zone, outside the box's own container
+  const uploadedNear = (el) => {
+    for (let a = el.parentElement, n = 0; a && n < 6; a = a.parentElement, n++)
+      if (a.querySelector('[data-automation-id="delete-file"], [data-automation-id="file-upload-successful"]')) return true;
+    return false;
+  };
   // Workday and others empty the <input type=file> once the upload lands and show the file's name beside it instead.
   const shownFile = (el) => (text(containerOf(el)).match(/[^\s*:]*[\w)-]\.(pdf|docx?)\b/i)?.[0] || "").trim();
   const fieldFilled = (f) => f.type === "listbox" ? !BLANK_PICK.test(text(f.els[0]).trim())
@@ -1556,6 +1595,7 @@
     const files = Object.values(REG).filter((f) => f.type === "file");
     const slot = files.find((f) => /resume|résumé|\bcv\b/i.test(f.label)) || (files.length === 1 ? files[0] : null);
     if (!slot) return { ok: false, error: files.length ? "more than one upload box here: drag the file from the Support page instead" : "no upload box found on this page" };
+    if (hasFile(slot.els[0])) return { ok: true, already: true };      // a second fill doesn't add another copy
     const ok = await upload(slot.els[0], { ...job, variant }, "resume", name || "Resume.pdf");
     mark(slot, ok ? "#4fc27f" : "#ef6b5b");
     return ok ? { ok: true } : { ok: false, error: "the agent couldn't send the file (is `python -m agent serve` running?)" };

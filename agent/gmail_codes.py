@@ -69,7 +69,15 @@ def _raw(payload):
 def _messages(svc, query, since, raw=False):
     res = svc.users().messages().list(userId="me", q=query, maxResults=10).execute()
     for m in res.get("messages", []):
-        msg = svc.users().messages().get(userId="me", id=m["id"], format="full").execute()
+        msg = None
+        for attempt in range(3):          # Gmail answers 500 "backendError" now and then: one email mustn't end the poll
+            try:
+                msg = svc.users().messages().get(userId="me", id=m["id"], format="full").execute()
+                break
+            except Exception:
+                time.sleep(0.5 * (attempt + 1))
+        if not msg:
+            continue
         if int(msg["internalDate"]) // 1000 < since - 30:
             continue
         headers = {h["name"].lower(): h["value"] for h in msg["payload"].get("headers", [])}

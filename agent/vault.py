@@ -144,7 +144,7 @@ def credentials(url_or_host):
 def mark(url_or_host, state, note=""):
     """new -> active (signed in), exists (the site already has this email, with another password), failed."""
     host = host_of(url_or_host)
-    if state not in ("new", "active", "exists", "failed"):
+    if state not in ("new", "active", "exists", "failed", "queued", "skipped"):
         raise ValueError(state)
     with db.conn() as c:
         if not c.execute("SELECT 1 FROM accounts WHERE host=?", (host,)).fetchone():
@@ -164,3 +164,63 @@ def forget(url_or_host):
 def listing():
     with db.conn() as c:
         return [dict(r) for r in c.execute("SELECT host,email,state,note,created,updated FROM accounts ORDER BY updated DESC")]
+
+
+# ---------------------------------------------------------------- which jobs need an account first (for /apply)
+# Hiring systems where applying needs an account with a password (Oracle and SmartRecruiters only email
+# a code, Greenhouse / Lever / Ashby need nothing).
+PASSWORD_SITES = ("myworkdayjobs.com", "myworkdaysite.com", "icims.com", "eightfold.ai", "taleo.net", "successfactors.com",
+                  "successfactors.eu", "sapsf.com", "ultipro.com", "ukg.com", "ukg.net", "dayforcehcm.com", "brassring.com",
+                  "avature.net", "csod.com", "tal.net")
+# Where the extension's account step has been checked end to end (create, Gmail confirmation, sign in):
+# /apply lets it make the account during the run. Elsewhere the account is made first, from the account queue.
+AGENT_MAKES = ("myworkdayjobs.com", "myworkdaysite.com")
+
+
+def account_need(url):
+    """(need, host) for applying at this address:
+      none   - no account needed
+      active - the agent has a working account there
+      agent  - one is needed and the extension makes it itself during /apply (Workday)
+      queue  - one is needed and has to be made first (the account queue): a site where making it isn't
+               checked yet, or one where it went wrong (the email already has an account with another
+               password, or creating / signing in failed)"""
+    host = host_of(url)
+    if not _under(host, PASSWORD_SITES):
+        return "none", host
+    row = _row(host)
+    state = (row or {}).get("state")
+    if state in ("active", "ready"):
+        return "active", host
+    if state in ("exists", "failed", "skipped"):
+        return "queue", host
+    if _under(host, AGENT_MAKES) and allowed(host)[0]:
+        return ("agent" if state in (None, "new") else "queue"), host
+    return "queue", host
+
+
+def queue_add(url, note=""):
+    """Put a site in the account queue (it stays until the account works or you skip it)."""
+    host = host_of(url)
+    with db.conn() as c:
+        r = c.execute("SELECT state FROM accounts WHERE host=?", (host,)).fetchone()
+        if not r:
+            c.execute("INSERT INTO accounts(host,email,state,note,created,updated) VALUES(?,?,?,?,?,?)",
+                      (host, profile()["contact"]["email"], "queued", note[:300], db.now(), db.now()))
+        elif note:
+            c.execute("UPDATE accounts SET note=?, updated=? WHERE host=?", (note[:300], db.now(), host))
+
+
+def copy_password(url_or_host):
+    """Put this site's password on the macOS clipboard (making one if there isn't one yet), for you to
+    create the account or reset its password with. It's never printed or sent anywhere."""
+    host = host_of(url_or_host)
+    pw = keychain_get(host)
+    if not pw:
+        pw = new_password()
+        keychain_set(host, pw)
+        with db.conn() as c:
+            c.execute("INSERT INTO accounts(host,email,state,note,created,updated) VALUES(?,?,'queued','',?,?) "
+                      "ON CONFLICT(host) DO UPDATE SET updated=excluded.updated", (host, profile()["contact"]["email"], db.now(), db.now()))
+    r = subprocess.run(["pbcopy"], input=pw, text=True, timeout=10)
+    return r.returncode == 0

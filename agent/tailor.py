@@ -92,9 +92,14 @@ def _parse_skills(content):
 
 def plain(tex):
     t = re.sub(r"\\(textbf|textit|href\{[^}]*\})\{([^}]*)\}", r"\2", tex)
+    # spacing commands and escaped symbols as plain text ("$\\sim$1\\,hr" -> "~1 hr", "\\%" -> "%"): forms
+    # like Workday refuse a backslash
+    t = t.replace("\\,", " ").replace("\\ ", " ").replace("~", " ")
     t = re.sub(r"\$\\sim\$", "~", t)
+    t = re.sub(r"\\([%&#$_])", r"\1", t)
+    t = t.replace("---", "—").replace("--", "–")
     t = re.sub(r"\\[a-zA-Z]+(\[[^\]]*\])?|[{}$]", " ", t)
-    return re.sub(r"\s+", " ", t).strip()
+    return re.sub(r"\s+([).,;:])", r"\1", re.sub(r"\s+", " ", t)).strip()
 
 
 # ---------------------------------------------------------------- rendering

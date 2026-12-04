@@ -258,6 +258,7 @@ def run(log=print):
         INSERT = ("INSERT OR IGNORE INTO jobs(id,company,title,url,ats,locations,terms,category,posted,source,"
                   "score,reasons,jd,status,created,updated) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)")
         pending = []
+        pending_ids = []
 
         def flush():   # short write transactions only: never hold the DB lock across network fetches
             if pending:
@@ -291,6 +292,8 @@ def run(log=print):
                             reasons.append("approve first: outside your work-authorized countries")
                         else:
                             status = ("queued" if t.get("auto_queue", True) else "new") if keep else "filtered"
+                        if keep:
+                            pending_ids.append((job["id"],))
                         pending.append(
                             (job["id"], job["company"], job["title"], job["url"], ats_of(job["url"]),
                              json.dumps(job["locations"]), json.dumps(job["terms"]), job["category"],
@@ -308,5 +311,17 @@ def run(log=print):
                 log(f"  {name}: {n_added} new, {n_kept} passed your filters")
         resolve_eightfold(log, client)
         resolve_greenhouse(log, client)
+    # Read each new posting's own page now, so ones you can't apply to (Master's / PhD only, 8–16 month terms,
+    # upper years, another graduation year, another term, no US sponsorship, closed) never reach the queue,
+    # the dashboard or the Support page.
+    new_ids = [r[0] for r in pending_ids]
+    if new_ids:
+        from .chrome_run import check_pages
+        with db.conn() as c:
+            rows = [db.row(r) for r in c.execute(
+                f"SELECT * FROM jobs WHERE status IN ('queued','new') AND id IN ({','.join('?' * len(new_ids))})", new_ids)]
+        out = check_pages(rows, log=lambda *_: None)
+        queued -= len(out)
+        log(f"  job pages: {len(rows)} read, {len(out)} not open to you")
     log(f"scrape: {added} new postings, {queued} passed your filters")
     return added, queued

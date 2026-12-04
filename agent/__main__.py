@@ -65,7 +65,7 @@ def main():
             print(harvest.record(job or {"company": "manual", "locations": []}, harvest.from_text(sys.argv[3])))
         else:
             harvest.run(int(sys.argv[2]) if len(sys.argv) > 2 else 150)
-    elif cmd in ("top", "brief", "job", "release", "record", "precheck"):
+    elif cmd in ("top", "brief", "job", "release", "record", "precheck", "accounts", "check"):
         from . import chrome_run
         chrome_run.main(cmd, sys.argv[2:])
     elif cmd == "failures":

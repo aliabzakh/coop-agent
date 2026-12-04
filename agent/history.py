@@ -103,6 +103,43 @@ def assign_entries(fields):
     return out
 
 
+def realign(fields, entries, p=None):
+    """A saved form opened again lists its blocks in its own order (Workday sorts them by date), and
+    the filler leaves filled boxes alone. So a block that already names a company or school keeps
+    that entry, and the empty blocks take the entries not on the page yet, in order."""
+    out = dict(entries)
+    for kind, rows, key, rx in (("work", experience(p), "company", r"compan|employer|organi[sz]ation"),
+                                ("edu", education(p), "school", r"school|universit|college|institution")):
+        blocks = sorted({n for k, n in entries.values() if k == kind})
+        if not blocks:
+            continue
+        taken = {}
+        for f in fields:
+            e = entries.get(f.get("key"))
+            v = (f.get("value") or "").strip().lower() if isinstance(f.get("value"), str) else ""
+            if not e or e[0] != kind or not v or e[1] in taken or not re.search(rx, f.get("label") or "", re.I):
+                continue
+            for i, r in enumerate(rows):
+                name = (r.get(key) or "").strip().lower()
+                if name and (name == v or name in v or v in name) and i + 1 not in taken.values():
+                    taken[e[1]] = i + 1
+                    break
+        free = [i + 1 for i in range(len(rows)) if i + 1 not in taken.values()]
+        spare = len(rows) + 1
+        where = {}
+        for b in blocks:
+            if b in taken:
+                where[b] = taken[b]
+            elif free:
+                where[b] = free.pop(0)
+            else:
+                where[b], spare = spare, spare + 1     # more blocks than entries: nothing for it
+        for k, (kd, n) in entries.items():
+            if kd == kind:
+                out[k] = (kd, where[n])
+    return out
+
+
 # ---------------------------------------------------------------- what part does it want?
 def _date_part(f):
     """('start'|'end', 'month'|'year'|'day'|None) for a date field, else None."""

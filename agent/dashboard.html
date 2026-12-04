@@ -274,6 +274,12 @@ select.outc{width:auto;max-width:200px;padding:3px 6px;font-size:12.5px;margin-t
     <div class="card wrap" id="sjobs"></div></div>
 </section>
 <section id="tab-accounts" hidden>
+  <div class="section"><div class="section-head"><h2>Accounts to make <span class="count" id="aqcount"></span></h2>
+    <div class="sub">Sites where good jobs are waiting behind an account the agent can't make by itself (or where making it went wrong).
+      Once an account works, <b>/apply</b> takes those jobs. <b>Make it</b> opens a job there in your window and lets the extension create the account
+      (finish it on that tab if the site asks for something only you can do). Or make it yourself: <b>Copy password</b> puts the site's password on your clipboard
+      (the same one the agent signs in with, never shown), create the account or reset its password with it, then press <b>Done</b>.</div></div></div>
+  <div class="card wrap" id="acctQueue" style="margin-bottom:16px"></div>
   <div class="section"><div class="section-head"><h2>Accounts on hiring sites <span class="count" id="acount"></span></h2>
     <div class="sub">Sites where the agent made an account to apply, with your application email. Each has its own generated password, kept in your Mac's Keychain
       (open <b>Keychain Access</b> and search for <b>coop-agent</b> to see or copy one). Passwords are never shown here, never stored in the agent's database, and never sent to Claude.</div></div></div>
@@ -479,7 +485,7 @@ async function pollActivity(){try{ACT=await api("/api/activity")}catch(e){ACT={}
 window.coop={
   top:(n=10,scope="other")=>api("/api/chrome/top",{method:"POST",body:JSON.stringify({n,scope})}),
   brief:id=>api("/api/chrome/brief/"+encodeURIComponent(id)),
-  fill:url=>extCall({type:"fill_tab",url}),
+  fill:(url,id)=>extCall({type:"fill_tab",url,job_id:id||""}),
   account:async(url,id)=>{const b=await api("/api/chrome/brief/"+encodeURIComponent(id));return extCall({type:"account_tab",url,job:b.job})},
   record:(id,status,note="",asks=[])=>api("/api/chrome/record",{method:"POST",body:JSON.stringify({job_id:id,status,note,asks})}),
   release:ids=>api("/api/chrome/release",{method:"POST",body:JSON.stringify({ids})}),
@@ -723,7 +729,27 @@ bsearch.oninput=drawBank;
 
 // ---------------------------------------------------------------- Accounts
 const ASTATE={new:["being set up","needs_you"],active:["working","applied"],exists:["yours: the agent doesn't know its password","needs_you"],failed:["sign-in failed","failed"]};
-async function loadAccounts(){const A=(await api("/api/accounts")).accounts;acount.textContent=A.length?`${A.length}`:"";
+async function loadAccountQueue(){const Q=(await api("/api/account_queue")).sites;aqcount.textContent=Q.length?`${Q.length}`:"";
+  acctQueue.innerHTML=Q.length?`<table><tr><th>Site</th><th>Jobs waiting</th><th>What to do</th><th></th></tr>`+Q.map(s=>{const h=esc(s.host),j=s.jobs[0];
+    const what=s.state==="exists"||s.state==="failed"?"Your email already has an account here with another password: reset it to the copied one (Forgot password), then Done."
+      :s.state==="new"?"An account was started here but never confirmed: Make it again, or sign in / reset with the copied password, then Done.":"Make the account.";
+    return `<tr><td><a href="https://${h}" target="_blank">${h}</a>${s.note?`<div class="mute">${esc(s.note).slice(0,140)}</div>`:""}</td>
+      <td>${s.jobs.map(x=>`<div><a href="${esc(x.url)}" target="_blank">${esc(x.company)} · ${esc(x.title)}</a></div>`).join("")}</td>
+      <td class="mute">${what}</td>
+      <td style="text-align:right;white-space:nowrap"><button onclick="makeAccount('${h}','${esc(j.id)}','${esc(j.url)}')">Make it</button>
+        <button class="ghost" onclick="copyPw('${h}')">Copy password</button>
+        <button class="ghost" onclick="acctDone('${h}','done')">Done</button>
+        <button class="ghost" onclick="acctDone('${h}','skip')" title="Stop listing this site; its jobs stay for you on the Support page">Skip</button></td></tr>`}).join("")+"</table>"
+    :`<div class="empty">No site is waiting on an account. Workday accounts are made during /apply; other sites land here when a good job needs one.</div>`}
+async function copyPw(host){const r=await api(`/api/accounts/${encodeURIComponent(host)}/copy`,{method:"POST"});
+  toast(r.copied?`The password for ${host} is on your clipboard. Paste it into the site's password box, then press Done here.`:"Couldn't copy it: "+(r.error||"unknown"),8000)}
+async function acctDone(host,what){await api(`/api/accounts/${encodeURIComponent(host)}/${what}`,{method:"POST"});
+  toast(what==="done"?`${host}: marked as working. /apply takes its jobs now.`:`${host}: skipped.`);loadAccounts()}
+async function makeAccount(host,id,url){const r=await ext({type:"account_make",url,job_id:id});
+  if(r.ok)toast(`Making the account on ${host} in your window. If the site asks for something only you can do, do it on that tab; it's marked working once you're signed in.`,9000);
+  else{window.open(url,"_blank");toast("The extension didn't answer, so the job opened in a tab: press Apply, create the account with Copy password, then Done.",9000)}
+  setTimeout(loadAccounts,60000)}
+async function loadAccounts(){loadAccountQueue();const A=(await api("/api/accounts")).accounts.filter(a=>!["queued","skipped"].includes(a.state));acount.textContent=A.length?`${A.length}`:"";
   acctTable.innerHTML=A.length?`<table><tr><th>Site</th><th>Email</th><th>Status</th><th>Made</th><th></th></tr>`+A.map(a=>{const[t,c]=ASTATE[a.state]||[a.state,""];
     return `<tr><td><a href="https://${esc(a.host)}" target="_blank">${esc(a.host)}</a></td><td class="mute">${esc(a.email)}</td>
       <td><span class="pill ${c}">${esc(t)}</span>${a.note?`<div class="mute">${esc(a.note)}</div>`:""}</td><td class="mute">${day(a.created)}</td>

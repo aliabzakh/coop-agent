@@ -5,6 +5,7 @@ The model may only use your profile and résumé. Factual questions it can't ans
 come back as "ask", and required ones land in the dashboard's "Needs you" list.
 """
 import json
+import calendar
 import re
 
 import yaml
@@ -102,6 +103,17 @@ def rules(p):
             return "Canadian citizen; no sponsorship needed in Canada."
         return yn(a["needs_sponsorship"])
 
+    def education_status(f, job):
+        opts = f.get("options") or []
+        if not opts:
+            return f"Currently pursuing a {e['degree']}" if e.get("currently_enrolled") else None
+        if e.get("currently_enrolled"):
+            for want in (r"pursuing.{0,12}bachelor", r"bachelor", r"undergrad", r"(currently )?(enrolled|student|pursuing)"):
+                hit = next((o for o in opts if re.search(want, o, re.I) and not re.search(r"not (currently )?enrolled|graduated|completed", o, re.I)), None)
+                if hit:
+                    return hit
+        return None
+
     def grad_window(label):
         """'graduate between May 2026 and December 2029?' / 'by June 2030' -> does your graduation fall in it?"""
         mons = "jan feb mar apr may jun jul aug sep oct nov dec".split()
@@ -126,6 +138,14 @@ def rules(p):
             return f"{e['graduation_year']}-04-30"
         if re.search(r"high school", f["label"], re.I):
             return None                                   # not in the profile: ask
+        # one box of a split date (Workday's Month / Day / Year spin boxes): just that part, as digits
+        part = re.search(r"date(?:Section)?(Month|Day|Year)\b", f.get("hint") or "", re.I) \
+            or re.search(r"\b(Month|Day|Year)$", f["label"].strip(), re.I)
+        if part and f["type"] == "text" and not f.get("options"):
+            mons = "jan feb mar apr may jun jul aug sep oct nov dec".split()
+            m = mons.index(str(e["graduation_month"])[:3].lower()) + 1
+            y = int(e["graduation_year"])
+            return {"month": f"{m:02d}", "day": f"{calendar.monthrange(y, m)[1]:02d}", "year": str(y)}[part.group(1).lower()]
         opts = f.get("options")
         if opts:   # "April 2030", then US-style "Spring 2030", then a range or bare year containing it
             y = str(e["graduation_year"])
@@ -320,6 +340,8 @@ def rules(p):
         (L(r"disabilit"), lambda f, j: p["eeo"]["disability"]),
         (L(r"(year|level) of study|academic (year|standing)|class standing|current (year|level)|year in school"), year_of_study),
         (L(r"high school diploma|\bged\b"), lambda f, j: "Yes"),            # in university, so yes
+        # "What is your current education status?" -> "Pursuing Bachelor's degree"
+        (L(r"(education(al)?|student|enrol(l)?ment|academic) status"), education_status),
         (L(r"^(?!(what|which)\b).*(currently (enrolled|a student|attending|pursuing))|are you a (current )?student|enrolled in an? (accredited )?(undergraduate|bachelor|degree)"),
          lambda f, j: yn(e["currently_enrolled"])),
         (L(r"(?<!under)graduat|completion date|degree (end|completion)|expected (end|finish)"
@@ -463,7 +485,7 @@ def build_plan(fields, job, page_text="", variant=None, use_llm=None, support=Fa
     plan, todo = [], []
     for f in fields:
         f["label"] = (f.get("label") or f.get("name") or "").strip()
-    entries = history.assign_entries(fields)       # fields inside a "Work Experience 2" / "Education 1" block
+    entries = history.realign(fields, history.assign_entries(fields), p)   # fields inside a "Work Experience 2" / "Education 1" block
     for f in fields:
         label = f["label"]
         step = None

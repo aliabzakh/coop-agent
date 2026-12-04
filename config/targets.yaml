@@ -111,6 +111,17 @@ blended_ats: ["greenhouse", "lever", "ashby", "workday"]
 # "Blended + Workday submit", which submits Workday too.
 auto_submit_ats: ["greenhouse", "lever", "ashby"]
 
+# /apply in Claude Code: which jobs it takes. Only jobs it can finish: a role below, a posting whose
+# text was read and checked, and no account wall it can't get past by itself (those sites go to the
+# account queue: `python -m agent accounts`, or Accounts on the dashboard). Jobs left out here stay in
+# the queue for Blended and the Support page.
+apply:
+  # the title must name one of these...
+  title_require: "software|developer|programm|engineer|machine learning|\\bml\\b|\\bai\\b|artificial intelligence|deep learning|computer vision|vision|perception|robot|autonom|embedded|firmware|\\bllm|genai|generative|data (science|scientist|engineer|platform)|backend|back-end|full[- ]?stack|frontend|front-end|devops|infrastructure|platform|automation|systems"
+  # ...and none of these (weak fits for your résumé)
+  title_avoid: "analyst|business|marketing|sales|finance|financial|accounting|audit|video|\\bgis\\b|mechanical|electrical|electronics|\\bpcb\\b|civil|chemical|process engineer|manufacturing engineer|hardware applications|supply chain|cyber ?security|security engineer|\\bqa\\b|quality|\\btest(ing)? engineer|technician|curriculum|research scientist|\\bit\\b|help ?desk|risk|actuar|biolog|clinical|pharma|dmpk|sustainab|environmental|geo|survey|construction|estimat|field engineer|solutions engineer|sales engineer|customer|support engineer|product manag|product design|ux|ui designer|recruit|legal|\\bhr\\b"
+  avoid_ats: ["bamboohr"]   # ticks a checkbox CAPTCHA on Submit: only you can
+
 # When Claude is called. Filling is done by rules; Claude writes cover letters, and looks at a page
 # only to put on record what the rules couldn't do (for the nightly fixer), trying a fix in the
 # same call. Every look is saved in data/agent.db -> issues, even if you then finish the form yourself.

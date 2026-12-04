@@ -409,11 +409,13 @@ async function tabAt(url) {
   const tabs = await chrome.tabs.query({});
   return tabs.find((t) => strip(t.url) === strip(url)) || tabs.find((t) => strip(t.url).startsWith(strip(url))) || null;
 }
-async function fillTabAt(url) {
+async function fillTabAt(url, jobId = "") {
   const tab = await tabAt(url);
   if (!tab) return { error: "no open tab at that address" };
-  const fill = await supportOnTab(tab, "support_fill");
-  const upload = await supportOnTab(tab, "support_upload");
+  // the reserved job (its country, its answers), not a nameless page: from the call, or the account step
+  jobId = jobId || (await getState()).chatTabs?.[tab.id]?.job?.id || "";
+  const fill = await supportOnTab(tab, "support_fill", "", jobId);
+  const upload = await supportOnTab(tab, "support_upload", "", jobId);
   return { ok: !fill?.error, fill, upload };
 }
 
@@ -421,8 +423,8 @@ async function fillTabAt(url) {
 // and keeps in your Keychain, then the email code or link from Gmail) on the tab at this address, for
 // a job Claude in Chrome reserved from your project. Claude never sees or types the password: the
 // tab becomes one of the agent's own for "account" messages, as the queue's tabs are.
-async function accountTabAt(url, job) {
-  const tab = await tabAt(url);
+async function accountTabAt(url, job, tabId) {
+  const tab = tabId ? await chrome.tabs.get(tabId).catch(() => null) : await tabAt(url);
   if (!tab) return { error: "no open tab at that address" };
   if (!job?.id) return { error: "which job? pass the reserved job" };
   const st = await getState();
@@ -438,10 +440,35 @@ async function accountTabAt(url, job) {
   // answers within 15 s, so Claude in Chrome's own call never times out waiting.
   const step = chrome.tabs.sendMessage(tab.id, { type: "account_step", job, ctx }, { frameId: f.id })
     .then((r) => r || { error: "no answer from the page" })
-    .catch((e) => (/port closed|receiving end|back\/forward|frame was removed/i.test(e.message)
+    .catch((e) => (/port closed|channel closed|receiving end|back\/forward|frame was removed/i.test(e.message)
       ? { moved: true, note: "the page moved on: call it again if it still asks to sign in" } : { error: e.message }));
   return (await Promise.race([step, sleep(15000).then(() => null)]))
     || { working: true, note: "still signing in or waiting for the confirmation email: wait about 10 s and call coop.account again" };
+}
+
+// "Make it" in the dashboard's Accounts to make: open a job on that site in your window and let the account
+// step create the account (or sign in), up to 5 minutes. If the page is still the posting, press Apply on it
+// yourself and the step takes over; anything only you can do (a CAPTCHA), do on that tab.
+async function accountMake(url, jobId) {
+  const b = await api(`/api/chrome/brief/${encodeURIComponent(jobId)}`).catch(() => null);
+  const job = b?.job;
+  if (!job) return { ok: false, error: "unknown job" };
+  const host = new URL(url || job.url).hostname;
+  const tab = await chrome.tabs.create({ url: applyUrl({ ...job, url: url || job.url }), active: true });
+  (async () => {
+    const until = Date.now() + 5 * 60e3;
+    await sleep(5000);
+    while (Date.now() < until) {
+      const cur = await chrome.tabs.get(tab.id).catch(() => null);
+      if (!cur) return;
+      const r = await accountTabAt(cur.url, job, tab.id);
+      if (r.needs_you) { notify("Account needs you", `${host}: ${r.needs_you}`); return; }
+      const peek = await api("/api/account", { method: "POST", body: { host, action: "peek" }, tries: 1 }).catch(() => ({}));
+      if (peek.state === "active" && r.done) { notify("Account ready", `${host}: signed in. /apply can take its jobs now.`); return; }
+      await sleep(r.working ? 8000 : 4000);
+    }
+  })();
+  return { ok: true };
 }
 
 // A change to the extension's files on disk (a fix, the nightly fixer) while the queue is off: the
@@ -485,10 +512,10 @@ async function supportInfo() {        // your Claude project, the default résum
 }
 
 // Fill (or upload the résumé) on one of your own tabs: rules only, nothing queued, no Claude.
-async function supportOnTab(tab, type, variant = "") {
+async function supportOnTab(tab, type, variant = "", jobId = "") {
   await inject(tab.id);
   const s = await supportInfo();
-  const id = "m-" + Math.abs([...tab.url].reduce((h, ch) => (h * 31 + ch.charCodeAt(0)) | 0, 7)).toString(36);
+  const id = jobId || "m-" + Math.abs([...tab.url].reduce((h, ch) => (h * 31 + ch.charCodeAt(0)) | 0, 7)).toString(36);
   const job = { id, company: new URL(tab.url).hostname, title: tab.title, url: tab.url, ats: "manual" };
   const f = await bestFrame(tab.id);
   const r = await chrome.tabs.sendMessage(tab.id, { type, job, variant: variant || s.variant || "regular", name: s.upload_name }, { frameId: f.id }).catch((e) => ({ error: e.message }));
@@ -754,8 +781,9 @@ chrome.runtime.onMessageExternal.addListener((msg, _sender, reply) => {
     if (msg.type === "ww_import") return reply(await importWaterlooWorks());
     if (msg.type === "start") return reply({ ok: true, running: !!(await startAll()).running });
     if (msg.type === "stop") return reply({ ok: true, running: !!(await stopAll()).running });
-    if (msg.type === "fill_tab") return reply(await fillTabAt(msg.url || ""));
+    if (msg.type === "fill_tab") return reply(await fillTabAt(msg.url || "", msg.job_id || ""));
     if (msg.type === "account_tab") return reply(await accountTabAt(msg.url || "", msg.job));
+    if (msg.type === "account_make") return reply(await accountMake(msg.url || "", msg.job_id));
     if (msg.type === "open_job") return reply({ ok: await reopenJob(msg.job, msg.url || "") });
     if (msg.type === "open_link") return reply({ ok: await openInJobsWindow(msg.url).catch(() => false) });
     if (msg.type === "close_job") {     // you deleted the job in the dashboard: close its waiting tab too
