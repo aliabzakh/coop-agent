@@ -987,7 +987,11 @@
     let kind = accountPage();
     // a page still drawing itself (Workday's spinner after Apply) has neither a form nor a sign-in yet
     for (let i = 0; !kind && i < 10 && formFields() < 3; i++) { await sleep(800); kind = accountPage(); }
-    if (!kind) return null;
+    if (!kind) {
+      // Past the wall: the sign-in worked, so a later visit (the site timed out) starts its count afresh
+      if (ctx.acct && ctx.acct.signins) { ctx.acct.signins = 0; ctx.acct.switches = 0; await send({ type: "ctx", patch: { acct: ctx.acct } }); }
+      return null;
+    }
     const a = ctx.acct = ctx.acct || { creates: 0, signins: 0, switches: 0 };
     const save = () => send({ type: "ctx", patch: { acct: ctx.acct } });
     const wall = (why) => ({ needs_you: why, wall: "signin", account: true });

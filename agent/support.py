@@ -169,7 +169,7 @@ the job's title, link and posting text, and one or more questions copied from th
   countries: not authorized, would need sponsorship.
 - Relocation, on-site, hybrid, remote: all Yes. Over 18: Yes. Security clearance, US citizenship,
   non-compete, relatives at the company, previously employed there: No.
-- Salary: "{salary}". A required number: ask me.
+- Salary: "{salary}". A required number: {salary_num}
 - How did you hear about us: "{heard}" unless the chat says otherwise.
 - Pronouns: he/him. Demographics (gender, race, veteran, disability, LGBTQ+): decline to answer
   unless I say otherwise.
@@ -222,7 +222,10 @@ def project_context():
                                 grad=f"{ed['graduation_month']} {ed['graduation_year']}", gpa=ed.get("gpa") or "none yet",
                                 gpa_scale=ed.get("gpa_scale") or "4.0", term_next=wt.get("next_term", ""), duration=wt.get("duration", ""),
                                 term_dates=f"{wt.get('start_date', '')} - {wt.get('end_date', '')}",
-                                salary=pref.get("salary_expectation", ""), heard=pref.get("how_did_you_hear", ""))
+                                salary=pref.get("salary_expectation", ""),
+                                salary_num=(f"${pref['salary_hourly']} {pref.get('salary_currency', '')}/hour; a yearly figure is that x 2080 (${round(float(pref['salary_hourly']) * 2080):,}); a bracket: the one that holds it."
+                                            if pref.get("salary_hourly") else "ask me."),
+                                heard=pref.get("how_did_you_hear", ""))
     out = DATA / "claude_project"
     out.mkdir(exist_ok=True)
     (out / "instructions.md").write_text(text)

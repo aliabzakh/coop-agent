@@ -193,6 +193,52 @@ def rules(p):
         return choose("canad", opts) or next((o for o in opts if re.search(
             r"neither|none of|foreign|non-?u\.?s|not a u\.?s|other", o, re.I)), None)
 
+    def veteran(f, job):
+        """'not a protected veteran' in the profile means not a veteran at all (no military service):
+        never the option 'Identify as a veteran, just not a protected veteran'."""
+        v = p["eeo"]["veteran"]
+        opts = f.get("options") or []
+        if opts and re.search(r"\bnot\b", v, re.I):
+            plain = [o for o in opts if re.search(r"\b(not|n.t) a veteran|\bno(t)? (military|veteran)|^no$", o, re.I)]
+            if plain:
+                return plain[0]
+            return next((o for o in opts if re.search(r"not a protected veteran", o, re.I) and not re.search(r"identify as a veteran|\bam a veteran", o, re.I)), None)
+        return v
+
+    def salary(f, job):
+        """Your hourly figure (profile: preferences.salary_hourly): as is for an hourly rate, x 2080 for a
+        yearly salary or a bracket of yearly figures; the phrase when the form takes words and no number."""
+        hourly = pref.get("salary_hourly")
+        opts = [o for o in (f.get("options") or []) if re.search(r"\d", o)]
+        label = f["label"]
+        if not hourly:
+            return pref["salary_expectation"] if f["type"] in ("text", "textarea") else None
+        yearly = round(float(hourly) * 2080)
+        if opts:
+            def nums(o):
+                return [float(x.replace(",", "")) * (1000 if k.lower() == "k" else 1) for x, k in re.findall(r"(\d[\d,]*(?:\.\d+)?)\s*(k?)", o, re.I)]
+            want = hourly if max(max(nums(o) or [0]) for o in opts) < 500 else yearly
+            for o in opts:
+                n = nums(o)
+                if not n:
+                    continue
+                if re.search(r"under|less than|below|up to", o, re.I) and want < n[0]:
+                    return o
+                if re.search(r"more than|over|above|\+", o, re.I) and want >= n[0]:
+                    return o
+                if len(n) >= 2 and n[0] <= want <= n[1]:
+                    return o
+            return None
+        if f["type"] not in ("text", "textarea"):
+            return None
+        if re.search(r"incentive|bonus|equity|commission", label, re.I):
+            return pref["salary_expectation"] if f["type"] == "textarea" else None
+        if re.search(r"annual|yearly|per year|a year|base salary", label, re.I) and not re.search(r"hour", label, re.I):
+            return str(yearly)
+        if re.search(r"hour|rate|wage", label, re.I) or f["type"] == "text":
+            return str(int(hourly)) if float(hourly).is_integer() else str(hourly)
+        return f"${hourly} {pref.get('salary_currency', '')}/hour (about ${yearly:,} a year)".replace("  ", " ")
+
     def today_part(f):
         import datetime
         d = datetime.date.today()
@@ -290,6 +336,9 @@ def rules(p):
         # "Have you previously been employed with Intermountain Health?", "...know if you have worked for Tencent"
         (L(r"^(?=.*\b(have|had|did|are|were|if) you\b)(?!^\W*if (yes|so)\b).*(\b(employed|been an? (employee|intern|contractor|co-?op))\b.{0,12}\b(for|at|by|with)\b"
            r"|\b(worked|interned)\b.{0,6}\b(for|at|by)\b(?! (least|most)\b))"), none_of_it),
+        # "Please list all the relevant professional Licenses / Certifications you possess": none beyond the résumé
+        (L(r"^(please )?(list|enter|provide|specify)\b.{0,40}\b(licen[cs]es?|certifications?)\b"),
+         lambda f, j: "None" if only and f["type"] in ("text", "textarea") else None),
         # "Have you submitted a research paper about ML to a conference?", "Are you currently conducting research related to...?"
         (L(r"\b(submitted|published|authored|co-?authored)\b.{0,40}\b(paper|publication|journal|conference|article)s?\b"
            r"|\b(currently|presently) (conducting|doing|engaged in|involved in) research\b"), none_of_it),
@@ -414,7 +463,7 @@ def rules(p):
         # "What type of opportunity are you looking for?" -> the internship / co-op option
         (L(r"(type|kind)s? of (opportunit|role|position|employment|job)|employment type|position type"),
          lambda f, j: (choose("internship", f.get("options")) or choose("intern", f.get("options")) or choose("co-op", f.get("options"))) if f.get("options") else None),
-        (L(r"salary|compensation|pay expectation|desired (pay|rate)"), lambda f, j: pref["salary_expectation"] if f["type"] in ("text", "textarea") else None),
+        (L(r"salary|compensation|pay expectation|desired (pay|rate)|expected (pay|rate|wage)|hourly rate"), salary),
         (L(r"more than one language|bilingual|multilingual"),
          lambda f, j: yn(sum("fluent" in x.lower() for x in p.get("spoken_languages", [])) > 1)),
         (L(r"(spoken )?languages? (do you )?speak|spoken languages"), lambda f, j: ", ".join(p.get("spoken_languages", []))),
@@ -425,7 +474,7 @@ def rules(p):
         (L(r"hispanic|latin"), lambda f, j: p["eeo"]["hispanic_latino"]),
         (L(r"race|ethnic"), lambda f, j: p["eeo"]["race_ethnicity"]),
         (L(r"served in the (military|armed forces)|military service"), lambda f, j: "No" if "not" in p["eeo"]["veteran"].lower() else None),
-        (L(r"veteran|military"), lambda f, j: p["eeo"]["veteran"]),
+        (L(r"veteran|military"), veteran),
         (L(r"transgender|sexual orientation|lgbt"), lambda f, j: p["eeo"]["lgbtq"]),
     ]
 
