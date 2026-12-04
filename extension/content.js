@@ -984,7 +984,9 @@
   const acct = (action, extra = {}) => send({ type: "account", action, ...extra });
 
   async function accountStep(job, ctx) {
-    const kind = accountPage();
+    let kind = accountPage();
+    // a page still drawing itself (Workday's spinner after Apply) has neither a form nor a sign-in yet
+    for (let i = 0; !kind && i < 10 && formFields() < 3; i++) { await sleep(800); kind = accountPage(); }
     if (!kind) return null;
     const a = ctx.acct = ctx.acct || { creates: 0, signins: 0, switches: 0 };
     const save = () => send({ type: "ctx", patch: { acct: ctx.acct } });
