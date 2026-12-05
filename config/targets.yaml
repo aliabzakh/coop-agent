@@ -159,8 +159,9 @@ accounts:
 # agent moves on to the next job. (How often Claude may look at a page is claude.looks above.)
 navigator:
   park_limit: 50     # pause the queue when this many jobs are waiting for you
-  keep_tabs: false   # false = a filled form's tab is closed and saved; "Open" in the dashboard brings it
-                     # back, filled again, in your window. true = keep every waiting tab open in the agent's window.
+  keep_tabs: false   # false = a Ready form's tab is closed and saved; "Open" in the dashboard brings it back,
+                     # filled again, in your window. true = keep those open too. Jobs Blended couldn't finish
+                     # (Stuck) always keep their tab, in the waiting window's "Stuck" tab group.
 
 # Where postings come from. true/false switches each one. When two sources list the
 # same job, the one higher up wins (Simplify has the best tags, so it goes first).

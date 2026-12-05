@@ -59,6 +59,23 @@ const settle = () => new Promise((r) => setTimeout(r, 30));
   await settle();
   assert.ok(!w.calls.some((c) => c[0] === "remove") && w.store.st.parked[1].kind === "ready");
 
+  // a job Blended couldn't finish keeps its tab, filed in the "Stuck" group, even without keep_tabs
+  w = worker();
+  const grouped = [];
+  w.run("chrome").tabGroups.update = async (id, o) => { grouped.push(o.title); };
+  await w.run(`setState({ running: true, current: { job: ${JSON.stringify(JOB)}, tabId: 1, started: 1, phase: "running", ctx: { history: [] } } })`);
+  await w.run(`park("needs_you", "2 question(s) waiting", [], "")`);
+  await settle();
+  assert.ok(!w.calls.some((c) => c[0] === "remove"), "the Stuck tab is kept");
+  assert.equal(w.store.st.parked[1].kind, "needs_you");
+  assert.deepEqual(grouped, ["Stuck"]);
+  // ...and when the job comes back (essays saved, or Retry) it carries on in that tab, not a fresh one
+  await w.run(`openJob(${JSON.stringify(JOB)}, { looks: {} })`);
+  assert.ok(!w.calls.some((c) => c[0] === "create"), "no fresh tab");
+  assert.equal(w.store.st.current.tabId, 1);
+  assert.ok(w.calls.some((c) => c[0] === "send" && c[1] === 1 && c[2] === "run"), "the agent carries on in the kept tab");
+  assert.deepEqual(Object.keys(w.store.st.parked), []);
+
   // "Open" in the dashboard: a tab in your window, in front, that the agent fills again
   w = worker();
   assert.equal(await w.run(`reopenJob(${JSON.stringify(JOB)}, "https://acme.wd5.myworkdayjobs.com/c/job/x/apply/applyManually")`), true);

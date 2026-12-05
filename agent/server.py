@@ -81,7 +81,8 @@ def essay_note(essays, ticks, note=""):
 
 def _waiting_you(by_status):
     """Jobs that hold the queue (navigator.park_limit): ready ones, and Stuck ones that need you at the
-    page. A job waiting only for its essays doesn't: its tab is closed and the essays are written apart."""
+    page. A job waiting only for its essays doesn't: the essays are written apart, and its tab waits in
+    the "Stuck" tab group until they're saved."""
     open_q = _open_by_job()
     with db.conn() as c:
         essay_only = sum(1 for r in c.execute("SELECT id, note FROM jobs WHERE status='needs_you'")

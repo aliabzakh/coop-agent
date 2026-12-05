@@ -156,7 +156,7 @@ select.outc{width:auto;max-width:200px;padding:3px 6px;font-size:12.5px;margin-t
 
   <div class="section" id="needsSec">
     <div class="section-head"><h2>Stuck <span class="count" id="ncount"></span></h2>
-      <div class="sub">Jobs the agent couldn't finish. Do what's needed in the tab, then Continue (it carries on from there), or finish them yourself. "Needs essay" jobs wait only for their written answers; they don't hold up the queue.</div></div>
+      <div class="sub">Jobs the agent couldn't finish. Their tabs wait in the "Stuck" tab group of the agent's waiting window, form as it was left: do what's needed there, then Continue (it carries on from there), or finish them yourself. "Needs essay" jobs wait only for their written answers; they don't hold up the queue.</div></div>
     <div class="cards" id="needs"></div>
   </div>
 
@@ -418,7 +418,7 @@ async function loadToday(){
       <div><div class="co">${jobLink(x)}</div><div class="ti">${esc(x.title)}</div></div>
       <div class="why" title="${esc(x.note)}">${esc(x.note||"")}</div>
       ${(x.essays||[]).length?essayBlock(x):""}
-      <div class="row"><button class="primary" onclick="openTab('${esc(x.id)}')" title="Opens the form in your window and fills it up to where it stopped">Open</button>${isParked(x.id)?`<button onclick="resumeJob('${esc(x.id)}')" title="You've done what it needed: the agent carries on from the page as it is, keeping what you filled">Continue</button>`:inBlended(x)?`<button onclick="setS('${x.id}','queued')" title="Let the agent try again in the background">Retry</button>`:""}<button onclick="setS('${x.id}','applied')">I applied</button><button onclick="askJob('${esc(x.id)}')" title="Copies this job and every question its form is waiting on, and opens your Claude project">Ask in Claude ↗</button><button class="claude" onclick="draftLetter('${esc(x.id)}',this)">Cover letter</button><span class="spacer"></span><button class="ghost" onclick="setS('${x.id}','skipped')">Skip</button><button class="ghost" onclick="blockCo('${esc(x.company)}')" title="Never apply to this company">Block</button><button class="ghost" onclick="delJobs(['${esc(x.id)}'])" title="Delete this job and everything about it">Delete</button></div></div>`).join("");
+      <div class="row"><button class="primary" onclick="openTab('${esc(x.id)}')" title="Brings up its tab from the Stuck tab group (or, if it was closed, opens the form again and fills it up to where it stopped)">Open</button>${isParked(x.id)?`<button onclick="resumeJob('${esc(x.id)}')" title="You've done what it needed: the agent carries on from the page as it is, keeping what you filled">Continue</button>`:inBlended(x)?`<button onclick="setS('${x.id}','queued')" title="Let the agent try again in the background">Retry</button>`:""}<button onclick="setS('${x.id}','applied')">I applied</button><button onclick="askJob('${esc(x.id)}')" title="Copies this job and every question its form is waiting on, and opens your Claude project">Ask in Claude ↗</button><button class="claude" onclick="draftLetter('${esc(x.id)}',this)">Cover letter</button><span class="spacer"></span><button class="ghost" onclick="setS('${x.id}','skipped')">Skip</button><button class="ghost" onclick="blockCo('${esc(x.company)}')" title="Never apply to this company">Block</button><button class="ghost" onclick="delJobs(['${esc(x.id)}'])" title="Delete this job and everything about it">Delete</button></div></div>`).join("");
   drawQueue();
 }
 // One job table for Today's queue and Support's list: same columns, scores, filters and order.

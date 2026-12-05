@@ -1,6 +1,6 @@
 // Service worker: picks the next job, opens it in the agent's own window, relays
 // messages between the page and the local server, and moves jobs that wait for you
-// into a second window ("Ready to submit" / "Needs you" tab groups) while it moves on.
+// into a second window ("Ready to submit" / "Stuck" tab groups) while it moves on.
 // Two windows, so the agent never switches tabs under you while you review a form:
 //   - the working window: a pinned status page + the job it's on now. Opens behind yours.
 //   - the waiting window: forms ready for you. Only comes forward when you ask.
@@ -20,7 +20,7 @@ const EMPTY = { running: false, current: null, nextAt: 0, windowId: null, review
 const getState = async () => ({ ...EMPTY, ...(await chrome.storage.local.get({ st: EMPTY })).st });
 const setState = async (patch) => { const st = { ...(await getState()), ...patch }; await chrome.storage.local.set({ st }); return st; };
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
-const GROUPS = { ready: { title: "Ready to submit", color: "green" }, needs_you: { title: "Needs you", color: "orange" } };
+const GROUPS = { ready: { title: "Ready to submit", color: "green" }, needs_you: { title: "Stuck", color: "orange" } };
 
 // Retries when the local server is briefly unreachable (restarting, busy), which used to drop a
 // job half-filled with "agent error: Failed to fetch".
@@ -117,7 +117,9 @@ async function tick() {
   if (s.waterlooworks === "daily" && Date.now() - ((await cfg()).wwLast || 0) > 20 * 3600e3) importWaterlooWorks().catch(() => {});
   const hold = await holdOff(s);        // not while you're at the keyboard, or outside your hours, if you asked for that
   if (hold) return activity(hold);
-  const open = Object.keys(st.parked).length;
+  // Stuck tabs are always kept, but they count through the server's waiting_you (which leaves out jobs
+  // waiting only for essays), as before; open tabs count on their own only with keep_tabs.
+  const open = Object.values(st.parked).filter((p) => s.keep_tabs || p.kind === "ready").length;
   // waiting_you: Ready jobs and Stuck ones that need you at the page (one waiting only for its essays doesn't count)
   const waiting = s.keep_tabs ? open : Math.max(open, s.waiting_you ?? ((s.jobs?.ready || 0) + (s.jobs?.needs_you || 0)));
   if (waiting >= (s.park_limit || 10)) return activity(`Paused: ${waiting} jobs are waiting for you (see the dashboard)`);
@@ -219,7 +221,13 @@ async function agentWindow() {
 async function openJob(job, s) {
   const c = await cfg();
   const st = await getState();
-  for (const [tabId, p] of Object.entries(st.parked)) {   // retrying a job that was waiting: drop its old tab
+  // A job whose tab was kept (Stuck: you saved its essays, or pressed Retry) carries on in that tab,
+  // keeping what's filled, instead of starting over on a fresh page.
+  for (const [tabId, p] of Object.entries(st.parked)) {
+    if (p.job.id !== job.id || p.reopen) continue;
+    if (await chrome.tabs.get(+tabId).catch(() => null)) return resumeParked(+tabId, s);
+  }
+  for (const [tabId, p] of Object.entries(st.parked)) {   // otherwise drop its old tab
     if (p.job.id === job.id) { delete st.parked[tabId]; chrome.tabs.remove(+tabId).catch(() => {}); }
   }
   await setState({ parked: st.parked });
@@ -530,7 +538,7 @@ async function supportOnTab(tab, type, variant = "", jobId = "") {
   return r || { error: "no answer from the page" };
 }
 
-// Put a tab in the waiting window under its group ("Ready to submit" / "Needs you").
+// Put a tab in the waiting window under its group ("Ready to submit" / "Stuck").
 async function fileTab(tabId, kind) {
   const st = await getState();
   let reviewId = await liveWindow(st.reviewWindowId);
@@ -563,10 +571,11 @@ async function park(kind, note, plan, screenshot, wall = "") {
   const [lo, hi] = s.pacing || [25, 45];
   const nextAt = Date.now() + (lo + Math.random() * (hi - lo)) * 1000;
   wall = kind === "ready" ? "" : wall || wallOf(note);
-  // No pile of waiting tabs: the form's page and what it held are saved, and the tab is closed.
-  // "Open" in the dashboard brings it back, filled again, when you want it. (A tab you are
-  // looking at is never closed, and navigator.keep_tabs: true keeps the old waiting window.)
-  if (!s.keep_tabs && !cur.inPlace) {
+  // A job Blended couldn't finish keeps its tab, in the waiting window's "Stuck" group: closing it
+  // lost what the form held (a reload refills only what the rules know). A Ready one is closed and
+  // saved; "Open" in the dashboard brings it back, filled again (navigator.keep_tabs: true keeps those
+  // too). A tab you are looking at is never closed.
+  if (kind === "ready" && !s.keep_tabs && !cur.inPlace) {
     await setState({ current: null, nextAt });
     activity(`${kind === "ready" ? "Ready to submit" : "Needs you"}: ${cur.job.company} — ${note}`);
     if (kind !== "ready") notify(`Needs you: ${cur.job.company}`, note || cur.job.title);
