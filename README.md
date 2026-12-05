@@ -187,7 +187,8 @@ The profile is set to the strictly accurate answer, "Yes". Where a form has a te
 |---|---|
 | `config/profile.yaml` | everything the agent may say about you |
 | `config/targets.yaml` | what to apply to, caps, pacing |
-| `resume/master.tex` | your résumé (edit this; it's what every application sends unless you tailor one) |
+| `~/Desktop/Resume/Resume_2030.tex`, `Resume_2031.tex` | your résumé (edit these; `resume.files` in targets.yaml points at them, and the PDF VS Code builds into `build/` is what every application sends unless you tailor one) |
+| `resume/master.tex` | fallback copy, used only when those files can't be found |
 | `agent/` | scraper, scoring, answers, work history, accounts vault, learning, Gmail, server, dashboard |
 | `extension/` | the Chrome extension |
 | `data/` | local database, résumé and cover-letter PDFs, screenshots, tokens (never leaves your Mac) |

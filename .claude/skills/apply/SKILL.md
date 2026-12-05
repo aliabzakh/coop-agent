@@ -23,7 +23,7 @@ tools (`mcp__claude-in-chrome__*`, loaded in one ToolSearch call).
    authorization, what to say for each kind of question):
    `.venv/bin/python -c "from agent import support; support.project_context()"`, then read
    `data/claude_project/instructions.md` and `config/profile.yaml`. The résumé's facts are in
-   `resume/master.tex`. Read these once per run; don't read the agent's code during a run.
+   the .tex that `targets.yaml -> resume.files` names (`~/Desktop/Resume/Resume_2030.tex`). Read these once per run; don't read the agent's code during a run.
 3. Reserve the jobs: `.venv/bin/python -m agent top N --apply` (`other`: add `--other`). It only
    picks jobs that can be finished in one go: a role that fits (`targets.yaml -> apply`), a posting
    whose own text was read and checked (term, length, degree, year, graduation, language, US
