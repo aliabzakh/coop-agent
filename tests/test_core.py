@@ -1174,6 +1174,14 @@ def test_applying_takes_every_copy_out_of_the_queue_and_you_can_add_to_history()
         db.DATA, server.DATA = real
 
 
+def test_optional_cover_letter_box_is_kept_only_when_asked():
+    fields = [{"key": "r", "label": "Resume/CV", "type": "file", "required": True},
+              {"key": "c", "label": "Cover Letter", "type": "file", "required": False}]
+    assert [s["key"] for s in build_plan(fields, US_JOB)] == ["r"]
+    kept = {s["key"]: s for s in build_plan(fields, US_JOB, optional_cover=True)}
+    assert kept["c"]["action"] == "upload" and kept["c"]["value"] == "__COVER__"
+
+
 if __name__ == "__main__":
     for name, fn in list(globals().items()):
         if name.startswith("test_"):

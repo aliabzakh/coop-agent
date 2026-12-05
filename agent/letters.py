@@ -28,7 +28,7 @@ HEADER = BLOCKS.read_text().split("\nblocks:", 1)[0] if BLOCKS.exists() else ""
 def settings():
     c = targets().get("cover_letter") or {}
     return {"words": int(c.get("words", 250)), "research": bool(c.get("research", True)),
-            "require_approval": bool(c.get("require_approval", False))}
+            "require_approval": bool(c.get("require_approval", False)), "optional": bool(c.get("optional", False))}
 
 
 # ---------------------------------------------------------------- library

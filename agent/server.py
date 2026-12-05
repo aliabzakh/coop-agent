@@ -257,14 +257,20 @@ def plan(body: PlanIn):
         job["jd"] = body.page_text[:20000]
 
     pdf, note = tailor.tailor(job, job.get("jd") or body.page_text)
-    steps = answers.build_plan(body.fields, job, body.page_text, variant=body.variant or None)
+    from . import letters
+    steps = answers.build_plan(body.fields, job, body.page_text, variant=body.variant or None,
+                               optional_cover=letters.settings()["optional"])
 
-    for s in steps:
+    required = {f["key"] for f in body.fields if f.get("required")}
+    for s in list(steps):
         if s["action"] == "upload" and s["value"] == "__COVER__":
             try:
                 tailor.cover_letter(job, job.get("jd") or body.page_text)
             except Exception as e:
-                s.update(action="ask", source=f"cover letter needed ({e.__class__.__name__})")
+                if s["key"] in required:
+                    s.update(action="ask", source=f"cover letter needed ({e.__class__.__name__})")
+                else:            # an optional box: leave it empty rather than hold the job up
+                    steps.remove(s)
 
     fields = {f["key"]: f for f in body.fields}
     _catalog(body.fields, steps, job)

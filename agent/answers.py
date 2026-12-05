@@ -554,9 +554,10 @@ def is_essay(label, field_type="text"):
     return field_type == "textarea" and not SHORT_FACT.search(label)
 
 
-def build_plan(fields, job, page_text="", variant=None, use_llm=None, support=False):
+def build_plan(fields, job, page_text="", variant=None, use_llm=None, support=False, optional_cover=False):
     """use_llm: may Claude write answers no rule covers? Default: targets.yaml -> claude.written_answers.
-    Without it those questions are left for you (Needs you, or the Support page)."""
+    Without it those questions are left for you (Needs you, or the Support page).
+    optional_cover: keep a cover letter upload the form doesn't require (Blended, cover_letter.optional)."""
     p = profile_for(variant)
     if use_llm is False:
         support = True          # an explicit "no Claude" (Support's button, tests): not even factual answers
@@ -758,7 +759,7 @@ def build_plan(fields, job, page_text="", variant=None, use_llm=None, support=Fa
         f = by_key.get(s["key"], {})
         if s["action"] == "ask" and not f.get("required"):
             continue
-        if s["action"] == "upload" and s["value"] == "__COVER__" and not f.get("required"):
+        if s["action"] == "upload" and s["value"] == "__COVER__" and not f.get("required") and not optional_cover:
             continue
         s["label"] = f.get("label", "")
         out.append(s)
