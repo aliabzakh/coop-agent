@@ -204,17 +204,32 @@ def _job_at(url):
 
 
 def _support_plan(body):
-    """Support fill: nothing is queued, filtered, asked or sent to Claude. A job already known at
-    this address uses its saved answers and its cover letter, if you drafted one."""
+    """Support fill: nothing is queued, filtered or asked, and the only Claude call is the cover letter.
+    A job already known at this address uses its saved answers and its cover letter. A cover letter box
+    (an optional one too, with cover_letter.optional) gets the letter you drafted, or one drafted now."""
     from urllib.parse import urlparse
+    from . import letters, manual
     from .score import ats_of
-    job = db.get_job(body.job_id) or _job_at(body.url) or {
+    known = db.get_job(body.job_id) or _job_at(body.url)
+    job = known or {
         "id": body.job_id, "company": urlparse(body.url).hostname or "", "title": "", "url": body.url, "ats": ats_of(body.url), "locations": []}
-    steps = answers.build_plan(body.fields, job, body.page_text, variant=body.variant or None, use_llm=False)
-    cover = DATA / "resumes" / job["id"] / "cover" / "resume.pdf"
-    for st in steps:
-        if st["action"] == "upload" and st["value"] == "__COVER__" and not cover.exists():
-            st.update(action="ask", source="cover letter: draft one on the Support page, then upload it")
+    steps = answers.build_plan(body.fields, job, body.page_text, variant=body.variant or None, use_llm=False,
+                               optional_cover=letters.settings()["optional"])
+    required = {f["key"] for f in body.fields if f.get("required")}
+    for st in list(steps):
+        if not (st["action"] == "upload" and st["value"] == "__COVER__"):
+            continue
+        if (DATA / "resumes" / job["id"] / "cover" / "resume.pdf").exists():
+            continue
+        try:
+            if not known:          # a page that isn't a job yet: record it (not queued) so the letter has a home
+                job = known = manual.add_job(body.url, text=body.page_text, queue=False)
+            letters.pdf_for(job, job.get("jd") or body.page_text)
+        except Exception as e:
+            if st["key"] in required:
+                st.update(action="ask", source=f"cover letter: couldn't draft one ({str(e)[:120]}); draft it on the Support page")
+            else:                  # an optional box: leave it empty
+                steps.remove(st)
     _catalog(body.fields, steps, job)
     return {"plan": steps, "asks": 0, "upload_name": tailor.upload_name(), "job_id": job["id"]}
 

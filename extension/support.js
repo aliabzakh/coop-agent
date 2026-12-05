@@ -1,5 +1,5 @@
 // Support mode: a small button at the top right of job pages you open yourself. It fills the easy
-// fields from your profile (rules only, no Claude), puts the résumé you pick into the upload box,
+// fields from your profile (rules only; Claude only drafts a cover letter for a cover letter box), puts the résumé you pick into the upload box,
 // copies this job's details for a chat in your Claude project, and opens the dashboard's Support
 // page (your reference sheet). Registered on every page only while the popup's Mode is Support.
 (() => {
@@ -160,7 +160,7 @@
     <div class="panel" id="panel" hidden>
       <div class="lab" style="margin-top:0">Graduation year (résumé and form answers)</div>
       <div class="seg"><button data-v="regular">2030</button><button data-v="2031">2031</button></div>
-      <button class="b p" id="fill" title="Your profile, work history and saved answers only. No Claude; it never presses Next or Submit.">Fill easy fields</button>
+      <button class="b p" id="fill" title="Your profile, work history and saved answers, and a cover letter where the form has a box for one (the only Claude call). It never presses Next or Submit.">Fill easy fields</button>
       <button class="b" id="upload">Upload résumé here</button>
       <button class="b" id="claude" title="Copies every essay question on this page (or the text you selected) and the job, for one chat in your Claude project">Ask Claude in my project ↗</button>
       <div id="replyBox" hidden><textarea id="reply" rows="4" placeholder="Paste Claude's reply here"></textarea>
