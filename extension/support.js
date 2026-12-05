@@ -141,20 +141,20 @@
     host.style.cssText = "position:fixed;top:10px;right:10px;z-index:2147483647";
     const root = host.attachShadow({ mode: "open" });
     root.innerHTML = `<style>
-      :host{all:initial}*{box-sizing:border-box;font:12.5px/1.4 -apple-system,system-ui,sans-serif}
-      .pill{display:flex;align-items:center;gap:6px;padding:7px 12px;border-radius:99px;border:0;background:#1d2433;color:#fff;cursor:pointer;box-shadow:0 4px 16px rgba(0,0,0,.25);font-weight:600}
-      .pill i{width:7px;height:7px;border-radius:50%;background:#7fd1a0;display:inline-block}
-      .panel{margin-top:8px;width:270px;padding:12px;border-radius:12px;background:#1d2433;color:#fff;box-shadow:0 6px 24px rgba(0,0,0,.3)}
+      :host{all:initial}*{box-sizing:border-box;font:12px/1.45 "JetBrains Mono",ui-monospace,SFMono-Regular,Menlo,monospace;-webkit-font-smoothing:antialiased}
+      .pill{display:flex;align-items:center;gap:7px;padding:7px 12px;border-radius:8px;border:1px solid #27272a;background:#09090b;color:#fafafa;cursor:pointer;box-shadow:0 1px 2px rgba(0,0,0,.2),0 8px 24px rgba(0,0,0,.25);font-weight:500;transition:transform 100ms cubic-bezier(.2,.8,.2,1)}.pill:active{transform:scale(.97)}
+      .pill i{width:7px;height:7px;border-radius:50%;background:#4ade80;display:inline-block}
+      .panel{margin-top:8px;width:290px;padding:12px;border-radius:10px;border:1px solid #27272a;background:#09090b;color:#fafafa;box-shadow:0 1px 2px rgba(0,0,0,.3),0 12px 40px rgba(0,0,0,.35);transform-origin:top right;animation:in 160ms cubic-bezier(.2,.8,.2,1)}@keyframes in{from{opacity:0;transform:scale(.97)}}@media (prefers-reduced-motion:reduce){.panel{animation:none}}
       .panel[hidden]{display:none}
-      button.b{display:block;width:100%;margin-top:6px;padding:7px 10px;border-radius:8px;border:1px solid #3a4560;background:#26304a;color:#fff;cursor:pointer;text-align:left}
-      button.b:hover{background:#2f3a58}button.b.p{background:#2f5fd0;border-color:#2f5fd0;font-weight:600}
+      button.b{display:block;width:100%;margin-top:6px;padding:7px 10px;border-radius:6px;border:1px solid #3f3f46;background:#18181b;color:#fafafa;cursor:pointer;text-align:left;transition:background-color 150ms,border-color 150ms}
+      button.b:hover{background:#27272a;border-color:#71717a}button.b.p{background:#fafafa;border-color:#fafafa;color:#09090b;font-weight:500}button.b.p:hover{opacity:.88}
       button.b:disabled{opacity:.6;cursor:wait}
-      .seg{display:flex;gap:4px;margin-top:4px}.seg button{flex:1;padding:5px;border-radius:7px;border:1px solid #3a4560;background:none;color:#cdd3e0;cursor:pointer}
-      .seg button.on{background:#fff;color:#1d2433;border-color:#fff;font-weight:600}
-      .lab{color:#9aa3b8;font-size:11px;margin-top:10px}
-      textarea{width:100%;margin-top:6px;border-radius:8px;border:1px solid #3a4560;background:#11172a;color:#fff;padding:6px}
-      .st{margin-top:10px;color:#cdd3e0;font-size:12px;min-height:16px}
-      .x{display:block;margin-top:8px;background:none;border:0;color:#9aa3b8;cursor:pointer;font-size:11px;padding:0;text-decoration:underline}
+      .seg{display:flex;gap:2px;margin-top:4px;padding:2px;border-radius:6px;background:#18181b;border:1px solid #27272a}.seg button{flex:1;padding:4px;border-radius:4px;border:0;background:none;color:#a1a1aa;cursor:pointer}
+      .seg button.on{background:#3f3f46;color:#fafafa}
+      .lab{color:#a1a1aa;font-size:11px;margin-top:10px}
+      textarea{width:100%;margin-top:6px;border-radius:6px;border:1px solid #3f3f46;background:#18181b;color:#fafafa;padding:6px}
+      .st{margin-top:10px;color:#d4d4d8;font-size:11.5px;min-height:16px}
+      .x{display:block;margin-top:8px;background:none;border:0;color:#a1a1aa;cursor:pointer;font-size:11px;padding:0;text-decoration:underline}
     </style>
     <button class="pill" id="pill"><i></i>Co-op Support</button>
     <div class="panel" id="panel" hidden>

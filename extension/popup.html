@@ -1,23 +1,35 @@
 <!doctype html>
 <html><head><meta charset="utf-8">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin><link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500;600&display=swap" rel="stylesheet">
 <style>
-:root{--bg:#fff;--ink:#1d1d1b;--mute:#6b6b66;--line:#e4e4df;--acc:#2b5fd9}
-@media (prefers-color-scheme:dark){:root{--bg:#1e1e1c;--ink:#ecece8;--mute:#9a9a94;--line:#34342f;--acc:#7aa2ff}}
-body{margin:0;width:300px;background:var(--bg);color:var(--ink);font:13px/1.4 -apple-system,system-ui,sans-serif}
-.w{padding:14px}h1{font-size:15px;margin:0 0 10px}
-label{display:block;color:var(--mute);font-size:11px;margin:8px 0 3px}
-input,select{width:100%;box-sizing:border-box;font:inherit;padding:5px 7px;border:1px solid var(--line);border-radius:6px;background:var(--bg);color:var(--ink)}
-.row{display:flex;gap:6px;margin-top:12px}button{flex:1;font:inherit;padding:7px;border-radius:7px;border:1px solid var(--line);background:var(--bg);color:var(--ink);cursor:pointer}
-button.p{background:var(--acc);border-color:var(--acc);color:#fff}
-#now{margin-top:12px;padding:8px 10px;border-radius:7px;background:var(--acc);color:#fff;font-size:12px;min-height:16px}
-#st{margin-top:8px;padding:8px;border:1px solid var(--line);border-radius:7px;color:var(--mute);font-size:12px;min-height:32px}
+:root{color-scheme:light;--bg:#fafafa;--card:#fff;--sunk:#f4f4f5;--ink:#18181b;--mute:#71717a;--line:#e4e4e7;--line2:#d4d4d8;--ok:#15803d;--ring:#2563eb;--ease:cubic-bezier(.2,.8,.2,1);
+  --mono:"JetBrains Mono",ui-monospace,SFMono-Regular,Menlo,monospace}
+@media (prefers-color-scheme:dark){:root{color-scheme:dark;--bg:#09090b;--card:#111113;--sunk:#18181b;--ink:#fafafa;--mute:#a1a1aa;--line:#27272a;--line2:#3f3f46;--ok:#4ade80;--ring:#60a5fa}}
+*{box-sizing:border-box}
+:focus{outline:none}:focus-visible{outline:none;box-shadow:0 0 0 2px var(--bg),0 0 0 4px var(--ring)}
+@media (prefers-reduced-motion:reduce){*,*::before,*::after{animation-duration:1ms!important;transition-duration:1ms!important}}
+body{margin:0;width:320px;background:var(--bg);color:var(--ink);font:12px/1.5 var(--mono);-webkit-font-smoothing:antialiased}
+.w{padding:14px}h1{font-size:13px;font-weight:600;margin:0 0 10px;letter-spacing:-.02em}
+label{display:block;color:var(--mute);font-size:11px;margin:10px 0 4px}
+input,select{width:100%;font:inherit;padding:6px 8px;border:1px solid var(--line2);border-radius:6px;background:var(--card);color:var(--ink);transition:border-color 150ms var(--ease)}
+input:focus,select:focus{border-color:var(--ring)}
+.row{display:flex;gap:6px;margin-top:8px}.row:first-of-type{margin-top:12px}
+button{flex:1;font:inherit;padding:7px 8px;border-radius:6px;border:1px solid var(--line2);background:var(--card);color:var(--ink);cursor:pointer;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;
+  transition:background-color 150ms var(--ease),border-color 150ms var(--ease),transform 100ms var(--ease)}
+@media (hover:hover){button:hover{background:var(--sunk);border-color:var(--mute)}}
+button:active{transform:scale(.97)}
+button.p{background:var(--ink);border-color:var(--ink);color:var(--bg)}
+@media (hover:hover){button.p:hover{background:var(--ink);opacity:.88}}
+#now{margin-top:12px;padding:8px 10px;border-radius:6px;border:1px solid var(--line);background:var(--card);font-size:11.5px;min-height:16px}
+#st{margin-top:6px;padding:8px 10px;border:1px solid var(--line);border-radius:6px;color:var(--mute);font-size:11px;min-height:32px}
+code{font:inherit;background:var(--sunk);padding:0 3px;border-radius:3px}
 </style></head>
 <body><div class="w">
 <h1>Co-op Agent</h1>
 <label>Pairing token (printed by <code>python -m agent serve</code>)</label><input id="token" type="password">
 <label>Mode</label>
 <select id="mode"><option value="blended">Blended — Greenhouse, Lever, Ashby sent; Workday filled for me</option><option value="workday_submit">Blended + Workday submit — all four sent, Workday too</option><option value="no_workday">Blended, no Workday — only Greenhouse, Lever, Ashby (all sent)</option><option value="support">Support — I apply myself; button on job pages</option></select>
-<div id="modeHint" style="color:var(--mute);font-size:11px;margin-top:4px"></div>
+<div id="modeHint" style="color:var(--mute);font-size:11px;margin-top:6px"></div>
 <label>When</label>
 <select id="away"><option value="0">Any time (in a window behind yours)</option><option value="5">Only while I'm away (5 min idle)</option><option value="15">Only while I'm away (15 min idle)</option></select>
 <div class="row"><button id="start" class="p">Start</button><button id="stop">Stop</button></div>
