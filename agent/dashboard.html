@@ -62,6 +62,9 @@ tr:last-child td{border-bottom:0}tbody tr:hover td{background:color-mix(in srgb,
 details summary{cursor:pointer;color:var(--acc);font-size:12.5px}details ul{margin:6px 0 0;padding-left:16px;font-size:12.5px}details li{margin:2px 0}
 #toast{position:fixed;bottom:20px;left:50%;transform:translateX(-50%);background:var(--ink);color:var(--bg);padding:9px 16px;border-radius:9px;font-size:13px;display:none;max-width:90vw;z-index:20;box-shadow:0 6px 24px rgba(0,0,0,.25)}
 [hidden]{display:none!important}
+dialog.ask{width:min(720px,calc(100vw - 32px));border:1px solid var(--line);border-radius:var(--r);background:var(--card);color:var(--ink);padding:16px;box-shadow:0 12px 48px rgba(0,0,0,.25)}
+dialog.ask::backdrop{background:rgba(0,0,0,.35)}
+.askhead{display:flex;align-items:center;gap:8px;margin:0 0 8px}.ask ol{margin:0 0 8px;padding-left:18px;font-size:12.5px}.ask textarea{font-size:12.5px}
 /* Today */
 .stats{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:10px;margin-top:18px}
 .stat{background:var(--card);border:1px solid var(--line);border-radius:var(--r);padding:12px 14px;box-shadow:var(--shadow)}
@@ -286,6 +289,12 @@ select.outc{width:auto;max-width:200px;padding:3px 6px;font-size:12.5px;margin-t
   <div class="card wrap" id="acctTable"></div>
 </section>
 </main>
+<dialog id="askDlg" class="ask">
+  <form method="dialog" class="askhead"><b id="askTitle">Ask in Claude</b><span id="askState" class="pill"></span><span class="spacer"></span><button class="ghost" aria-label="Close">✕</button></form>
+  <div id="askQs" class="mute"></div>
+  <textarea id="askText" rows="12" readonly onfocus="this.select()"></textarea>
+  <div class="row"><button class="primary" onclick="askCopy()">Copy</button><a id="askOpen" target="_blank"><button>Open Claude ↗</button></a><span class="mute">Start a chat in your project and paste.</span></div>
+</dialog>
 <div id="toast"></div>
 <script>
 const T="__TOKEN__";
@@ -315,16 +324,26 @@ async function suggestFor(btn,body,boxId){
     else toast("Suggestion filled in. Check it, then Save.")}
   catch(e){toast("Suggest failed: "+e.message,6000)}
   btn.disabled=false;btn.textContent=old}
-async function openClaude(body){
-  const w=window.open("about:blank","_blank");   // open now, while the click still counts as a user action
-  try{const r=await api("/api/claude_prompt",{method:"POST",body:JSON.stringify(body)});
-    if(r.project){const ok=await copyText(r.text);if(w)w.location=r.project;else window.open(r.project,"_blank");
-      return toast(ok?"Opened your Claude project. The question and job are on the clipboard: start a chat and paste (⌘V).":"Opened your Claude project.",7000)}
-    let copied=false;try{await navigator.clipboard.writeText(r.context);copied=true}catch(e){}
-    const url="https://claude.ai/new?q="+encodeURIComponent(r.short);
-    if(w)w.location=url;else window.open(url,"_blank");
-    toast(copied?"Opened Claude. Your profile + résumé are on the clipboard: paste them with ⌘V.":"Opened Claude. Copy your profile from config/profile.yaml if it asks.",7000)}
-  catch(e){if(w)w.close();toast("Couldn't open Claude: "+e.message,6000)}}
+// "Ask in Claude": fetch the message, copy it while this page still has focus (opening the tab first
+// took the focus away, so the copy failed), then open your Claude project. The panel keeps the exact
+// text with a Copy button, in case the clipboard was refused or got overwritten.
+async function handoff(get,what){
+  let r;try{r=await get()}catch(e){return toast("Couldn't: "+e.message,6000)}
+  if(typeof what==="function")what=what(r);
+  const ok=await copyText(r.text);
+  const w=window.open(r.project,"_blank");
+  askPanel(r,ok,what,!!w);
+  toast(ok?`Copied ${what}. Paste it into the new chat (⌘V).`:"Copy it from the panel, then paste it into the chat.",6000);
+  return r}
+function askPanel(r,ok,what,opened){
+  askTitle.textContent=what[0].toUpperCase()+what.slice(1);
+  askQs.innerHTML=(r.questions||[]).length?`<ol>${r.questions.map(q=>`<li>${esc(q)}</li>`).join("")}</ol>`:"";
+  askText.value=r.text;askOpen.href=r.project;
+  askState.textContent=ok?"On your clipboard":"Not copied yet";askState.className="pill "+(ok?"ready":"needs_you");
+  askOpen.firstElementChild.textContent=opened?"Open Claude again ↗":"Open Claude ↗";
+  if(!askDlg.open)askDlg.showModal()}
+async function askCopy(){const ok=await copyText(askText.value);askState.textContent=ok?"On your clipboard":"Copy failed: select the text";askState.className="pill "+(ok?"ready":"needs_you");if(!ok){askText.focus();askText.select()}}
+const openClaude=body=>handoff(()=>api("/api/claude_prompt",{method:"POST",body:JSON.stringify(body)}),"this question and the job");
 const qBodies={};   // id -> request body for the two Claude endpoints
 function claudeButtons(key,boxId){return `<div class="row"><button class="claude" onclick="suggestFor(this,qBodies['${key}'],'${boxId}')" title="Claude looks up the company and drafts a short answer from your profile">✦ Suggest</button><button onclick="openClaude(qBodies['${key}'])" title="Copies this question and the job, and opens your Claude project">Ask in Claude ↗</button></div>`}
 
@@ -399,7 +418,7 @@ async function loadToday(){
       <div><div class="co">${jobLink(x)}</div><div class="ti">${esc(x.title)}</div></div>
       <div class="why" title="${esc(x.note)}">${esc(x.note||"")}</div>
       ${(x.essays||[]).length?essayBlock(x):""}
-      <div class="row"><button class="primary" onclick="openTab('${esc(x.id)}')" title="Opens the form in your window and fills it up to where it stopped">Open</button>${isParked(x.id)?`<button onclick="resumeJob('${esc(x.id)}')" title="You've done what it needed: the agent carries on from the page as it is, keeping what you filled">Continue</button>`:inBlended(x)?`<button onclick="setS('${x.id}','queued')" title="Let the agent try again in the background">Retry</button>`:""}<button onclick="setS('${x.id}','applied')">I applied</button><button class="claude" onclick="draftLetter('${esc(x.id)}',this)">Cover letter</button><span class="spacer"></span><button class="ghost" onclick="setS('${x.id}','skipped')">Skip</button><button class="ghost" onclick="blockCo('${esc(x.company)}')" title="Never apply to this company">Block</button><button class="ghost" onclick="delJobs(['${esc(x.id)}'])" title="Delete this job and everything about it">Delete</button></div></div>`).join("");
+      <div class="row"><button class="primary" onclick="openTab('${esc(x.id)}')" title="Opens the form in your window and fills it up to where it stopped">Open</button>${isParked(x.id)?`<button onclick="resumeJob('${esc(x.id)}')" title="You've done what it needed: the agent carries on from the page as it is, keeping what you filled">Continue</button>`:inBlended(x)?`<button onclick="setS('${x.id}','queued')" title="Let the agent try again in the background">Retry</button>`:""}<button onclick="setS('${x.id}','applied')">I applied</button><button onclick="askJob('${esc(x.id)}')" title="Copies this job and every question its form is waiting on, and opens your Claude project">Ask in Claude ↗</button><button class="claude" onclick="draftLetter('${esc(x.id)}',this)">Cover letter</button><span class="spacer"></span><button class="ghost" onclick="setS('${x.id}','skipped')">Skip</button><button class="ghost" onclick="blockCo('${esc(x.company)}')" title="Never apply to this company">Block</button><button class="ghost" onclick="delJobs(['${esc(x.id)}'])" title="Delete this job and everything about it">Delete</button></div></div>`).join("");
   drawQueue();
 }
 // One job table for Today's queue and Support's list: same columns, scores, filters and order.
@@ -837,12 +856,8 @@ function essayBlock(x){const id=esc(x.id);
       ${x.essays.map((e,i)=>`<label class="mute">${i+1}. ${esc(e.label)}</label><textarea id="ea-${e.id}" data-job="${id}" rows="4"></textarea>`).join("")}
       <div class="row"><button class="primary" onclick="saveEssays('${id}',this)">Save essays</button><span class="mute">Kept for this job (and the same question on this company's other jobs), never reused elsewhere.</span></div></div>`}
 function toggleEssays(id){const b=document.getElementById("eb-"+id);b.hidden=!b.hidden;if(!b.hidden)document.getElementById("er-"+id).focus()}
-async function writeEssays(id){const w=window.open("about:blank","_blank");
-  try{const r=await api("/api/essays");const j=r.jobs.find(x=>x.id===id);if(!j)throw new Error("no essays waiting for this job");
-    const ok=await copyText(j.prompt);if(w)w.location=r.project||"https://claude.ai/new";
-    document.getElementById("eb-"+id).hidden=false;
-    toast(ok?`Opened your Claude project. All ${j.essays.length} question${j.essays.length>1?"s":""} and the job are on the clipboard: start a chat, paste (⌘V), then paste Claude's reply back here.`:"Opened your Claude project.",9000)}
-  catch(e){if(w)w.close();toast("Couldn't: "+e.message,6000)}}
+function writeEssays(id){return handoff(async()=>{const r=await api("/api/essays");const j=r.jobs.find(x=>x.id===id);if(!j)throw new Error("no essays waiting for this job");
+    document.getElementById("eb-"+id).hidden=false;return {project:r.project||"https://claude.ai/new",text:j.prompt,questions:j.essays.map(e=>e.label)}},"the essay questions and the job")}
 function splitReply(id){const t=document.getElementById("er-"+id).value,boxes=[...document.querySelectorAll(`textarea[data-job="${CSS.escape(id)}"]`)];
   const parts=t.split(/^\s*={2,}\s*(\d+)\s*={2,}\s*$/m);if(parts.length<3){if(boxes.length===1)boxes[0].value=t.trim();return}
   for(let i=1;i<parts.length-1;i+=2){const b=boxes[+parts[i]-1];if(b)b.value=parts[i+1].trim()}}
@@ -898,7 +913,7 @@ async function supportLetter(ev){ev.preventDefault();
   slBtn.disabled=false;slBtn.textContent="✦ Draft cover letter"}
 async function loadSupportJobs(){SJ=await api("/api/support/jobs?scope="+sScope);drawSupportJobs()}
 const SJT={sel:SJSEL,selName:"SJSEL",idsName:"SJT.ids",redraw:"drawSupportJobs",setFilter:"sjSetFilter",more:"sjShown+=50;drawSupportJobs()",empty:"Nothing here.",
-  acts:x=>`${x.ats==="email"?`<a href="mailto:${esc(mailOf(x))}?subject=${encodeURIComponent(x.title)}" title="${esc(x.note||"")}"><button class="primary">Email ${esc(mailOf(x))}</button></a>`:postLink(x,'<button class="primary">Open ↗</button>')} <button class="claude" onclick="askJob('${esc(x.id)}')" title="Copies this job's details and opens your Claude project">Ask Claude</button> <button class="claude" onclick="draftLetter('${esc(x.id)}',this)">Cover letter</button> <button onclick="setS('${esc(x.id)}','applied')">I applied</button> <button class="ghost" onclick="setS('${esc(x.id)}','skipped')">Skip</button>`};
+  acts:x=>`${x.ats==="email"?`<a href="mailto:${esc(mailOf(x))}?subject=${encodeURIComponent(x.title)}" title="${esc(x.note||"")}"><button class="primary">Email ${esc(mailOf(x))}</button></a>`:postLink(x,'<button class="primary">Open ↗</button>')} <button onclick="askJob('${esc(x.id)}')" title="Copies this job (and any questions its form is waiting on) and opens your Claude project">Ask in Claude ↗</button> <button class="claude" onclick="draftLetter('${esc(x.id)}',this)">Cover letter</button> <button onclick="setS('${esc(x.id)}','applied')">I applied</button> <button class="ghost" onclick="setS('${esc(x.id)}','skipped')">Skip</button>`};
 let sjFilter=store.get("sjFilter")||"all",sjShown=25;
 function sjSetFilter(k){sjFilter=k;store.set("sjFilter",k);sjShown=25;drawSupportJobs()}
 function drawSupportJobs(){
@@ -911,10 +926,8 @@ function drawSupportJobs(){
     <span class="nacts">${SJT.acts(x)}</span>`:`<span class="lab">Next job</span><span class="mute" style="flex:1">${SJ.jobs.length?"Nothing matches the table's filters.":"Nothing left to apply to here."}</span>`)
     +`<button class="ghost" onclick="sjSec.scrollIntoView({behavior:'smooth'})">↓ Jump to table</button>`}
 sjsearch.oninput=()=>{sjShown=25;SJ&&drawSupportJobs()};
-async function askJob(id){const w=window.open("about:blank","_blank");
-  try{const r=await api("/api/support/prompt?job_id="+encodeURIComponent(id));const ok=await copyText(r.text);
-    if(w)w.location=SUP?.claude_project||"https://claude.ai/new";toast(ok?"Opened your Claude project. The job's details are on the clipboard: start a chat and paste (⌘V).":"Opened your Claude project.",7000)}
-  catch(e){if(w)w.close();toast("Couldn't: "+e.message,6000)}}
+const askJob=id=>handoff(()=>api("/api/support/prompt?job_id="+encodeURIComponent(id)),
+  r=>r.questions.length?`the job and its ${r.questions.length} open question${r.questions.length>1?"s":""}`:"the job's details");
 
 if(location.hash==="#support")tab="support";      // the extension's "Reference sheet" button
 addEventListener("hashchange",()=>{if(location.hash==="#support")show("support")});

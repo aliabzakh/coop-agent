@@ -242,14 +242,22 @@ def project_context():
     return text
 
 
+def _intro(job):
+    if not (job or {}).get("company"):
+        return "I'm filling in co-op / internship applications. This question comes up on many of them."
+    return f"I'm applying to {job.get('title') or 'this role'} at {job['company']}" + (f" ({job['url']})." if job.get("url") else ".")
+
+
 def prompt_for(job, question=""):
     """A first message for a chat in the project about one job (the project holds the rest)."""
+    job = job or {}
     jd = re.sub(r"\n{3,}", "\n\n", job.get("jd") or "").strip()[:7000]
     return "\n\n".join(x for x in [
-        f"I'm applying to {job.get('title') or 'this role'} at {job.get('company') or 'this company'} ({job.get('url', '')}).",
+        _intro(job),
         f'Question on the application form:\n"{question}"' if question else "Help me with the open-ended questions on this application (I'll paste them next).",
-        "Answer in my voice using only facts from this project's instructions and files. Respect any word or character limit, and give the answer ready to paste, with no preamble.",
-        f"Job posting:\n{jd}" if jd else "I'll paste the job posting next.",
+        "Answer in my voice using only facts from this project's instructions and files. Respect any word or character limit, and give the answer ready to paste, with no preamble."
+        + (" If it lists options, reply with exactly one of them, copied as written." if "(options:" in question else ""),
+        f"Job posting:\n{jd}" if jd else ("I'll paste the job posting next." if job.get("company") else ""),
     ] if x)
 
 
@@ -262,11 +270,12 @@ def essays_prompt(job, questions):
     jd = re.sub(r"\n{3,}", "\n\n", (job or {}).get("jd") or "").strip()[:7000]
     qs = "\n\n".join(f"{i}. {q}" for i, q in enumerate(questions, 1))
     return "\n\n".join(x for x in [
-        f"I'm applying to {job.get('title') or 'this role'} at {job.get('company') or 'this company'} ({job.get('url', '')}).",
-        f"The application asks these {len(questions)} written question{'s' if len(questions) != 1 else ''}:\n\n{qs}",
+        _intro(job),
+        f"The application asks these {len(questions)} question{'s' if len(questions) != 1 else ''}:\n\n{qs}",
         "Write each answer in my voice, using only facts from this project's instructions and files (my experience is "
         "only what's on my résumé; never invent anything). Facts about the company come from the posting below or a web "
-        "search; say nothing you can't back up. Respect each question's word or character limit; without one, 60-120 words.",
+        "search; say nothing you can't back up. Respect each question's word or character limit; without one, 60-120 words"
+        + (" for a written answer. Where a question lists options, give exactly one of them, copied as written." if any("(options:" in q for q in questions) else "."),
         "Reply with every answer under its own marker line and nothing else, like this:\n=== 1 ===\n<answer to question 1>\n=== 2 ===\n<answer to question 2>",
         f"Job posting:\n{jd}" if jd else "There's no saved posting text: look the role up if you need to.",
     ] if x)

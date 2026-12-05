@@ -945,23 +945,28 @@ def selfanswer_now(redo: bool = False):
         selfanswer._lock.release()
 
 
+def _project():
+    """Where "Ask in Claude" opens: your Claude project (support.claude_project), else a new chat."""
+    return (targets().get("support") or {}).get("claude_project", "")
+
+
+def _handoff(prompt):
+    """What an "Ask in Claude" button copies and opens. Your project already holds your profile and
+    résumé; a plain new chat doesn't, so they go in the same message."""
+    project = _project()
+    if project:
+        return {"project": project, "text": prompt}
+    return {"project": "https://claude.ai/new", "text": f"{prompt}\n\n---\n{_context()}"}
+
+
 @app.post("/api/claude_prompt", dependencies=[Depends(auth)])
 def claude_prompt(body: AskIn):
-    """"Ask in Claude": with your Claude project set (support.claude_project), a first message about
-    this question and job, copied for a chat there (the project holds your profile and résumé).
-    Without one, a new claude.ai chat with the question in the link, and the profile and résumé
-    copied for you to paste."""
+    """"Ask in Claude" on one question: the question (with its options) and the job, as one message
+    to paste into a chat."""
+    from . import support
     label, options, job = _question(body)
-    project = (targets().get("support") or {}).get("claude_project", "")
-    if project:
-        from . import support
-        q = label + (f" (options: {'; '.join(map(str, options[:12]))})" if options else "")
-        return {"project": project, "text": support.prompt_for(job or {}, q)}
-    where = f" for the {job['title']} role at {job['company']}" if job.get("company") else ""
-    short = (f"Help me answer this job application question{where}: \"{label}\""
-             + (f" (options: {'; '.join(map(str, options[:12]))})" if options else "")
-             + ". I'll paste my profile and résumé next. Keep it 1-3 sentences and only use facts I give you.")
-    return {"short": short[:1500], "context": _context()}
+    q = label + (f" (options: {'; '.join(map(str, options[:12]))})" if options else "")
+    return _handoff(support.prompt_for(job or {}, q))
 
 
 # ---------------------------------------------------------------- Support mode (reference sheet; no Claude calls)
@@ -1115,11 +1120,21 @@ def support_submitted(body: SupportSubmitIn):
 
 @app.get("/api/support/prompt", dependencies=[Depends(auth)])
 def support_prompt(job_id: str, question: str = ""):
+    """"Ask in Claude" on a job: every question its form is still waiting on (numbered, for one reply
+    to paste back), or the job alone when nothing is open."""
     from . import support
     job = db.get_job(job_id)
     if not job:
         raise HTTPException(404)
-    return {"text": support.prompt_for(job, question)}
+    if question:
+        return {**_handoff(support.prompt_for(job, question)), "questions": [question]}
+    open_q = _open_by_job().get(job_id) or {}
+    qs = []
+    for q in list(reversed(open_q.get("essays") or [])) + list(reversed(open_q.get("ticks") or [])):
+        opts = [o for o in (q.get("options") or []) if o and not re.match(r"(select|choose)\b", str(o), re.I)]
+        qs.append(q["label"] + (f" (options: {'; '.join(map(str, opts[:12]))})" if opts else ""))
+    text = support.essays_prompt(job, qs) if qs else support.prompt_for(job)
+    return {**_handoff(text), "questions": qs}
 
 
 # ---------------------------------------------------------------- your Claude project's "do my top N jobs" (Claude in Chrome)
