@@ -41,45 +41,108 @@
       .map((el) => ({ el, label: fieldLabel(el).replace(/\s+/g, " ").replace(/\s*\*\s*$/, "").slice(0, 600) }))
       .filter((x) => x.label && !SHORT.test(x.label));
   }
-  let asked = [];          // the essay boxes the last "Ask Claude" message was about, in its order
+  let asked = [];          // the boxes the last "Ask Claude" message was about, in its order
+  let lastFill = null;     // what the last "Fill easy fields" left for you (its orange boxes)
 
-  // What a Claude chat needs about this job; the project already holds your profile and résumé.
-  // With nothing selected, every essay box on the page goes in one message, answered as "=== 1 ===" sections.
+  // The boxes "Fill easy fields" left for you: it outlines them orange (#e0a040). Ones you've since
+  // answered, and file boxes, are left out. A form inside another site's frame can't be read from here:
+  // the fill's own list of what it left (todo) stands in, without the boxes themselves.
+  const ORANGE = /rgb\(224, 160, 64\)|#e0a040/i;
+  const answered = (el) => el.type === "radio" || el.type === "checkbox"
+    ? [...(el.closest("fieldset, [role=radiogroup], [role=group]") || el.form || document).querySelectorAll(`input[name="${CSS.escape(el.name || "")}"]`)].some((x) => x.checked)
+    : el.tagName === "SELECT" ? !!el.value && !/^(select|choose)\b/i.test(el.selectedOptions[0]?.textContent || "") : !!String(el.value || "").trim();
+  function orangeBoxes() {
+    const out = [];
+    for (const box of document.querySelectorAll("[style*=outline]")) {
+      if (!ORANGE.test(box.style.outline || "") || box.closest("#__ca_support")) continue;
+      const el = box.matches("input, textarea, select") ? box : box.querySelector("input, textarea, select");
+      if (!el || el.type === "file" || el.type === "hidden" || answered(el)) continue;
+      const group = (el.type === "radio" || el.type === "checkbox") ? el.closest("fieldset, [role=radiogroup], [role=group]") : null;
+      const label = String((group && (group.querySelector("legend, [class*=label], [class*=question]")?.textContent || group.getAttribute("aria-label"))) || fieldLabel(el))
+        .replace(/\s+/g, " ").replace(/\s*\*\s*$/, "").trim().slice(0, 600);
+      const options = el.tagName === "SELECT" ? [...el.options].map((o) => o.textContent.trim()).filter((t) => t && !/^(select|choose)\b/i.test(t))
+        : group ? [...group.querySelectorAll(`input[name="${CSS.escape(el.name || "")}"]`)].map((x) => (x.labels?.[0]?.textContent || x.value || "").trim()).filter(Boolean) : [];
+      if (label) out.push({ el, label, options: options.slice(0, 15) });
+    }
+    return out;
+  }
+  function leftForYou() {
+    const boxes = orangeBoxes();
+    if (boxes.length) return boxes;
+    return (lastFill?.todo || []).filter((f) => f.type !== "file").map((f) => ({ el: null, label: f.label, options: f.options || [] }));
+  }
+
+  // What a Claude chat needs; the project already holds your profile and résumé. Text you selected:
+  // that question. After "Fill easy fields": only the boxes it left for you (orange), without the
+  // page's text, so the chat isn't spent on it. Otherwise every essay box on the page, with the page.
   function claudePrompt() {
     const picked = String(window.getSelection() || "").trim().slice(0, 1500);
+    const left = picked ? [] : leftForYou();
+    const intro = `I'm applying to this job: ${document.title} (${location.href})`;
+    const rules = "Answer in my voice using only facts from this project's instructions and files (my experience is only what's on my résumé; never invent anything). Respect any word or character limit, and give the answer ready to paste, with no preamble.";
+    const markers = "Reply with every answer under its own marker line and nothing else, like this:\n=== 1 ===\n<answer to question 1>\n=== 2 ===\n<answer to question 2>";
+    if (left.length) {
+      asked = left.filter((x) => x.el);
+      const qs = left.map((x, i) => `${i + 1}. ${x.label}${x.options.length ? ` (options: ${x.options.join("; ")})` : ""}`).join("\n\n");
+      return [intro,
+        `The form has ${left.length} question${left.length > 1 ? "s" : ""} left for me:\n\n${qs}`,
+        rules + (left.some((x) => x.options.length) ? " Where a question lists options, give exactly one of them, copied as written." : "")
+          + " Without a limit, 60-120 words for a written answer.",
+        left.length > 1 ? markers : "",
+        "The posting is at the link above; look it up only if a question needs it.",
+      ].filter(Boolean).join("\n\n");
+    }
     const posting = (document.body?.innerText || document.body?.textContent || "").replace(/\n{3,}/g, "\n\n").trim().slice(0, 7000);
     asked = picked ? [] : essayBoxes();
     const qs = asked.map((x, i) => `${i + 1}. ${x.label}`).join("\n\n");
     return [
-      `I'm applying to this job: ${document.title} (${location.href})`,
+      intro,
       picked ? `Question on the application form:\n"${picked}"`
         : asked.length ? `The application asks these ${asked.length} written question${asked.length > 1 ? "s" : ""}:\n\n${qs}`
         : "Help me with the open-ended questions on this application (I'll paste them next).",
-      "Answer in my voice using only facts from this project's instructions and files (my experience is only what's on my résumé; never invent anything). Respect any word or character limit, and give the answer ready to paste, with no preamble.",
-      asked.length > 1 ? "Reply with every answer under its own marker line and nothing else, like this:\n=== 1 ===\n<answer to question 1>\n=== 2 ===\n<answer to question 2>" : "",
+      rules,
+      asked.length > 1 ? markers : "",
       `Text of the page, as copied:\n${posting}`,
     ].filter(Boolean).join("\n\n");
   }
 
-  // Claude's reply -> the essay boxes it answers (marked orange: check them before you submit).
+  // Claude's reply -> the boxes it answers (outlined orange: check them before you submit). Text boxes
+  // get the answer; a list or a set of choices gets the option that matches it.
+  const norm = (t) => String(t || "").replace(/\s+/g, " ").trim().toLowerCase();
+  function put(el, a) {
+    if (el.type === "radio" || el.type === "checkbox") {
+      const group = el.closest("fieldset, [role=radiogroup], [role=group]") || el.form || document;
+      const hit = [...group.querySelectorAll(`input[name="${CSS.escape(el.name || "")}"]`)].find((x) => norm(x.labels?.[0]?.textContent || x.value) === norm(a));
+      if (!hit) return false;
+      hit.click();
+      return true;
+    }
+    if (el.tagName === "SELECT") {
+      const o = [...el.options].find((x) => norm(x.textContent) === norm(a));
+      if (!o) return false;
+      el.value = o.value;
+    } else {
+      const proto = el.tagName === "TEXTAREA" ? window.HTMLTextAreaElement.prototype : window.HTMLInputElement.prototype;
+      Object.getOwnPropertyDescriptor(proto, "value").set.call(el, a);   // the native setter, so React-style forms see the change
+      el.dispatchEvent(new window.Event("input", { bubbles: true }));
+    }
+    el.dispatchEvent(new window.Event("change", { bubbles: true }));
+    return true;
+  }
   function fillReply(text, boxes = asked.length ? asked : essayBoxes()) {
     const parts = String(text || "").split(/^\s*={2,}\s*(\d+)\s*={2,}\s*$/m), answers = {};
     if (parts.length < 3) { if (boxes.length === 1 && text.trim()) answers[1] = text.trim(); }
     else for (let i = 1; i < parts.length - 1; i += 2) answers[+parts[i]] = parts[i + 1].trim();
-    const set = Object.getOwnPropertyDescriptor(window.HTMLTextAreaElement.prototype, "value").set;
     let n = 0;
     boxes.forEach((x, i) => {
       const a = answers[i + 1];
-      if (!a) return;
-      set.call(x.el, a);           // the native setter, so React-style forms see the change
-      x.el.dispatchEvent(new window.Event("input", { bubbles: true }));
-      x.el.dispatchEvent(new window.Event("change", { bubbles: true }));
+      if (!a || !put(x.el, a)) return;
       x.el.style.outline = "2px solid #f0a020";
       n++;
     });
     return n;
   }
-  window.__caSupportEssays = { essayBoxes, claudePrompt, fillReply };      // for tests
+  window.__caSupportEssays = { essayBoxes, orangeBoxes, claudePrompt, fillReply, setFill: (r) => (lastFill = r) };      // for tests
 
   // ------------------------------------------------------------------ you press Submit
   // What you typed is kept for this job (written answers, picks), the way Blended remembers a form,
@@ -162,7 +225,7 @@
       <div class="seg"><button data-v="regular">2030</button><button data-v="2031">2031</button></div>
       <button class="b p" id="fill" title="Your profile, work history and saved answers, and a cover letter where the form has a box for one (the only Claude call). It never presses Next or Submit.">Fill easy fields</button>
       <button class="b" id="upload">Upload résumé here</button>
-      <button class="b" id="claude" title="Copies every essay question on this page (or the text you selected) and the job, for one chat in your Claude project">Ask Claude in my project ↗</button>
+      <button class="b" id="claude" title="Copies the questions for one chat in your Claude project: the text you selected; after Fill easy fields, only the boxes it left for you (orange); otherwise every essay question with the page">Ask Claude in my project ↗</button>
       <div id="replyBox" hidden><textarea id="reply" rows="4" placeholder="Paste Claude's reply here"></textarea>
         <button class="b" id="fillReply">Put the answers in the page</button></div>
       <button class="b" id="sheet">Reference sheet ↗</button>
@@ -183,7 +246,8 @@
     };
     $("fill").onclick = () => busy($("fill"), "Filling…", async () => {
       const r = await send({ type: "support_fill", variant: info.variant });
-      say(r.ok ? r.msg : "Couldn't fill: " + (r.error || "no answer from the page"));
+      if (r.ok) lastFill = r;
+      say(r.ok ? r.msg + (r.left ? " · Ask Claude now sends only those" : "") : "Couldn't fill: " + (r.error || "no answer from the page"));
     });
     $("upload").onclick = () => busy($("upload"), "Uploading…", async () => {
       const r = await send({ type: "support_upload", variant: info.variant });
@@ -193,8 +257,10 @@
       const ok = await copy(claudePrompt());
       await send({ type: "support_open", what: "claude" });
       $("replyBox").hidden = !asked.length;
+      const orange = lastFill || orangeBoxes().length;
       say(!ok ? "Opened your Claude project (copying failed: select the job text and copy it yourself)."
-        : asked.length ? `Opened your Claude project. The ${asked.length} essay question${asked.length > 1 ? "s" : ""} on this page and the job are on the clipboard: start a chat, paste (⌘V), then paste Claude's reply below.`
+        : asked.length ? `Opened your Claude project. The ${asked.length} ${orange ? "question" : "essay question"}${asked.length > 1 ? "s" : ""} ${orange ? "left for you (orange)" : "on this page"} and the job are on the clipboard: start a chat, paste (⌘V), then paste Claude's reply below.`
+        : orange && leftForYou().length ? "Opened your Claude project. The questions left for you are on the clipboard (this form is in a frame, so put Claude's answers in yourself)."
         : "Opened your Claude project. This job's details are on the clipboard: start a chat and paste (⌘V).");
     };
     $("fillReply").onclick = () => {

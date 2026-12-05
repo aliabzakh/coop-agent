@@ -24,6 +24,39 @@ assert.equal(d.getElementById("proj").value, "Sightline.");
 assert.equal(d.getElementById("st").value, "", "boxes it wasn't asked about stay empty");
 console.log("ok: Support essays — one message for every essay box, the reply goes back into those boxes, short-fact boxes left alone");
 
+// After "Fill easy fields": only the boxes it left for you (orange) go to Claude, without the page's text,
+// and the reply goes back into them (a text box, a list, a set of choices).
+{
+  const dom3 = new JSDOM(`<!doctype html><title>Intern at Acme</title><body><p>A very long posting about Acme's robots.</p><form>
+    <label for="why">Why do you want to work here?</label><textarea id="why" style="outline: 2px solid #e0a040"></textarea>
+    <label for="proj">Tell us about a project</label><textarea id="proj"></textarea>
+    <label for="src">How did you hear about us?</label><select id="src" style="outline: 2px solid #e0a040"><option>Select...</option><option>Job board</option><option>Friend</option></select>
+    <fieldset><legend>Willing to relocate?</legend><input type="radio" name="r" id="ry" style="outline: 2px solid #e0a040"><label for="ry">Yes</label><input type="radio" name="r" id="rn"><label for="rn">No</label></fieldset>
+    <label for="fn">First name</label><input id="fn" value="Ali" style="outline: 2px solid #e0a040">
+  </form></body>`, { runScripts: "outside-only", pretendToBeVisual: true, url: "https://boards.greenhouse.io/acme/jobs/2" });
+  const w3 = dom3.window; w3.__caNoLayout = true;
+  w3.chrome = { runtime: { sendMessage: (m, cb) => cb({ show: false }) }, storage: { onChanged: { addListener() {} }, local: { get: async () => ({}) } } };
+  w3.eval(fs.readFileSync(ROOT + "/extension/support.js", "utf8"));
+  const S3 = w3.__caSupportEssays, d3 = w3.document;
+  assert.deepEqual(S3.orangeBoxes().map((x) => x.label), ["Why do you want to work here?", "How did you hear about us?", "Willing to relocate?"], "answered boxes and plain ones are left out");
+  const m3 = S3.claudePrompt();
+  assert.ok(/3 questions left for me/.test(m3) && /options: Job board; Friend/.test(m3) && /options: Yes; No/.test(m3), m3);
+  assert.ok(!/very long posting/.test(m3) && !/Tell us about a project/.test(m3), "no page text, no other boxes");
+  assert.equal(S3.fillReply("=== 1 ===\nThe robots.\n=== 2 ===\nJob board\n=== 3 ===\nYes\n"), 3);
+  assert.equal(d3.getElementById("why").value, "The robots.");
+  assert.equal(d3.getElementById("src").selectedOptions[0].textContent, "Job board");
+  assert.ok(d3.getElementById("ry").checked);
+  // a form in another site's frame: the fill's own list stands in (questions only)
+  const dom4 = new JSDOM(`<!doctype html><title>Careers</title><body><p>Posting text</p></body>`, { runScripts: "outside-only", url: "https://acme.com/careers/1" });
+  const w4 = dom4.window; w4.__caNoLayout = true;
+  w4.chrome = w3.chrome;
+  w4.eval(fs.readFileSync(ROOT + "/extension/support.js", "utf8"));
+  w4.__caSupportEssays.setFill({ ok: true, left: 1, todo: [{ label: "Are you 18?", type: "radio", options: ["Yes", "No"] }, { label: "Resume", type: "file" }] });
+  const m4 = w4.__caSupportEssays.claudePrompt();
+  assert.ok(/1 question left for me:\n\n1\. Are you 18\? \(options: Yes; No\)/.test(m4) && !/Posting text/.test(m4), m4);
+  console.log("ok: Support after a fill — only the orange boxes go to Claude (no page text), the reply fills a text box, a list and a choice");
+}
+
 // You press Submit on a job you're doing yourself: what you typed goes to the agent (no password, no
 // contact basics), and the thank-you page that replaces the form marks it applied.
 (async () => {
