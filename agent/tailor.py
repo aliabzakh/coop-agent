@@ -12,6 +12,7 @@ The agent never writes new bullets or new skills. It can:
 Everything else in master.tex is copied verbatim, so the output is always something you wrote.
 """
 import json
+import pathlib
 import re
 import shutil
 import subprocess
@@ -19,7 +20,46 @@ import subprocess
 from . import llm
 from .config import DATA, MODEL_FAST, ROOT, profile, resume_variant, targets
 
-MASTER = ROOT / "resume" / "master.tex"
+MASTER = ROOT / "resume" / "master.tex"     # used only when the résumé you edit (resume.files) isn't there
+
+
+def source_tex(variant=None):
+    """The .tex you edit for this variant (targets.yaml -> resume.files, e.g. ~/Desktop/Resume/Resume_2030.tex),
+    or resume/master.tex when that file can't be found."""
+    variant = variant or resume_variant()
+    files = {str(k): v for k, v in ((targets().get("resume") or {}).get("files") or {}).items()}
+    if files.get(variant):
+        p = pathlib.Path(str(files[variant])).expanduser()
+        try:
+            if p.is_file():
+                return p
+        except OSError:          # no access to that folder: use the copy here
+            pass
+    return MASTER
+
+
+def master_tex(variant=None):
+    """The résumé's LaTeX for this variant. With only master.tex to go on, the 2031 copy changes just
+    the education line's "Expected 20xx"."""
+    variant = variant or resume_variant()
+    p = source_tex(variant)
+    tex = p.read_text()
+    if p == MASTER and variant == "2031":
+        tex = re.sub(r"\{Expected \d{4}\}", "{Expected 2031}", tex)
+    return tex
+
+
+def built_pdf(variant=None):
+    """The PDF your editor built from that .tex (LaTeX Workshop puts it in build/ next to it), if it's
+    there. Returns (path, current): current is False when the .tex was saved after the last build."""
+    src = source_tex(variant)
+    if src == MASTER:
+        return None, False
+    pdfs = [x for x in (src.parent / "build" / f"{src.stem}.pdf", src.with_suffix(".pdf")) if x.is_file()]
+    if not pdfs:
+        return None, False
+    pdf = max(pdfs, key=lambda x: x.stat().st_mtime)
+    return pdf, pdf.stat().st_mtime >= src.stat().st_mtime
 FIXED_SECTIONS = {"Education", "Skills"}
 
 
@@ -241,19 +281,30 @@ VARIANTS = {"regular": "Your résumé as written (graduating 2030)", "2031": "Sa
 
 
 def variant_tex(variant="regular"):
-    """master.tex, or the 2031 copy: only the education line's "Expected 20xx" changes."""
-    tex = MASTER.read_text()
-    if variant == "2031":
-        tex = re.sub(r"\{Expected \d{4}\}", "{Expected 2031}", tex)
-    return tex
+    return master_tex(variant)
 
 
 def master_pdf(variant=None):
+    """The résumé to upload: the PDF your editor built (always the latest you saved and built), else one
+    compiled here from the same .tex. A .tex saved after its last build is compiled here; if that fails,
+    the last build is used."""
     variant = variant or resume_variant()
+    built, current = built_pdf(variant)
+    if built and current:
+        return built
+    src = source_tex(variant)
     out = DATA / "resumes" / ("_master" if variant == "regular" else f"_master_{variant}")
     pdf = out / "resume.pdf"
-    if not pdf.exists() or pdf.stat().st_mtime < MASTER.stat().st_mtime:
-        compile_pdf(variant_tex(variant), out)
+    made_from = (out / "source").read_text() if (out / "source").exists() else ""
+    stale = not pdf.exists() or made_from != str(src) or pdf.stat().st_mtime < src.stat().st_mtime
+    if stale:
+        try:
+            compile_pdf(master_tex(variant), out)
+            (out / "source").write_text(str(src))
+        except Exception:
+            if built:
+                return built
+            raise
     return pdf
 
 
@@ -290,11 +341,11 @@ def tailor(job, jd, force=False):
     if not (force or tailoring_on() or _requested(job["id"]).exists()):
         return master_pdf(), "master résumé"
     pdf = out / "resume.pdf"
-    if pdf.exists() and pdf.stat().st_mtime >= MASTER.stat().st_mtime:
+    if pdf.exists() and pdf.stat().st_mtime >= source_tex().stat().st_mtime:
         if force:
             _requested(job["id"]).touch()
         return pdf, (out / "note.txt").read_text() if (out / "note.txt").exists() else ""
-    doc = parse(MASTER.read_text())
+    doc = parse(master_tex())
     try:
         choice = llm_choice(doc, job, jd) if (llm.available() and jd) else heuristic_choice(doc, jd or job.get("title", ""))
         pdf = compile_pdf(render(doc, choice), out)

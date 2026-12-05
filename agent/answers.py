@@ -507,8 +507,8 @@ def _finish(field, value, source):
 
 
 def resume_text():
-    from .tailor import MASTER, plain
-    body = MASTER.read_text().split(r"\begin{document}", 1)[-1]
+    from .tailor import master_tex, plain
+    body = master_tex().split(r"\begin{document}", 1)[-1]
     return plain(body)
 
 

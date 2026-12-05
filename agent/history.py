@@ -34,8 +34,8 @@ def _ym(s):
 def _resume_bullets(company):
     """The résumé's own bullets for that employer, as plain text."""
     try:
-        from .tailor import MASTER, parse, plain
-        for sec in parse(MASTER.read_text())["sections"]:
+        from .tailor import master_tex, parse, plain
+        for sec in parse(master_tex())["sections"]:
             for e in sec["entries"]:
                 if company.lower() in plain(e["head"]).lower():
                     return "\n".join(plain(b["tex"]) for b in e["bullets"])

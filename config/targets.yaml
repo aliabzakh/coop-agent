@@ -79,7 +79,11 @@ boost_keywords:                             # added to score when in the job tit
   "research (intern|scientist)|research co-?op": -2
 
 resume:
-  tailor: false             # false = every job gets resume/master.tex as written ("Tailor résumé" in the
+  files:                    # the résumé you edit, one .tex per variant. The agent uploads the PDF your editor builds
+    regular: ~/Desktop/Resume/Resume_2030.tex    # (build/Resume_2030.pdf next to it), or compiles the .tex itself if
+    "2031": ~/Desktop/Resume/Resume_2031.tex     # you saved after the last build. Form answers, Support and cover
+                                                 # letters read the same .tex. Missing -> resume/master.tex.
+  tailor: false             # false = every job gets your résumé as written ("Tailor résumé" in the
                             # dashboard makes a reordered copy for one job). true = Claude reorders it for every job.
   variant: regular          # regular = résumé and forms say you graduate in 2030 (profile.yaml); "2031" = both say
                             # 2031. The Support page and the on-page button can pick either for one form.
