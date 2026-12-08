@@ -92,7 +92,9 @@ NO_SPONSOR = re.compile(r"(unable|not able|cannot|can ?not|do(es)? not|won.?t|wi
                         r"|\bwithout (the need for )?(current or future )?(visa )?sponsorship\b|\bno (visa )?sponsorship\b|not eligible for (visa )?sponsorship"
                         r"|\b(must|will) not (now or in the future )?require\b[^.\n]{0,60}\bsponsorship|\bj-?1\b[^.\n]{0,40}\bnot eligible"
                         # "must be authorized to work for any employer in the U.S." / "Authorization to work in the U.S. (including CPT and OPT)"
-                        r"|authori[sz]ed to work for any employer in the (u\.?s|united states)|authori[sz]ation to work in the (u\.?s\.?|united states) \(including cpt", re.I)
+                        r"|authori[sz]ed to work for any employer in the (u\.?s|united states)|authori[sz]ation to work in the (u\.?s\.?|united states) \(including cpt"
+                        # Smartsheet: "must be legally authorized to work in the US on an ongoing basis"
+                        r"|(authori[sz]ed|eligible) to work in the (u\.?s\.?|united states) on an ongoing basis", re.I)
 
 
 def _us_needs_sponsorship():
