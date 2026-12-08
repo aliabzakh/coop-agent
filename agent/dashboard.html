@@ -500,8 +500,7 @@ const jobInfo=x=>`<span class="co">${postLink(x)}</span> · ${esc(x.title)} <spa
 const postLink=(x,inner)=>`<a href="${esc(x.url)}" target="_blank" onclick="return openLink(event,this.href)">${inner??esc(x.company)}</a>`;
 // Job postings open in one window of their own: the first link makes it, later ones add a tab to it.
 // Without the extension (or with ⌘/Ctrl/Shift/middle click) the browser opens it as usual.
-// Today's links go to the agent's jobs window; the Support page's open beside it, a new tab in this window.
-function openLink(ev,url){if(ev.metaKey||ev.ctrlKey||ev.shiftKey||ev.altKey||ev.button)return true;if(!ACT.ext_id||tab==="support")return true;
+function openLink(ev,url){if(ev.metaKey||ev.ctrlKey||ev.shiftKey||ev.altKey||ev.button)return true;if(!ACT.ext_id)return true;
   ext({type:"open_link",url}).then(r=>{if(!r.ok)window.open(url,"_blank")});return false}
 const QT={sel:SEL,selName:"SEL",idsName:"QT.ids",redraw:"drawQueue",setFilter:"qSetFilter",more:"qShown+=50;drawQueue()",empty:'Queue is empty. Hit "Scrape now".',
   acts:x=>`${x.ats==="email"?`<a href="mailto:${esc(mailOf(x))}?subject=${encodeURIComponent(x.title)}" title="${esc(x.note||"")}"><button class="primary">Email ${esc(mailOf(x))}</button></a> <button onclick="setS('${x.id}','applied')">I applied</button> `

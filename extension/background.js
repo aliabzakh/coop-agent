@@ -186,7 +186,14 @@ async function liveWindow(id) {
 
 // Job postings you open from the dashboard's tables: the first opens a window of their own,
 // later ones open as new tabs in it (a fresh window again once you close it).
-async function openInJobsWindow(url) {
+// One at a time: two quick clicks would otherwise each make a window before the first was saved.
+let jobsWindowLock = Promise.resolve();
+function openInJobsWindow(url) {
+  const run = jobsWindowLock.then(() => openInJobsWindowNow(url));
+  jobsWindowLock = run.catch(() => {});
+  return run;
+}
+async function openInJobsWindowNow(url) {
   if (!/^https?:\/\//i.test(url || "")) return false;
   const st = await getState();
   const win = await liveWindow(st.jobsWindowId);
