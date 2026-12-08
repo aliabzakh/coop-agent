@@ -528,14 +528,36 @@ async function supportInfo() {        // your Claude project, the default résum
 }
 
 // Fill (or upload the résumé) on one of your own tabs: rules only, nothing queued, no Claude.
+// A Support fill that pressed Next on a page that loads a new document: the fill goes on there.
+const SUPPORT_ADVANCING = {};      // tabId -> {at, filled, failed, pages}: what the page had done when it pressed Next
 async function supportOnTab(tab, type, variant = "", jobId = "") {
-  await inject(tab.id);
   const s = await supportInfo();
   const id = jobId || "m-" + Math.abs([...tab.url].reduce((h, ch) => (h * 31 + ch.charCodeAt(0)) | 0, 7)).toString(36);
   const job = { id, company: new URL(tab.url).hostname, title: tab.title, url: tab.url, ats: "manual" };
-  const f = await bestFrame(tab.id);
-  const r = await chrome.tabs.sendMessage(tab.id, { type, job, variant: variant || s.variant || "regular", name: s.upload_name }, { frameId: f.id }).catch((e) => ({ error: e.message }));
-  return r || { error: "no answer from the page" };
+  const sum = { filled: 0, failed: 0, pages: 0 };
+  for (let hop = 0; ; hop++) {
+    await inject(tab.id);
+    const f = await bestFrame(tab.id);
+    delete SUPPORT_ADVANCING[tab.id];
+    const r = await chrome.tabs.sendMessage(tab.id, { type, job, variant: variant || s.variant || "regular", name: s.upload_name }, { frameId: f.id }).catch((e) => ({ error: e.message }));
+    if (type !== "support_fill") return r || { error: "no answer from the page" };
+    const went = !r?.ok && SUPPORT_ADVANCING[tab.id];      // its answer went with the old page: what it said before Next
+    for (const k of Object.keys(sum)) sum[k] += (went || r)?.[k] || 0;
+    if (!went || hop >= 11) {
+      if (!r?.ok || hop === 0) return r || { error: "no answer from the page" };
+      const msg = `Filled ${sum.filled} field${sum.filled === 1 ? "" : "s"} over ${sum.pages} pages` + (sum.failed ? ` · ${sum.failed} didn't take (red)` : "")
+        + (r.left ? ` · ${r.left} required left for you (orange)` : "");
+      return { ...r, ...sum, msg };
+    }
+    // its Next loaded a new page (the fill's document went with it): wait for that one, then fill it too
+    for (let i = 0; i < 40; i++) {
+      await sleep(500);
+      const t = await chrome.tabs.get(tab.id).catch(() => null);
+      if (!t) return { error: "the tab was closed" };
+      if (t.status === "complete" && i >= 2) break;
+    }
+    await sleep(1500);
+  }
 }
 
 // Put a tab in the waiting window under its group ("Ready to submit" / "Stuck").
@@ -766,6 +788,7 @@ chrome.runtime.onMessage.addListener((msg, sender, reply) => {
         const agentTab = st.current?.tabId === sender.tab?.id || !!st.parked[sender.tab?.id] || sender.tab?.windowId === st.windowId;
         return reply({ show: c.mode === "support" && !agentTab && !supportHidden.includes(hostName), variant: supportVariant || s.variant || "regular" });
       }
+      case "support_advancing": if (sender.tab) SUPPORT_ADVANCING[sender.tab.id] = { at: Date.now(), filled: msg.filled || 0, failed: msg.failed || 0, pages: msg.pages || 0 }; return reply({ ok: true });
       case "support_fill": case "support_upload": return reply(sender.tab ? await supportOnTab(sender.tab, msg.type, msg.variant) : { error: "no tab" });
       // You pressed Submit on a job you're doing yourself (fields: what you typed), or its confirmation showed
       case "support_submitted": return reply(await api("/api/support/submitted", { method: "POST",

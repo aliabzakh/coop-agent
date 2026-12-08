@@ -44,8 +44,9 @@ tools (`mcp__claude-in-chrome__*`, loaded in one ToolSearch call).
    text (the site goes to the account queue by itself). At most 10 calls per job. Never use
    Google/LinkedIn/Microsoft/Apple sign-in.
 3. `await coop.fill("<job tab's exact current URL>")`: the rules fill contact details, education,
-   GPA, links, work history, saved answers and demographics, and upload the résumé. Don't check or
-   redo those. `fill.todo` lists required fields still empty (`{label, type, options}`);
+   GPA, links, work history, saved answers and demographics, and upload the résumé. A page it fills
+   completely goes on to the next by itself (never Submit), so the tab may be a later step when it
+   returns. Don't check or redo those. `fill.todo` lists required fields still empty (`{label, type, options}`);
    `upload.ok` false means the résumé didn't go in.
 4. Fill only the `fill.todo` fields: `find` each by its label, then `form_input` (or click, for
    custom dropdowns). Answers follow `instructions.md`. For work authorization or written

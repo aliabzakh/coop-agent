@@ -1579,30 +1579,44 @@
   }
 
   // ------------------------------------------------------------------ Support mode (the on-page button)
-  // One pass of the rules over this page: your profile, work history and saved answers only. No
-  // Claude, nothing queued, never a Next or Submit click. Orange fields are yours; red ones didn't take.
+  // The rules over this page: your profile, work history and saved answers only. No Claude, nothing
+  // queued, never Submit. A page they fill completely (every required field set, nothing red, no
+  // errors, and the way on is Next / Continue) goes on to the next one by itself, so a multi-page form
+  // takes one press; it stops on the first page that leaves something for you, or that ends in Submit.
+  // Orange fields are yours; red ones didn't take.
+  const SUPPORT_PAGES = 12;
   async function supportFill(job, variant) {
     job = { ...job, variant };
     const ctx = { support: true, plan: [], tried: {} };
+    let filled = 0, failed = 0, pages = 0;
     try {
-      if (dismissCookies()) await sleep(700);
-      await ensureEntries(ctx);
-      const r = await fillByRules(job, ctx);
-      const plan = r.plan || [];
-      const filled = plan.filter((x) => x.filled === true).length, failed = plan.filter((x) => x.filled === false).length;
+      for (;;) {
+        if (dismissCookies()) await sleep(700);
+        await ensureEntries(ctx);
+        const r = await fillByRules(job, ctx);
+        const plan = r.plan || [];
+        filled += plan.filter((x) => x.filled === true).length;
+        failed += plan.filter((x) => x.filled === false).length;
+        pages++;
+        if (orphaned || pages >= SUPPORT_PAGES || !(await canAdvance(plan))) break;
+        // the page may load a new document: the worker then fills that one (supportOnTab)
+        await send({ type: "support_advancing", filled, failed, pages });
+        if (!(await advance(ctx))) break;
+        ctx.tried = {};
+      }
       const open = Object.values(REG).filter((f) => f.required && !fieldFilled(f));
       const left = open.length;
-      const msg = `Filled ${filled} field${filled === 1 ? "" : "s"} from your profile` + (failed ? ` · ${failed} didn't take (red)` : "")
+      const msg = `Filled ${filled} field${filled === 1 ? "" : "s"}` + (pages > 1 ? ` over ${pages} pages` : " from your profile") + (failed ? ` · ${failed} didn't take (red)` : "")
         + (left ? ` · ${left} required left for you (orange)` : "");
       overlay(msg);
       // What's still open, so Claude in Chrome fills only these instead of reading the whole page.
       // (The résumé slot is left out: the upload that follows this fill takes it.)
       const todo = open.filter((f) => !(f.type === "file" && /resume|résumé|\bcv\b/i.test(f.label)))
         .map((f) => ({ label: f.label.slice(0, 200), type: f.type, ...(f.options?.length ? { options: f.options.slice(0, 15) } : {}) }));
-      return { ok: true, filled, failed, left, msg, todo };
+      return { ok: true, filled, failed, left, pages, msg, todo };
     } catch (e) {
       overlay("Couldn't fill this page: " + String(e.message || e).slice(0, 120));
-      return { ok: false, error: String(e.message || e) };
+      return { ok: false, error: String(e.message || e), filled, failed, pages };
     }
   }
   // Put the résumé you picked into this page's résumé slot (or its only file slot).

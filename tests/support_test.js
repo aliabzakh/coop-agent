@@ -76,6 +76,7 @@ function page() {
   assert.ok(filled < 3, `stopped part-way (filled ${filled} of 3)`);
   assert.match(d.getElementById("__ca_status")?.textContent || "Stopped", /Stopped|Filled|Co-op/);
   console.log("ok: support — fills the easy fields by rules only (no Claude, no Next/Submit), uploads the 2031 résumé, Stop halts mid-fill; no Claude look when only your questions are left");
+  await pagesTest();
   await accountTests();
   process.exit(0);
 })().catch((e) => { console.error(e); process.exit(1); });
@@ -107,4 +108,37 @@ async function accountTests() {
   assert.deepEqual(r1, r2);
   assert.equal(sent.filter((t) => t === "account").length - peeks, 1, "one account step, not two");
   console.log("ok: support — the account step runs for your project's Claude in Chrome (a page without one says so; a site it may not use is left to you; two calls at once run one step)");
+}
+
+// A multi-page form: a page the rules fill completely goes on by itself (Next, never Submit); the fill
+// stops on the first page that leaves something for you.
+async function pagesTest() {
+  const dom = new JSDOM(`<!doctype html><body><form id="f">
+   <div class="field"><label for="fn">First name</label><input id="fn" required></div>
+   <div class="field"><label for="ln">Last name</label><input id="ln" required></div>
+   <button type="button" id="next">Next</button></form></body>`, { runScripts: "outside-only", pretendToBeVisual: true });
+  const w = dom.window; w.__caNoLayout = true; w.CSS = { escape: (s) => s.replace(/([^\w-])/g, "\\$1") };
+  const d = w.document, sent = [], clicks = [];
+  const VAL = { "First name": "Ali", "Last name": "Abzakh", Email: "me@example.com", Phone: "555" };
+  let listener = null;
+  w.chrome = { runtime: { id: "x", onMessage: { addListener: (fn) => (listener = fn) }, sendMessage: (m, cb) => {
+    sent.push(m.type);
+    if (m.type === "api" && m.path === "/api/plan") return cb({ job_id: "k", upload_name: "R.pdf", asks: 0, plan: m.body.fields.map((f) => VAL[f.label]
+      ? { key: f.key, label: f.label, action: "fill", value: VAL[f.label], source: "profile" } : { key: f.key, label: f.label, action: "ask", source: "needs you" }) });
+    cb({});
+  } } };
+  // page 2 is all yours to fill too; page 3 has a question for you and ends in Submit
+  const pages = [`<div class="field"><label for="em">Email</label><input id="em" required></div><div class="field"><label for="ph">Phone</label><input id="ph" required></div><button type="button" id="next">Continue</button>`,
+    `<div class="field"><label for="why">Why us?</label><textarea id="why" required></textarea></div><button type="submit" id="sub">Submit application</button>`];
+  d.addEventListener("click", (e) => { const b = e.target.closest("button"); if (!b) return; clicks.push(b.id); if (b.id === "next") d.getElementById("f").innerHTML = pages.shift(); }, true);
+  w.eval(fs.readFileSync(ROOT + "/extension/content.js", "utf8"));
+  const r = await new Promise((res) => listener({ type: "support_fill", job: { id: "m-3", url: "https://x" }, variant: "regular" }, {}, res));
+  assert.ok(r.ok, JSON.stringify(r));
+  assert.equal(r.pages, 3, JSON.stringify(r));
+  assert.equal(r.filled, 4);
+  assert.equal(r.left, 1, "the question on the last page is yours");
+  assert.deepEqual(clicks, ["next", "next"], "Next twice, never Submit");
+  assert.ok(sent.filter((t) => t === "support_advancing").length === 2, "the worker hears of each Next (pages that load a new document)");
+  assert.match(r.msg, /over 3 pages/);
+  console.log("ok: support — a page filled completely goes on to the next by itself; stops at the page that needs you, never Submit");
 }
