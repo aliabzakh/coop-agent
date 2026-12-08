@@ -11,7 +11,7 @@ const dom = new JSDOM(`<!doctype html><body><form>
 </form></body>`, { runScripts: "outside-only", pretendToBeVisual: true });
 const w = dom.window; w.__caNoLayout = true; w.CSS = { escape: (s) => s.replace(/([^\w-])/g, "\\$1") };
 let uploads = 0, typed = 0;
-const VAL = { "Are you over 18?": "Yes", "First name": "Ali", Resume: "__RESUME__", School: "University of Waterloo", "Are you a returning applicant?": "No" };
+const VAL = { "Are you over 18?": "Yes", "First name": "Alex", Resume: "__RESUME__", School: "University of Waterloo", "Are you a returning applicant?": "No" };
 w.chrome = { runtime: { id: "x", onMessage: { addListener() {} }, sendMessage: (m, cb) => {
   if (m.type === "file") { uploads++; return cb({ b64: "JVBERg==" }); }
   if (m.type === "api" && m.path === "/api/plan") return cb({ plan: m.body.fields.filter((f) => VAL[f.label]).map((f) => ({ key: f.key, label: f.label,
@@ -29,20 +29,20 @@ d.getElementById("cv").addEventListener("change", (e) => { const n = e.target.fi
   const ctx = {};
   await w.__caTest.fillByRules({ id: "t" }, ctx);
   assert.equal(d.getElementById("ageY").checked, true, "a radio with a value attribute still gets picked");
-  d.getElementById("fn").value = "Ali (edited by you)";
+  d.getElementById("fn").value = "Alex (edited by you)";
   d.querySelector("form").insertAdjacentHTML("beforeend", `<div class="field"><label for="ra">Are you a returning applicant?</label><select id="ra"><option></option><option>Yes</option><option>No</option></select></div>`);
   const typedBefore = typed;
   await w.__caTest.fillByRules({ id: "t" }, ctx);     // the new question appeared: rules run again
   assert.equal(uploads, 1, "résumé uploaded once");
   assert.equal(typed - typedBefore, 0, "school box not retyped");
-  assert.equal(d.getElementById("fn").value, "Ali (edited by you)", "your edit kept");
+  assert.equal(d.getElementById("fn").value, "Alex (edited by you)", "your edit kept");
   assert.equal(d.querySelector(".select__single-value").textContent, "University of Waterloo");
   assert.equal(d.getElementById("ra").value, "No", "the new question still gets filled");
   // everything required is filled and Submit is the only way on: no look from Claude needed
   d.querySelector("form").insertAdjacentHTML("beforeend", `<button type="submit">Submit application</button>`);
   d.querySelectorAll("input,select").forEach((e) => e.setAttribute("required", ""));
   assert.equal(await w.__caTest.readyByRules([]), false, "no résumé attached yet");
-  d.getElementById("cv").closest(".field").insertAdjacentHTML("beforeend", `<span>Ali_Abzakh_Resume.pdf</span>`);   // jsdom cannot attach files
+  d.getElementById("cv").closest(".field").insertAdjacentHTML("beforeend", `<span>Alex_Example_Resume.pdf</span>`);   // jsdom cannot attach files
   assert.equal(await w.__caTest.readyByRules([]), true);
   assert.equal(await w.__caTest.readyByRules([{ filled: false }]), false, "a rule fill that failed still gets a look");
   d.querySelector("form").insertAdjacentHTML("beforeend", `<div class="field"><label for="why">Why us?</label><textarea id="why" required></textarea></div>`);

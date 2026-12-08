@@ -1,6 +1,9 @@
 """Run: python -m pytest tests  (or: python tests/test_core.py)"""
+import os
 import sys
 import pathlib
+
+os.environ["COOP_AGENT_EXAMPLE"] = "1"     # the example profile, letters and résumé, never your own
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent.parent))
 
@@ -487,7 +490,7 @@ def test_learning():
         w1, w2, g1 = db.get_job("w1"), db.get_job("w2"), db.get_job("g1")
         seen = lambda **kw: {"type": "prompt", "planned": None, "same": False, **kw}
         hear = seen(label="How Did You Hear About Us?", value="Career Websites")
-        learn.record(w1, "", [hear, seen(label="First Name", type="text", value="Ali", planned="profile", same=True),          # a rule's own value: not kept
+        learn.record(w1, "", [hear, seen(label="First Name", type="text", value="Alex", planned="profile", same=True),          # a rule's own value: not kept
                               seen(label="Gender", type="listbox", value="Male"), seen(label="Password", type="text", value="hunter2"),
                               seen(label="Why us?", type="textarea", value="Because " * 30),
                               seen(label="Job Title", hint="workExperience-1--jobTitle", type="text", value="Intern")])
@@ -763,7 +766,7 @@ def test_support_fill_and_2031():
                   {"key": "c", "label": "Expected graduation year", "type": "text", "required": True}]
         out = server.plan(server.PlanIn(job_id="m-x", url="https://careers.example.com/apply", fields=fields, support=True, variant="2031"))
         by = {s["key"]: s for s in out["plan"]}
-        assert by["a"]["value"] == "Ali" and by["c"]["value"] == "2031" and by["b"]["action"] == "ask"
+        assert by["a"]["value"] == "Alex" and by["c"]["value"] == "2031" and by["b"]["action"] == "ask"
         with db.conn() as c:
             assert not c.execute("SELECT 1 FROM jobs").fetchone() and not c.execute("SELECT 1 FROM questions").fetchone()
         assert build_plan([fields[2]], US_JOB)[0]["value"] == str(__import__("agent.config").config.profile()["education"]["graduation_year"])

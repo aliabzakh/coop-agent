@@ -1,0 +1,39 @@
+# Example cover-letter paragraph library. Your own goes in config/letter_blocks.yaml (gitignored),
+# which the dashboard's "Cover letters" tab creates the first time you save.
+#
+# Your cover-letter paragraph library.
+# Claude writes only the opening paragraph for each company (researched, short) and then
+# picks paragraphs from this list, copied word for word. Edit these freely; the dashboard's
+# "Cover letters" tab edits this same file. Every paragraph here must be true.
+#
+#   key:      short id (letters and underscores)
+#   title:    what it's about, shown in the dashboard
+#   kind:     body | closing
+#   tags:     words that say which jobs it fits (used when there's no API key, and as hints)
+#   text:     the paragraph itself, in your voice
+
+
+blocks:
+  - key: main_project
+    title: Your strongest project
+    kind: body
+    tags: [software, machine learning, hackathon]
+    text: >-
+      Replace this with a paragraph about your strongest project: what you built, the hard part, and
+      the result, in your own voice. Every paragraph here must be true; letters copy it word for word.
+
+  - key: internship
+    title: Your last internship or job
+    kind: body
+    tags: [software, data, internship]
+    text: >-
+      Replace this with a paragraph about your last internship or job: what you owned, what you shipped,
+      and who used it.
+
+  - key: closing
+    title: Closing
+    kind: closing
+    tags: []
+    text: >-
+      Thank you for considering my application. I would be glad to talk about how I could contribute
+      to your team this term.

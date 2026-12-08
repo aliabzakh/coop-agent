@@ -32,7 +32,7 @@ console.log("ok: Support essays — one message for every essay box, the reply g
     <label for="proj">Tell us about a project</label><textarea id="proj"></textarea>
     <label for="src">How did you hear about us?</label><select id="src" style="outline: 2px solid #e0a040"><option>Select...</option><option>Job board</option><option>Friend</option></select>
     <fieldset><legend>Willing to relocate?</legend><input type="radio" name="r" id="ry" style="outline: 2px solid #e0a040"><label for="ry">Yes</label><input type="radio" name="r" id="rn"><label for="rn">No</label></fieldset>
-    <label for="fn">First name</label><input id="fn" value="Ali" style="outline: 2px solid #e0a040">
+    <label for="fn">First name</label><input id="fn" value="Alex" style="outline: 2px solid #e0a040">
   </form></body>`, { runScripts: "outside-only", pretendToBeVisual: true, url: "https://boards.greenhouse.io/acme/jobs/2" });
   const w3 = dom3.window; w3.__caNoLayout = true;
   w3.chrome = { runtime: { sendMessage: (m, cb) => cb({ show: false }) }, storage: { onChanged: { addListener() {} }, local: { get: async () => ({}) } } };
@@ -61,7 +61,7 @@ console.log("ok: Support essays — one message for every essay box, the reply g
 // contact basics), and the thank-you page that replaces the form marks it applied.
 (async () => {
   const dom2 = new JSDOM(`<!doctype html><body><form id="f">
-    <label for="fn">First name</label><input id="fn" value="Ali">
+    <label for="fn">First name</label><input id="fn" value="Alex">
     <label for="pw">Password</label><input id="pw" type="password" value="hunter2">
     <label for="why">Why us?</label><textarea id="why">Because robots.</textarea>
     <label for="src">How did you hear about us?</label><select id="src"><option>Choose</option><option selected>Job board</option></select>

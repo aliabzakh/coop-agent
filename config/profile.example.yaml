@@ -1,0 +1,153 @@
+# Example profile. Copy it to config/profile.yaml (gitignored) and make it yours:
+#   cp config/profile.example.yaml config/profile.yaml
+# The agent uses config/profile.yaml when it exists, this file when it doesn't.
+#
+# Everything the agent is allowed to say about you.
+# Rule: if an answer isn't here, on your résumé, or in your saved answers, the agent
+# ASKS you (dashboard "Needs you") instead of guessing. Blank / null = "ask me".
+
+name:
+  first: Alex
+  last: Example
+  preferred: Alex
+pronouns: ""                 # e.g. "he/him". Blank = skip optional pronoun fields.
+
+contact:
+  # Typed into every application form and used to create accounts, so verification codes and
+  # links land in the Gmail the agent reads. Your résumé and cover letters keep the UW address.
+  email: you@gmail.com
+  school_email: you@uwaterloo.ca      # only for fields that ask for a school / university / student email
+  phone: "+1 825-555-0142"
+  linkedin: https://www.linkedin.com/in/your-name/
+  github: https://github.com/your-name
+  website: ""                # portfolio; GitHub is used when blank
+
+location:
+  city: Waterloo
+  province: Ontario
+  province_code: "ON"
+  country: Canada
+  postal_code: "N2L 3G3"            # some forms require it
+  street_address: "200 University Ave W"         # rarely required
+  county: "Waterloo Region"                       # US-style forms ask for a county
+
+education:
+  school: University of Waterloo
+  degree: Bachelor of Software Engineering
+  degree_level: Bachelor's
+  major: Software Engineering
+  start: September 2026
+  graduation_month: April
+  graduation_year: 2030      # your choice; your sequence actually ends April 2031
+  current_term: 1A
+  currently_enrolled: true
+  gpa: "3.85"                # cumulative; a list of ranges gets the one that holds it
+  gpa_scale: "4.0"
+
+# Work history, exactly as on your résumé (resume/master.tex). Used by forms that make you type
+# it in again (Workday's "My Experience"). Dates are YYYY-MM. When a form insists on a day, the
+# 1st is used for a start and the last day of the month for an end, unless you add start_day /
+# end_day here. Leave `description` out and the résumé's bullets for that job are used.
+experience:
+  - company: Northwind Credit Union
+    title: Intern - Data and Reporting
+    location: Halifax, NS
+    start: 2025-07
+    end: 2025-08
+  - company: Voltaic Racing    # a student design team (extracurricular on the résumé); no end: you're still on it
+    title: Powertrain Team Lead
+    location: Waterloo, ON
+    start: 2026-09
+  - company: Lakeview Secondary School
+    title: Computer Science Teacher Assistant
+    location: Victoria, BC
+    start: 2025-09
+    end: 2026-02
+  - company: Mathnasium Riverside
+    title: Grader and Classroom Assistant
+    location: Victoria, BC
+    start: 2025-09
+    end: 2026-08
+    # off the résumé since Dec 2026 (space), so its bullet lives here for forms that ask
+    description: Graded and tutored 50+ students from basic arithmetic through Grade 12+ math.
+
+# resume_only: you've worked at no company and done nothing beyond what your résumé lists, so
+# "Have you worked for X?", "published a paper?", "used an oscilloscope?" (not on the résumé) are
+# answered No / none, by the rules and by Claude. Preferences (location, team, pay) still ask you.
+experience_policy: resume_only
+
+work_terms:                  # from the SE sequence
+  next_term: Summer 2027
+  start_date: May 2027
+  end_date: August 2027
+  duration: "4 months (May - August 2027)"
+  future_terms: ["Winter 2028 (Jan-Apr)", "Fall 2028 (Sep-Dec)", "Summer 2029 (May-Aug)", "Winter 2030 (Jan-Apr)", "Summer 2030 (May-Aug)"]
+
+work_authorization:
+  citizenship: Canadian
+  canada:
+    authorized: true
+    needs_sponsorship: false
+  united_states:
+    authorized: false
+    # Your call (see README "US work authorization"). true = answer "Yes" to
+    # "will you require sponsorship", the strictly accurate answer for a J-1.
+    needs_sponsorship: true
+    explanation: >-
+      I'm a Canadian citizen. For a US internship I would work on a J-1 intern visa
+      through a third-party sponsor (arranged with University of Waterloo co-op), so no
+      H-1B petition is needed; Canadians obtain it at the port of entry.
+  other:
+    authorized: false
+    needs_sponsorship: true
+
+over_18: true                # true/false. null = asked once, then remembered
+
+preferences:
+  willing_to_relocate: true
+  onsite_ok: true
+  hybrid_ok: true
+  remote_ok: true
+  salary_expectation: "Open to the standard intern rate for the role"
+  # The number for forms that insist on one: per hour, full time (x 2080 h for a yearly figure
+  # or a bracket). Same number on US forms ("local currency").
+  salary_hourly: 25
+  salary_currency: CAD
+  how_did_you_hear: "Job board"
+
+eeo:                         # voluntary; "decline" picks "I don't wish to answer"
+  gender: decline
+  race_ethnicity: decline
+  hispanic_latino: decline
+  veteran: "I am not a protected veteran"
+  disability: decline
+  lgbtq: decline
+
+consent:
+  # Auto-tick "I certify my information is accurate" / "I have read the privacy notice".
+  acknowledge_accuracy_and_privacy: true
+  marketing_or_sms_opt_in: false
+
+spoken_languages: ["English (fluent)", "French (fluent)", "Spanish (intermediate)"]
+
+# Facts the agent may use when writing short answers ("Why us?", "Tell us about a
+# project"). It also reads your résumé. Add anything true you want it to be able to say.
+about_me: |
+  First-year Software Engineering student at the University of Waterloo, most excited
+  about computer vision and ML systems that run on real hardware.
+  Replace this with your projects, awards and internships, in a few plain sentences each.
+
+# Fixed answers for recurring questions. Key = regex matched against the question
+# (case-insensitive), value = answer. Checked before anything else.
+fixed_answers:
+  "(ever|previously|currently|formerly|before).{0,40}(employ|work)(ed|ing)? (by|for|at) |(ever|previously|currently|formerly|before).{0,40}employed with |(employ|work)(ed|ing)? (by|for|at) .{0,40}(before|previously)|former (employee|intern)": "No"
+  "relative|family member|related to (any|an|a) (current )?(\\w+ )?(employee|director)": "No"
+  "non-?compete|restrictive covenant|non-?solicit": "No"
+  "security clearance": "No"
+  "u\\.?s\\.? citizen": "No"
+  "export control|\\bitar\\b|\\bear\\b": "No"
+  "returning to school|continuing (your )?(education|studies)|enrolled.*after the internship": "Yes"
+  "(presently|currently) employed by any company|booking holdings": "No"
+  "deloitte|independent auditor": "No"
+  "personal relationship with (a |any )?(current )?\\w* ?employee|close personal relationship": "No"
+  "added your full legal name": "Yes"

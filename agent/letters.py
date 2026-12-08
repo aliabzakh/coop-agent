@@ -16,10 +16,10 @@ import time
 import yaml
 
 from . import llm
-from .config import DATA, MODEL_SMART, ROOT, profile, targets
+from .config import DATA, MODEL_SMART, ROOT, personal, profile, targets
 from .score import countries
 
-BLOCKS = ROOT / "config" / "letter_blocks.yaml"
+BLOCKS = personal(ROOT / "config" / "letter_blocks.yaml")   # the example library until you have your own
 LETTERS = DATA / "letters"
 COMPANIES = LETTERS / "_companies"
 HEADER = BLOCKS.read_text().split("\nblocks:", 1)[0] if BLOCKS.exists() else ""
@@ -33,14 +33,16 @@ def settings():
 
 # ---------------------------------------------------------------- library
 def load_blocks():
-    if not BLOCKS.exists():
+    p = personal(BLOCKS.with_name("letter_blocks.yaml"))     # yours once you've saved one
+    if not p.exists():
         return []
-    return (yaml.safe_load(BLOCKS.read_text()) or {}).get("blocks") or []
+    return (yaml.safe_load(p.read_text()) or {}).get("blocks") or []
 
 
 def save_blocks(blocks):
     body = yaml.safe_dump({"blocks": blocks}, sort_keys=False, allow_unicode=True, width=100)
-    BLOCKS.write_text((HEADER.rstrip() + "\n\n" if HEADER else "") + body)
+    # Saving never edits the example: it writes your own library, which is used from then on.
+    (ROOT / "config" / "letter_blocks.yaml").write_text((HEADER.rstrip() + "\n\n" if HEADER else "") + body)
 
 
 def upsert_block(key, title, text, kind="body", tags=None):

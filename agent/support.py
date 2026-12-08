@@ -9,7 +9,7 @@ text for your Claude project. Nothing here calls Claude.
 """
 import re
 
-from .config import DATA, ROOT, profile
+from .config import DATA, ROOT, personal, profile
 from .tailor import VARIANTS
 
 
@@ -229,7 +229,7 @@ def project_context():
     out = DATA / "claude_project"
     out.mkdir(exist_ok=True)
     (out / "instructions.md").write_text(text)
-    shutil.copyfile(ROOT / "config" / "profile.yaml", out / "profile.yaml")
+    shutil.copyfile(personal(ROOT / "config" / "profile.yaml"), out / "profile.yaml")
     try:
         pdf = master_pdf()
         for old in out.glob("*.pdf"):

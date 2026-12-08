@@ -21,7 +21,7 @@ function page() {
   Object.defineProperty(w.HTMLInputElement.prototype, "files", { get() { return this._files || []; }, set(v) { this._files = v; }, configurable: true });
   const log = { paths: [], bodies: [], files: [], clicks: [] };
   let listener = null;
-  const VAL = { "First name": "Ali", "Last name": "Abzakh", Email: "me@example.com" };
+  const VAL = { "First name": "Alex", "Last name": "Example", Email: "me@example.com" };
   w.chrome = { runtime: { id: "x", onMessage: { addListener: (fn) => (listener = fn) }, sendMessage: (m, cb) => {
     if (m.type === "api") { log.paths.push(m.path); if (m.body) log.bodies.push(m.body); }
     if (m.type === "file") { log.files.push(m.kind); return cb({ b64: "JVBERg==" }); }
@@ -43,7 +43,7 @@ function page() {
   let { d, log, ask } = page();
   const r = await ask({ type: "support_fill", job: { id: "m-1", url: "https://x" }, variant: "2031" });
   assert.ok(r.ok, JSON.stringify(r));
-  assert.equal(d.getElementById("fn").value, "Ali");
+  assert.equal(d.getElementById("fn").value, "Alex");
   assert.equal(d.getElementById("em").value, "me@example.com");
   assert.equal(d.getElementById("why").value, "", "an open question is left for you");
   assert.equal(r.filled, 3);
@@ -119,7 +119,7 @@ async function pagesTest() {
    <button type="button" id="next">Next</button></form></body>`, { runScripts: "outside-only", pretendToBeVisual: true });
   const w = dom.window; w.__caNoLayout = true; w.CSS = { escape: (s) => s.replace(/([^\w-])/g, "\\$1") };
   const d = w.document, sent = [], clicks = [];
-  const VAL = { "First name": "Ali", "Last name": "Abzakh", Email: "me@example.com", Phone: "555" };
+  const VAL = { "First name": "Alex", "Last name": "Example", Email: "me@example.com", Phone: "555" };
   let listener = null;
   w.chrome = { runtime: { id: "x", onMessage: { addListener: (fn) => (listener = fn) }, sendMessage: (m, cb) => {
     sent.push(m.type);

@@ -1,4 +1,5 @@
 const fs=require('fs'),{JSDOM}=require('jsdom'),{execSync}=require('child_process');
+process.env.COOP_AGENT_EXAMPLE='1';   // the example profile, never your own
 const ROOT=require('path').resolve(__dirname,'..');const TMP=require('os').tmpdir()+'/ca_fields.json';
 const dom=new JSDOM(fs.readFileSync(ROOT+'/tests/fixtures.html','utf8'),{runScripts:'outside-only',pretendToBeVisual:true});
 const w=dom.window; w.__caNoLayout=true; w.CSS={escape:s=>s.replace(/([^\w-])/g,'\\$1')};
@@ -11,7 +12,7 @@ w.eval(fs.readFileSync(ROOT+'/extension/content.js','utf8'));
   fs.writeFileSync(TMP,JSON.stringify(fields));
   const plan=JSON.parse(execSync(`cd ${ROOT} && ${fs.existsSync(ROOT+'/.venv/bin/python')?ROOT+'/.venv/bin/python':'python3'} -c "import json;from agent import db, llm;llm.available=lambda: False;db.bank_get=lambda l: None;db.job_answer_get=lambda j, l: None;from agent import learn;learn.get=lambda j, l: None;from agent.answers import build_plan;print(json.dumps(build_plan(json.load(open('${TMP}')),{'id':'t','title':'SWE Intern','company':'Acme','locations':['New York, NY']})))"`).toString());
   const results={};
-  for(const s of plan){ results[s.key]=s.action==='ask'?'ASK':await w.__caTest.apply(s,{id:'t'},'Ali_Abzakh_Resume.pdf'); }
+  for(const s of plan){ results[s.key]=s.action==='ask'?'ASK':await w.__caTest.apply(s,{id:'t'},'Alex_Example_Resume.pdf'); }
   const R=w.__caTest.REG(); const d=w.document;
   console.log('\nafter fill:');
   for(const f of Object.values(R)){ const el=f.els[0];
@@ -24,7 +25,7 @@ w.eval(fs.readFileSync(ROOT+'/extension/content.js','utf8'));
   console.log('\nok: react-select pick read back');
   // Workday: an uploaded resume reads back as there, and its success notice is not an error (a real failure still is)
   const wd=w.__caTest.snapshot().elements.find(e=>e.kind==='file'&&/5MB/.test(e.label)); const errs=w.__caTest.errorsOnPage();
-  if(!wd||!/Ali_Abzakh_Resume\.pdf/.test(wd.value)||errs.some(t=>/success/i.test(t))||!errs.some(t=>/failed/i.test(t))||!errs.some(t=>/not uploaded/i.test(t))){ console.error('FAIL: Workday upload read back', wd, errs); process.exit(1); }
+  if(!wd||!/Alex_Example_Resume\.pdf/.test(wd.value)||errs.some(t=>/success/i.test(t))||!errs.some(t=>/failed/i.test(t))||!errs.some(t=>/not uploaded/i.test(t))){ console.error('FAIL: Workday upload read back', wd, errs); process.exit(1); }
   console.log('ok: Workday uploaded resume read back, success notice not an error');
   // Ashby's autofill-from-resume puts the school email in "Email": the rules' own email replaces it
   const am=Object.values(R).find(f=>f.els[0].id==='ashmail'), ash=plan.find(s=>s.key===am?.key); am.els[0].value='you@uwaterloo.ca';

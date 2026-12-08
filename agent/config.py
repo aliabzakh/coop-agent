@@ -11,8 +11,21 @@ DATA.mkdir(exist_ok=True)
 (DATA / "screenshots").mkdir(exist_ok=True)
 
 
+# Your own profile.yaml, letter_blocks.yaml and resume/master.tex are gitignored; the repo ships
+# *.example.* copies. A file of yours is used when it's there, the example when it isn't.
+# COOP_AGENT_EXAMPLE=1 (the tests) always uses the examples, so results don't depend on your data.
+EXAMPLE_ONLY = os.environ.get("COOP_AGENT_EXAMPLE") == "1"
+
+
+def personal(path):
+    """Your copy of a gitignored personal file, or its .example copy when yours isn't there."""
+    path = pathlib.Path(path)
+    ex = path.with_name(f"{path.stem}.example{path.suffix}")
+    return ex if ex.exists() and (EXAMPLE_ONLY or not path.exists()) else path
+
+
 def _load(name):
-    return yaml.safe_load((ROOT / "config" / name).read_text()) or {}
+    return yaml.safe_load(personal(ROOT / "config" / name).read_text()) or {}
 
 
 def profile():

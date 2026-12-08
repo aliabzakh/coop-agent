@@ -2,6 +2,7 @@
 // dropdown buttons, search boxes with nested categories and pills, a honeypot, "Add" sections
 // for jobs and schools, split date boxes, six steps with Next, and the Create Account dialog.
 // Nothing here calls Claude: the whole form is done by rules.   Run: node tests/workday_test.js
+process.env.COOP_AGENT_EXAMPLE = "1";   // the example profile, never your own
 const fs = require("fs"), assert = require("assert"), { JSDOM } = require("jsdom"), { execFileSync } = require("child_process");
 const ROOT = require("path").resolve(__dirname, "..");
 const PY = fs.existsSync(ROOT + "/.venv/bin/python") ? ROOT + "/.venv/bin/python" : "python3";
@@ -32,7 +33,7 @@ function page(html) {
   const log = { messages: [], navigate: 0, accounts: [], parked: null, uploads: 0 };
   w.chrome = { runtime: { id: "x", onMessage: { addListener() {} }, sendMessage: (m, cb) => {
     log.messages.push(m);
-    if (m.type === "api" && m.path === "/api/plan") return cb({ plan: plan(m.body.fields), asks: 0, upload_name: "Ali_Abzakh_Resume.pdf" });
+    if (m.type === "api" && m.path === "/api/plan") return cb({ plan: plan(m.body.fields), asks: 0, upload_name: "Alex_Example_Resume.pdf" });
     if (m.type === "api" && m.path === "/api/prep") return cb({ work: 4, edu: 1 });
     if (m.type === "api" && m.path === "/api/navigate") { log.navigate++; return cb({ status: "needs_you", progress: "", reason: "test: Claude was asked", actions: [], asks: [] }); }
     if (m.type === "file") { log.uploads++; return cb({ b64: "JVBERg==" }); }
@@ -126,7 +127,7 @@ const PAGE2 = step(2, "My Experience") + `<div data-automation-id="applyFlowMyEx
   <div data-automation-id="educationSection"><h3>Education</h3><div id="schools"></div><button data-automation-id="add-button" id="addSchool" type="button">Add</button></div>
   <div data-automation-id="resumeSection"><h3>Resume/CV</h3><div data-automation-id="formField-resume"><input type="file" id="cv" data-automation-id="file-upload-input-ref"><span>Select files</span></div></div>
 </div>` + footer();
-const PAGE3 = step(3, "Review") + `<div data-automation-id="applyFlowReviewPage"><h2>Review</h2><p>Ali Abzakh</p></div>` + footer("Submit");
+const PAGE3 = step(3, "Review") + `<div data-automation-id="applyFlowReviewPage"><h2>Review</h2><p>Alex Example</p></div>` + footer("Submit");
 
 (async () => {
   // ---- 1. the whole application, by rules alone
@@ -150,7 +151,7 @@ const PAGE3 = step(3, "Review") + `<div data-automation-id="applyFlowReviewPage"
         w.__prompt(d.getElementById("education-1--fieldOfStudy"), ["Computer Software Engineering", "Software Engineering", "Computer Science"]); };
       const cv = d.getElementById("cv");
       Object.defineProperty(cv, "files", { configurable: true, writable: true, value: [] });         // jsdom can't attach files
-      cv.addEventListener("change", () => cv.parentElement.insertAdjacentHTML("beforeend", `<span>${cv.files[0]?.name || "Ali_Abzakh_Resume.pdf"}</span>`));
+      cv.addEventListener("change", () => cv.parentElement.insertAdjacentHTML("beforeend", `<span>${cv.files[0]?.name || "Alex_Example_Resume.pdf"}</span>`));
     }
   };
   w.DataTransfer = class { constructor() { const f = []; this.items = { add: (x) => f.push(x) }; this.files = f; } };
@@ -182,7 +183,7 @@ const PAGE3 = step(3, "Review") + `<div data-automation-id="applyFlowReviewPage"
   for (let i = 0; i < 4000 && !log.parked; i++) await new Promise((r) => setTimeout(r, 5));
   assert.ok(log.parked, "the run should end with the tab waiting for you");
   for (const k of Object.keys(seen)) seen[k] = JSON.parse(JSON.stringify(seen[k]));      // values made inside the page: compare as plain data
-  assert.deepEqual(seen.page1, { first: "Ali", last: "Abzakh", street: seen.page1.street, city: "Waterloo", region: "Ontario", postal: seen.page1.postal, email: seen.page1.email,
+  assert.deepEqual(seen.page1, { first: "Alex", last: "Example", street: seen.page1.street, city: "Waterloo", region: "Ontario", postal: seen.page1.postal, email: seen.page1.email,
     phoneType: "Personal Mobile", phone: "825-555-0142", ext: "", bee: "", worked: true, source: ["Other"], code: ["Canada (+1)"], country: "Canada" });
   assert.ok(seen.page1.street && seen.page1.postal && /@gmail\.com$/.test(seen.page1.email));
   assert.deepEqual({ ...seen.page2, desc1: /pipeline/.test(seen.page2.desc1) }, { jobs: 4, schools: 1, title1: "Intern - Data and Reporting", co2: "Voltaic Racing",

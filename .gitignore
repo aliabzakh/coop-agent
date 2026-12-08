@@ -6,3 +6,8 @@ node_modules/
 .DS_Store
 .claude/*
 !.claude/skills/
+
+# Your personal files: the repo ships *.example.* copies (see README "Setup")
+config/profile.yaml
+config/letter_blocks.yaml
+resume/master.tex

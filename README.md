@@ -80,7 +80,14 @@ echo 'ADZUNA_APP_ID=...' >> data/.env
 echo 'ADZUNA_APP_KEY=...' >> data/.env
 ```
 
-### 3. Fill the blanks in `config/profile.yaml`
+### 3. Make the profile, résumé and cover-letter library yours
+Your copies are gitignored; the repo ships examples. Until you copy them, the agent runs on the examples.
+```bash
+cp config/profile.example.yaml config/profile.yaml
+cp config/letter_blocks.example.yaml config/letter_blocks.yaml
+cp resume/master.example.tex resume/master.tex
+```
+Then replace everything in them with your own facts, and fill the blanks in `config/profile.yaml`:
 - `over_18`: set this to `true` or `false`.
 - `postal_code`
 - `pronouns` (optional)
@@ -182,16 +189,17 @@ The profile is set to the strictly accurate answer, "Yes". Where a form has a te
 - **"couldn't find the application form"**: the page hides the form or needs a sign-in the agent may not do. **Open** it, sign in or click through to the form, and the agent carries on.
 - **A Workday page keeps coming back as Stuck**: Workday changes its pages now and then. The Stuck card says where it stopped; finish that page by hand and press Continue, and tell me (or let the nightly fixer look at it) so the filler is adapted.
 - **After a fix to the extension's files**, the extension reloads itself between jobs (the server reports a new version). Only a version older than 15 Nov 2026 needs one reload by hand in `chrome://extensions`.
-- **Tests:** `python tests/test_core.py`, and for the extension: `npm i jsdom && for t in content checkpoints refill workday worker waterlooworks support support_essays; do node tests/${t}_test.js; done`
+- **Tests:** they always use the example profile, letters and résumé (`COOP_AGENT_EXAMPLE=1`), never yours. `python tests/test_core.py`, and for the extension: `npm i jsdom && for t in content checkpoints refill workday worker waterlooworks support support_essays; do node tests/${t}_test.js; done`
 
 ## Files
 | Path | What |
 |---|---|
-| `config/profile.yaml` | everything the agent may say about you |
+| `config/profile.yaml` | everything the agent may say about you (gitignored; `profile.example.yaml` is the template) |
+| `config/letter_blocks.yaml` | your cover-letter paragraphs (gitignored; `letter_blocks.example.yaml` is the template) |
 | `config/targets.yaml` | what to apply to, caps, pacing |
 | `~/Desktop/Resume/Resume_2030.tex`, `Resume_2031.tex` | your résumé (edit these; `resume.files` in targets.yaml points at them, and the PDF VS Code builds into `build/` is what every application sends unless you tailor one) |
 | `~/Desktop/Resume/portfolio/portfolio.tex` | your portfolio (`cover_letter.portfolio`); its built PDF, or a lighter copy of it, follows every cover letter |
-| `resume/master.tex` | fallback copy, used only when those files can't be found |
+| `resume/master.tex` | fallback copy, used only when those files can't be found (gitignored; `master.example.tex` is the template) |
 | `agent/` | scraper, scoring, answers, work history, accounts vault, learning, Gmail, server, dashboard |
 | `extension/` | the Chrome extension |
 | `data/` | local database, résumé and cover-letter PDFs, screenshots, tokens (never leaves your Mac) |

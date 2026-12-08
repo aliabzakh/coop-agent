@@ -18,9 +18,9 @@ import shutil
 import subprocess
 
 from . import llm
-from .config import DATA, MODEL_FAST, ROOT, profile, resume_variant, targets
+from .config import DATA, EXAMPLE_ONLY, MODEL_FAST, ROOT, personal, profile, resume_variant, targets
 
-MASTER = ROOT / "resume" / "master.tex"     # used only when the résumé you edit (resume.files) isn't there
+MASTER = personal(ROOT / "resume" / "master.tex")   # used only when the résumé you edit (resume.files) isn't there
 
 
 def source_tex(variant=None):
@@ -28,7 +28,7 @@ def source_tex(variant=None):
     or resume/master.tex when that file can't be found."""
     variant = variant or resume_variant()
     files = {str(k): v for k, v in ((targets().get("resume") or {}).get("files") or {}).items()}
-    if files.get(variant):
+    if files.get(variant) and not EXAMPLE_ONLY:
         p = pathlib.Path(str(files[variant])).expanduser()
         try:
             if p.is_file():
