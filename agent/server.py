@@ -1,6 +1,7 @@
 """Local server the Chrome extension talks to. Binds to 127.0.0.1 only."""
 import base64
 import json
+import os
 import pathlib
 import random
 import re
@@ -16,6 +17,17 @@ from .config import DATA, ROOT, blended_ats, claude_settings, looks_for, resume_
 from .score import countries, evaluate, page_blockers, rerank
 
 app = FastAPI(title="co-op agent")
+
+
+@app.middleware("http")
+async def _in_flight(request, call_next):
+    """Counts running requests, so a restart for new code waits for them (agent/reloader.py)."""
+    from . import reloader
+    reloader.enter()
+    try:
+        return await call_next(request)
+    finally:
+        reloader.leave()
 # A navigator "ask" that is really "sign in / make an account here": not filed as a question.
 ACCOUNT_ASK = re.compile(r"\b(sign ?(in|up)|log ?in|password|(create|make|register|open|set up)\b.{0,30}\baccount|account\b.{0,20}\b(needed|required))", re.I)
 TOKEN = token()
@@ -1538,4 +1550,7 @@ def _start():
     threading.Thread(target=selfanswer.worker, daemon=True).start()
     from . import portfolio
     threading.Thread(target=portfolio.watch, daemon=True).start()   # every portfolio size follows portfolio.tex
+    if os.environ.get("COOP_AGENT_SERVING"):    # `python -m agent serve`: restart in place when agent/*.py changes
+        from . import reloader
+        threading.Thread(target=reloader.watch, daemon=True).start()
     selfanswer.kick()            # catch up on anything that piled up while the server was off

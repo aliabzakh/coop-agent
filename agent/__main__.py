@@ -39,6 +39,7 @@ def main():
     elif cmd == "serve":
         import uvicorn
         from .config import token
+        os.environ["COOP_AGENT_SERVING"] = "1"     # the server restarts itself when its code changes
         print(f"\n  Dashboard:     http://127.0.0.1:8765\n  Pairing token: {token()}\n")
         uvicorn.run("agent.server:app", host="127.0.0.1", port=8765, log_level="warning")
     elif cmd == "gmail-auth":
