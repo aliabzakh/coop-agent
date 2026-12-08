@@ -104,6 +104,7 @@ cover_letter:
                             # Override any here, e.g. {greenhouse: 20, default: 4}
 waterlooworks_boost: 8    # WaterlooWorks postings are aimed at UW co-op students, so they go near the top
 canada_boost: 6.5         # Canadian jobs need no visa; on US forms you must answer "needs sponsorship" (J-1)
+j1_multiplier: 2          # a US job at an employer that takes J-1 interns (config/j1_hosts.yaml, or a posting that says so) scores this many times as much
 queue_size: 1500          # keep only this many jobs in the queue: the best by current score (jobs you added always stay)
 recency:                  # on top of that, newer postings score higher; refreshed every scrape (~2 h)
   boost: 10               # points for a posting from today

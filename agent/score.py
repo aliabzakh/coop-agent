@@ -337,6 +337,45 @@ def ats_of(url):
     return "other"
 
 
+# ---------------------------------------------------------------- J-1 hosts (config/j1_hosts.yaml)
+LEGAL = re.compile(r"(\s+(inc|incorporated|llc|l l c|lp|l p|llp|ltd|limited|corp|corporation|co|company|plc|gmbh))+$")
+# a posting that says it takes J-1 interns ("J-1 sponsorship available", "we sponsor J-1 visas")
+J1_YES = re.compile(r"\bj-?1\b(?![^.\n]{0,60}\b(not|n.t|ineligible|unable|cannot)\b)[^.\n]{0,60}\b(sponsor\w*|support\w*|eligible|welcome|accept\w*|available)\b"
+                    r"|\b(sponsor|support|accept)\w*\s+(the\s+)?j-?1\b", re.I)
+_j1 = {"at": 0, "exact": set(), "prefix": (), "not": set()}
+
+
+def _cname(s):
+    s = re.sub(r"[^a-z0-9]+", " ", (s or "").lower().replace("&", " ")).strip()
+    return LEGAL.sub("", s).strip()
+
+
+def _j1_hosts():
+    from .config import ROOT
+    p = ROOT / "config" / "j1_hosts.yaml"
+    try:
+        m = p.stat().st_mtime
+    except OSError:
+        return _j1
+    if m != _j1["at"]:
+        import yaml
+        doc = yaml.safe_load(p.read_text()) or {}
+        names = [n for n in (_cname(str(x)) for x in doc.get("hosts") or []) if n]
+        _j1.update(at=m, exact=set(names), prefix=tuple(n + " " for n in names if " " in n or len(n) >= 8),
+                   **{"not": {_cname(str(x)) for x in doc.get("not_hosts") or []}})
+    return _j1
+
+
+def j1_host(job):
+    """Does this employer take interns on a J-1: on the list, or its posting says so."""
+    h, name = _j1_hosts(), _cname(job.get("company"))
+    if name and name not in h["not"] and (name in h["exact"] or name.startswith(h["prefix"])):
+        return "on the J-1 list"
+    if J1_YES.search(job.get("jd") or ""):
+        return "posting takes J-1s"
+    return ""
+
+
 def evaluate(job, t):
     """Return (keep, score, reasons)."""
     reasons = []
@@ -416,6 +455,13 @@ def evaluate(job, t):
         if pts:
             score += pts
             reasons.append(f"+{pts} due in {max(0, int(days))}d")
+    # A US job at an employer that takes J-1 interns (your way to work in the US) counts double
+    if "United States" in cs and "Canada" not in cs and score > 0:
+        why = j1_host(job)
+        if why:
+            mult = float(t.get("j1_multiplier", 2))
+            reasons.append(f"x{mult:g} J-1 host ({why})")
+            score *= mult
     return True, round(score, 2), reasons
 
 

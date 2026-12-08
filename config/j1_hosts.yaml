@@ -1,0 +1,136 @@
+# US employers that take interns on a J-1 (the visa a Canadian co-op student works in the US on).
+# A US job at one of these, or a posting that says it sponsors J-1s, scores j1_multiplier (targets.yaml,
+# default 2) times what it otherwise would. A name matches the company as written on the posting
+# (case, punctuation and "Inc"/"LLC"/"Corp" ignored), or, for a name of two words or 8+ letters, the
+# start of it ("Jane Street" matches "Jane Street Capital"; "Mercury" doesn't match "Mercury Systems").
+# Add or remove lines freely.
+#
+# There is no official list: employers don't sponsor J-1s themselves; a State Department-designated
+# sponsor (Waterloo's preferred ones are Intrax and Cultural Vistas) issues the DS-2019 for the employer.
+# Sources, December 2026:
+#  - named as J-1 host companies by Intrax Global Internships (globalinternships.com: Partners >
+#    Companies, its Canada J-1 guide, and its "companies that hire international interns" lists)
+#  - employers long known for hiring Waterloo / Canadian co-op students into US roles (Waterloo co-op
+#    employer reports and student intern guides); these use a J-1 sponsor for Canadian interns
+hosts:
+  # --- named by Intrax
+  - SpaceX
+  - Chanel
+  - Delta Air Lines
+  - Figma
+  - Jane Street
+  - Fossil Group
+  - Cushman & Wakefield
+  - Robinhood
+  - Equilar
+  - Omnium
+  - SingleStore
+  - MemSQL
+  - Ripple
+  - Tatari
+  - Accenture
+  - Adobe
+  - Capital One
+  - Cisco
+  - Cisco Systems
+  - Google
+  - Microsoft
+  - IBM
+  - Intel
+  - JPMorgan Chase
+  - JPMorgan
+  - J.P. Morgan
+  - LinkedIn
+  # --- big tech
+  - Meta
+  - Facebook
+  - Amazon
+  - Amazon Web Services
+  - AWS
+  - Apple
+  - NVIDIA
+  - Tesla
+  - Salesforce
+  - Oracle
+  - Intuit
+  - Qualcomm
+  - AMD
+  - Advanced Micro Devices
+  - Uber
+  - Lyft
+  - Airbnb
+  - DoorDash
+  - Instacart
+  - Pinterest
+  - Snap
+  - Snapchat
+  - Dropbox
+  - Yelp
+  - Twitch
+  - Roblox
+  - Bloomberg
+  - Block
+  - Square
+  - Twilio
+  - Atlassian
+  - Waymo
+  - Zoox
+  # --- startups and growth companies that hire Waterloo co-ops in the US
+  - Databricks
+  - Snowflake
+  - Stripe
+  - Palantir
+  - Palantir Technologies
+  - Ramp
+  - Rippling
+  - Scale AI
+  - Cloudflare
+  - Coinbase
+  - Plaid
+  - Notion
+  - Datadog
+  - Asana
+  - Brex
+  - Faire
+  - Vercel
+  - Replit
+  - Modal
+  - Perplexity
+  - Retool
+  - Benchling
+  - Samsara
+  - Verkada
+  - Zipline
+  - Skydio
+  - Nuro
+  - Aurora Innovation
+  - Duolingo
+  - Chime
+  - Affirm
+  - Wealthfront
+  - Mercury
+  # --- trading firms
+  - Citadel
+  - Citadel Securities
+  - Hudson River Trading
+  - Jump Trading
+  - Two Sigma
+  - D. E. Shaw
+  - The D. E. Shaw Group
+  - IMC Trading
+  - IMC
+  - Optiver
+  - Susquehanna
+  - Susquehanna International Group
+  - SIG
+  - Five Rings
+  - Tower Research Capital
+  - DRW
+  - Akuna Capital
+  - Old Mission
+  - Virtu Financial
+  - Jane Street Capital
+
+# Companies a name above would match by its start but that are a different employer
+not_hosts:
+  - Bloomberg Industry Group

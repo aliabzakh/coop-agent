@@ -1236,6 +1236,25 @@ def test_portfolio_follows_the_cover_letter():
         portfolio.targets, portfolio.OUT = real
 
 
+
+def test_us_jobs_at_j1_hosts_score_double():
+    import time
+    from agent.config import targets
+    from agent.score import evaluate
+    t = {**targets(), "j1_multiplier": 2}
+    base = {"title": "Software Engineer Intern", "terms": ["Summer 2027"], "locations": ["Mountain View, CA"], "category": "Software Engineering", "posted": time.time()}
+    plain = evaluate({**base, "company": "Acme Widgets"}, t)
+    host = evaluate({**base, "company": "NVIDIA Corporation"}, t)
+    said = evaluate({**base, "company": "Acme Widgets", "jd": "We sponsor J-1 visas for our interns."}, t)
+    assert host[1] == round(plain[1] * 2, 2) and any("J-1" in r for r in host[2]), host
+    assert said[1] == host[1]
+    assert evaluate({**base, "company": "Acme Widgets", "jd": "J-1 holders are not eligible."}, t)[1] == plain[1]
+    assert evaluate({**base, "company": "Bloomberg Industry Group"}, t)[1] == plain[1]          # not_hosts
+    assert evaluate({**base, "company": "Snap One"}, t)[1] == plain[1]                          # short names match whole
+    ca = {**base, "locations": ["Toronto, ON"]}
+    assert evaluate({**ca, "company": "NVIDIA"}, t)[1] == evaluate({**ca, "company": "Acme"}, t)[1]   # US jobs only
+
+
 if __name__ == "__main__":
     for name, fn in list(globals().items()):
         if name.startswith("test_"):
