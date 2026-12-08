@@ -95,7 +95,7 @@ cover_letter:
   optional: true            # true = Blended also writes and uploads one where the form's cover letter box is
                             # optional (one Claude call per new company); false = only where it's required
 waterlooworks_boost: 8    # WaterlooWorks postings are aimed at UW co-op students, so they go near the top
-canada_boost: 4           # Canadian jobs need no visa; on US forms you must answer "needs sponsorship" (J-1)
+canada_boost: 6.5         # Canadian jobs need no visa; on US forms you must answer "needs sponsorship" (J-1)
 queue_size: 1500          # keep only this many jobs in the queue: the best by current score (jobs you added always stay)
 recency:                  # on top of that, newer postings score higher; refreshed every scrape (~2 h)
   boost: 10               # points for a posting from today
