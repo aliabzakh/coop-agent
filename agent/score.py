@@ -82,7 +82,11 @@ def needs_review(job, t):
 
 CITIZEN_ONLY = re.compile(
     r"(u\.?s\.? (citizen|person)s? (only|is required|are required|status (is )?required))|"
-    r"(must be (a )?u\.?s\.? (citizen|person))|\bitar\b|active (security )?clearance|green card holders? only", re.I)   # \b: "military" (every EEO statement) holds "itar"
+    r"(must be (a )?u\.?s\.? (citizen|person))|\bitar\b|active (security )?clearance|green card holders? only", re.I)
+# A requirements list item that is only "U.S. Citizen" / "U.S. Citizenship (required)" on its own line.
+CITIZEN_LINE = re.compile(
+    r"^[ \t]*[-•*·▪]?[ \t]*(u\.?s\.?|united states) citizen(ship)?[ \t]*(\(?required\)?|is required)?[ \t]*[.;]?[ \t]*$",
+    re.I | re.M)   # \b: "military" (every EEO statement) holds "itar"
 # "We are unable to sponsor ... including STEM-OPT and H-1B", "must be authorized to work in the US without sponsorship"
 NO_SPONSOR = re.compile(r"(unable|not able|cannot|can ?not|do(es)? not|won.?t|will not)\s+(to\s+)?(offer|provide|support|sponsor)\w*[^.\n]{0,60}\b(sponsor\w*|visa|h-?1b|opt)\b"
                         r"|\bwithout (the need for )?(current or future )?(visa )?sponsorship\b|\bno (visa )?sponsorship\b|not eligible for (visa )?sponsorship"
@@ -290,7 +294,7 @@ def page_blockers(text, job_countries, year=None):
     m = PROVINCE_ONLY.search(text)
     if m:
         return f"only for students at a {m.group(1).title()} school"
-    if "United States" in job_countries and CITIZEN_ONLY.search(text):
+    if "United States" in job_countries and (CITIZEN_ONLY.search(text) or CITIZEN_LINE.search(text)):
         return "requires US citizenship / US-person status"
     if set(job_countries) == {"United States"} and NO_SPONSOR.search(text) and _us_needs_sponsorship():
         return "US job with no visa sponsorship (your profile needs it for the US)"
