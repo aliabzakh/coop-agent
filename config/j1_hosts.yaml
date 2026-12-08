@@ -1,6 +1,6 @@
 # US employers that take interns on a J-1 (the visa a Canadian co-op student works in the US on).
 # A US job at one of these, or a posting that says it sponsors J-1s, scores j1_multiplier (targets.yaml,
-# default 2) times what it otherwise would. A name matches the company as written on the posting
+# 1.25) times what it otherwise would. A name matches the company as written on the posting
 # (case, punctuation and "Inc"/"LLC"/"Corp" ignored), or, for a name of two words or 8+ letters, the
 # start of it ("Jane Street" matches "Jane Street Capital"; "Mercury" doesn't match "Mercury Systems").
 # Add or remove lines freely.
