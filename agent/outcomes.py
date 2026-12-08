@@ -13,6 +13,7 @@ from . import db
 OUTCOMES = {
     "rejected": "Rejected",
     "ghosted": "Ghosted",
+    "online_assessment": "Online Assessment",
     "interview_offered": "Interview offered",
     "declined_interview": "I declined to interview",
     "interviewed": "Interviewed",
@@ -24,7 +25,7 @@ OUTCOMES = {
 }
 
 # A rejection email moves a job only forward from these outcomes; anything else you set stays.
-_ON_REJECTION = {"": "rejected", "ghosted": "rejected", "interview_offered": "rejected",
+_ON_REJECTION = {"": "rejected", "ghosted": "rejected", "online_assessment": "rejected", "interview_offered": "rejected",
                  "interviewed": "rejected_after_interview", "ghosted_after_interview": "rejected_after_interview"}
 
 

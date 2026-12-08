@@ -199,12 +199,17 @@
 
   function build() {
     host = document.createElement("div");
+    // Satoshi for the panel: a font declared inside its shadow root isn't used, so the page gets the @font-face
+    if (!document.getElementById("__ca_font")) {
+      const l = Object.assign(document.createElement("link"), { id: "__ca_font", rel: "stylesheet", href: "https://api.fontshare.com/v2/css?f[]=satoshi@400,500,700&display=swap" });
+      (document.head || document.documentElement).appendChild(l);
+    }
     host.id = "__ca_support";
     host.setAttribute("data-ca-ignore", "");
     host.style.cssText = "position:fixed;top:10px;right:10px;z-index:2147483647";
     const root = host.attachShadow({ mode: "open" });
     root.innerHTML = `<style>
-      :host{all:initial}*{box-sizing:border-box;font:12px/1.45 "JetBrains Mono",ui-monospace,SFMono-Regular,Menlo,monospace;-webkit-font-smoothing:antialiased}
+      :host{all:initial}*{box-sizing:border-box;font:12.5px/1.45 "Satoshi",ui-sans-serif,system-ui,-apple-system,"Segoe UI",sans-serif;-webkit-font-smoothing:antialiased}
       .pill{display:flex;align-items:center;gap:7px;padding:7px 12px;border-radius:8px;border:1px solid #27272a;background:#09090b;color:#fafafa;cursor:pointer;box-shadow:0 1px 2px rgba(0,0,0,.2),0 8px 24px rgba(0,0,0,.25);font-weight:500;transition:transform 100ms cubic-bezier(.2,.8,.2,1)}.pill:active{transform:scale(.97)}
       .pill i{width:7px;height:7px;border-radius:50%;background:#4ade80;display:inline-block}
       .panel{margin-top:8px;width:290px;padding:12px;border-radius:10px;border:1px solid #27272a;background:#09090b;color:#fafafa;box-shadow:0 1px 2px rgba(0,0,0,.3),0 12px 40px rgba(0,0,0,.35);transform-origin:top right;animation:in 160ms cubic-bezier(.2,.8,.2,1)}@keyframes in{from{opacity:0;transform:scale(.97)}}@media (prefers-reduced-motion:reduce){.panel{animation:none}}

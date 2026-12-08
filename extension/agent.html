@@ -1,14 +1,14 @@
 <!doctype html>
 <html lang="en"><head><meta charset="utf-8"><title>Co-op Agent · working</title>
-<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin><link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500;600&display=swap" rel="stylesheet">
+<link rel="preconnect" href="https://api.fontshare.com" crossorigin><link href="https://api.fontshare.com/v2/css?f[]=satoshi@400,500,700&display=swap" rel="stylesheet">
 <style>
 :root{color-scheme:light;--bg:#fafafa;--card:#fff;--sunk:#f4f4f5;--ink:#18181b;--mute:#71717a;--line:#e4e4e7;--line2:#d4d4d8;--ok:#15803d;--ring:#2563eb;--ease:cubic-bezier(.2,.8,.2,1);
-  --mono:"JetBrains Mono",ui-monospace,SFMono-Regular,Menlo,monospace}
+  --font:"Satoshi",ui-sans-serif,system-ui,-apple-system,"Segoe UI",sans-serif}
 @media (prefers-color-scheme:dark){:root{color-scheme:dark;--bg:#09090b;--card:#111113;--sunk:#18181b;--ink:#fafafa;--mute:#a1a1aa;--line:#27272a;--line2:#3f3f46;--ok:#4ade80;--ring:#60a5fa}}
 *{box-sizing:border-box}
 :focus{outline:none}:focus-visible{outline:none;box-shadow:0 0 0 2px var(--bg),0 0 0 4px var(--ring)}
 @media (prefers-reduced-motion:reduce){*,*::before,*::after{animation-duration:1ms!important;transition-duration:1ms!important}}
-body{margin:0;background:var(--bg);color:var(--ink);font:13px/1.6 var(--mono);display:grid;place-items:center;min-height:100vh;-webkit-font-smoothing:antialiased}
+body{margin:0;background:var(--bg);color:var(--ink);font:13px/1.6 var(--font);display:grid;place-items:center;min-height:100vh;-webkit-font-smoothing:antialiased}
 .box{max-width:560px;padding:28px 32px;background:var(--card);border:1px solid var(--line);border-radius:12px;animation:in 240ms var(--ease)}
 @keyframes in{from{opacity:0;transform:translateY(6px)}}
 h1{font-size:14px;font-weight:600;margin:0 0 6px;letter-spacing:-.02em}.mute{color:var(--mute);font-size:12px}
