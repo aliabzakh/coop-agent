@@ -94,6 +94,11 @@ cover_letter:
   require_approval: false   # true = a form that needs a cover letter waits until you approve the draft
   optional: true            # true = Blended also writes and uploads one where the form's cover letter box is
                             # optional (one Claude call per new company); false = only where it's required
+  portfolio: ~/Desktop/Resume/portfolio/portfolio.tex   # sent after every cover letter, in the same PDF (Blended,
+                            # Support, /apply). Linked like the résumé: the PDF your editor builds from this .tex
+                            # (build/portfolio.pdf), or compiled here if you saved after the last build. Remove = letter only.
+  portfolio_max_mb: 5       # letter + portfolio bigger than this -> the letter goes alone (Workday and others cap
+                            # uploads around 5 MB)
 waterlooworks_boost: 8    # WaterlooWorks postings are aimed at UW co-op students, so they go near the top
 canada_boost: 6.5         # Canadian jobs need no visa; on US forms you must answer "needs sponsorship" (J-1)
 queue_size: 1500          # keep only this many jobs in the queue: the best by current score (jobs you added always stay)

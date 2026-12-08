@@ -7,7 +7,8 @@ call. Company research is saved per company, so a second job at the same company
 again, and the profile + résumé + library sit in a cached prompt prefix.
 
 Drafts live in data/letters/<job_id>.json; the PDF the extension uploads is
-data/resumes/<job_id>/cover/resume.pdf.
+data/resumes/<job_id>/cover/resume.pdf, followed by your portfolio's pages (cover_letter.portfolio in
+targets.yaml) in cover/with_portfolio.pdf when the two fit under cover_letter.portfolio_max_mb.
 """
 import json
 import re
@@ -238,6 +239,79 @@ def render(letter):
            + f"{time.strftime('%B %-d, %Y')}\n\nDear {_esc(letter.get('company') or '')} Hiring Team,\n\n{paras}\n\n"
            + f"Sincerely,\\\\ {_esc(name)}\n\\end{{document}}\n")
     return compile_pdf(tex, DATA / "resumes" / letter["job_id"] / "cover")
+
+
+def _portfolio_cfg():
+    c = targets().get("cover_letter") or {}
+    return c.get("portfolio"), float(c.get("portfolio_max_mb", 5))
+
+
+def portfolio_pdf():
+    """The portfolio to send after each cover letter (cover_letter.portfolio in targets.yaml, e.g.
+    ~/Desktop/Resume/portfolio/portfolio.tex), linked like the résumé: the PDF your editor built from that
+    .tex (build/portfolio.pdf or portfolio.pdf next to it, whichever is newer), else one compiled here when
+    the .tex was saved after the last build; if that fails, the last build. None when it isn't set up."""
+    import pathlib
+    import shutil
+    import subprocess
+    src, _ = _portfolio_cfg()
+    if not src:
+        return None
+    src = pathlib.Path(str(src)).expanduser()
+    if src.suffix.lower() == ".pdf":
+        return src if src.is_file() else None
+    try:
+        if not src.is_file():
+            return None
+    except OSError:
+        return None
+    built = [x for x in (src.parent / "build" / f"{src.stem}.pdf", src.with_suffix(".pdf")) if x.is_file()]
+    built = max(built, key=lambda x: x.stat().st_mtime) if built else None
+    if built and built.stat().st_mtime >= src.stat().st_mtime:
+        return built
+    out = DATA / "portfolio"
+    pdf = out / f"{src.stem}.pdf"
+    if pdf.exists() and pdf.stat().st_mtime >= src.stat().st_mtime:
+        return pdf
+    try:                      # compiled from its own folder so images/ resolve; the PDF lands in data/portfolio
+        out.mkdir(parents=True, exist_ok=True)
+        cmd = (["tectonic", "-o", str(out), src.name] if shutil.which("tectonic") else
+               ["latexmk", "-pdf", "-interaction=nonstopmode", "-halt-on-error", f"-outdir={out}", src.name])
+        subprocess.run(cmd, cwd=src.parent, capture_output=True, timeout=300)
+    except Exception as e:
+        print("portfolio:", repr(e))
+    return pdf if pdf.exists() and pdf.stat().st_mtime >= src.stat().st_mtime else built
+
+
+def upload_pdf(letter_pdf):
+    """What a cover letter upload sends: the letter, then the portfolio's pages, in one PDF
+    (cover/with_portfolio.pdf, rebuilt when either changes). The letter alone when there's no portfolio,
+    the two together come to more than cover_letter.portfolio_max_mb, or merging fails."""
+    import pathlib
+    letter_pdf = pathlib.Path(letter_pdf)
+    folio = portfolio_pdf()
+    _, max_mb = _portfolio_cfg()
+    if not folio or not letter_pdf.exists():
+        return letter_pdf
+    limit = max_mb * 1024 * 1024
+    if letter_pdf.stat().st_size + folio.stat().st_size > limit:
+        return letter_pdf
+    out = letter_pdf.parent / "with_portfolio.pdf"
+    if out.exists() and out.stat().st_mtime >= max(letter_pdf.stat().st_mtime, folio.stat().st_mtime):
+        return out if out.stat().st_size <= limit else letter_pdf
+    try:
+        from pypdf import PdfWriter
+        w = PdfWriter()
+        w.append(str(letter_pdf))
+        w.append(str(folio))
+        tmp = out.with_suffix(".tmp")
+        with open(tmp, "wb") as f:
+            w.write(f)
+        tmp.replace(out)
+    except Exception as e:
+        print("portfolio merge:", repr(e))
+        return letter_pdf
+    return out if out.stat().st_size <= limit else letter_pdf
 
 
 def pdf_for(job, jd=""):

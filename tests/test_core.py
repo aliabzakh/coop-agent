@@ -1182,6 +1182,49 @@ def test_optional_cover_letter_box_is_kept_only_when_asked():
     assert kept["c"]["action"] == "upload" and kept["c"]["value"] == "__COVER__"
 
 
+def test_portfolio_follows_the_cover_letter():
+    """Every cover letter upload is the letter, then the portfolio built from its .tex; over the size
+    cap (or with no portfolio set) the letter goes alone."""
+    import os
+    import tempfile
+    import time
+    from pypdf import PdfReader, PdfWriter
+    from agent import letters
+    tmp = pathlib.Path(tempfile.mkdtemp())
+
+    def pdf(path, pages):
+        w = PdfWriter()
+        for _ in range(pages):
+            w.add_blank_page(612, 792)
+        path.parent.mkdir(parents=True, exist_ok=True)
+        with open(path, "wb") as f:
+            w.write(f)
+        return path
+
+    folio_dir = tmp / "portfolio"
+    tex = folio_dir / "portfolio.tex"
+    folio_dir.mkdir()
+    tex.write_text("% portfolio")
+    old = time.time() - 100
+    os.utime(tex, (old, old))
+    pdf(folio_dir / "portfolio.pdf", 1)
+    os.utime(folio_dir / "portfolio.pdf", (old + 10, old + 10))
+    built = pdf(folio_dir / "build" / "portfolio.pdf", 3)          # newest build wins
+    letter = pdf(tmp / "resumes" / "j" / "cover" / "resume.pdf", 1)
+    real = letters.targets
+    try:
+        letters.targets = lambda: {"cover_letter": {"portfolio": str(tex), "portfolio_max_mb": 5}}
+        assert letters.portfolio_pdf() == built
+        out = letters.upload_pdf(letter)
+        assert out.name == "with_portfolio.pdf" and len(PdfReader(str(out)).pages) == 4
+        letters.targets = lambda: {"cover_letter": {"portfolio": str(tex), "portfolio_max_mb": 0.0001}}
+        assert letters.upload_pdf(letter) == letter                 # too big: the letter alone
+        letters.targets = lambda: {"cover_letter": {}}
+        assert letters.portfolio_pdf() is None and letters.upload_pdf(letter) == letter
+    finally:
+        letters.targets = real
+
+
 if __name__ == "__main__":
     for name, fn in list(globals().items()):
         if name.startswith("test_"):

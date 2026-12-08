@@ -306,7 +306,8 @@ def file(job_id: str, kind: str):
     if kind.startswith("resume_") and kind[7:] in tailor.VARIANTS:      # a variant you picked for one form
         path = tailor.master_pdf(kind[7:])
     else:
-        path = tailor.resume_for(job_id) if kind == "resume" else DATA / "resumes" / job_id / "cover" / "resume.pdf"
+        from . import letters
+        path = tailor.resume_for(job_id) if kind == "resume" else letters.upload_pdf(DATA / "resumes" / job_id / "cover" / "resume.pdf")
     if not path.exists():
         raise HTTPException(404)
     return FileResponse(path, media_type="application/pdf")
@@ -1470,7 +1471,8 @@ def job_file(job_id: str, kind: str, t: str = "", dl: int = 0):
         raise HTTPException(401)
     name = None
     if kind == "cover":
-        path = DATA / "resumes" / job_id / "cover" / "resume.pdf"
+        from . import letters        # what the forms get: the letter, then your portfolio when it fits
+        path = letters.upload_pdf(DATA / "resumes" / job_id / "cover" / "resume.pdf")
         job = db.get_job(job_id) or {}
         name = f"{re.sub(r'[^A-Za-z0-9]+', '_', job.get('company') or 'Company').strip('_')}_Cover_Letter.pdf"
     else:                     # the résumé that was sent with the latest attempt, else what would be sent now
