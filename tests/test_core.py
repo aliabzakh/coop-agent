@@ -1183,46 +1183,57 @@ def test_optional_cover_letter_box_is_kept_only_when_asked():
 
 
 def test_portfolio_follows_the_cover_letter():
-    """Every cover letter upload is the letter, then the portfolio built from its .tex; over the size
-    cap (or with no portfolio set) the letter goes alone."""
-    import os
+    """Every cover letter upload is the letter, then the portfolio built from its .tex at the best size the
+    hiring system's cap allows (transparency kept); a .tex edit rebuilds every size; nothing fits -> the
+    letter alone."""
+    import random
     import tempfile
     import time
+    from PIL import Image
     from pypdf import PdfReader, PdfWriter
-    from agent import letters
+    from agent import portfolio
     tmp = pathlib.Path(tempfile.mkdtemp())
-
-    def pdf(path, pages):
-        w = PdfWriter()
-        for _ in range(pages):
-            w.add_blank_page(612, 792)
-        path.parent.mkdir(parents=True, exist_ok=True)
-        with open(path, "wb") as f:
-            w.write(f)
-        return path
-
-    folio_dir = tmp / "portfolio"
-    tex = folio_dir / "portfolio.tex"
-    folio_dir.mkdir()
-    tex.write_text("% portfolio")
-    old = time.time() - 100
-    os.utime(tex, (old, old))
-    pdf(folio_dir / "portfolio.pdf", 1)
-    os.utime(folio_dir / "portfolio.pdf", (old + 10, old + 10))
-    built = pdf(folio_dir / "build" / "portfolio.pdf", 3)          # newest build wins
-    letter = pdf(tmp / "resumes" / "j" / "cover" / "resume.pdf", 1)
-    real = letters.targets
+    folio = tmp / "folio"
+    (folio / "images").mkdir(parents=True)
+    rnd = random.Random(1)
+    im = Image.new("RGBA", (500, 400))
+    im.putdata([(rnd.randrange(256), rnd.randrange(256), rnd.randrange(256), 255 if 40 < i % 500 < 460 else 90) for i in range(500 * 400)])
+    im.save(folio / "images" / "a.png")
+    tex = folio / "portfolio.tex"
+    tex.write_text("\\documentclass{article}\\usepackage{graphicx}\\begin{document}\n"
+                   "% \\includegraphics{images/missing.png}\n\\includegraphics[width=4in]{images/a.png}\n\\end{document}\n")
+    letter = tmp / "resumes" / "j" / "cover" / "resume.pdf"
+    letter.parent.mkdir(parents=True)
+    w = PdfWriter()
+    w.add_blank_page(612, 792)
+    w.write(str(letter))
+    real = portfolio.targets, portfolio.OUT
+    caps = {}
+    portfolio.targets = lambda: {"cover_letter": {"portfolio": str(tex), "portfolio_caps_mb": caps}}
+    portfolio.OUT = tmp / "out"
     try:
-        letters.targets = lambda: {"cover_letter": {"portfolio": str(tex), "portfolio_max_mb": 5}}
-        assert letters.portfolio_pdf() == built
-        out = letters.upload_pdf(letter)
-        assert out.name == "with_portfolio.pdf" and len(PdfReader(str(out)).pages) == 4
-        letters.targets = lambda: {"cover_letter": {"portfolio": str(tex), "portfolio_max_mb": 0.0001}}
-        assert letters.upload_pdf(letter) == letter                 # too big: the letter alone
-        letters.targets = lambda: {"cover_letter": {}}
-        assert letters.portfolio_pdf() is None and letters.upload_pdf(letter) == letter
+        vs = portfolio.variants()
+        labels = [v["label"] for v in vs]
+        assert labels[0] == "full" and "q85" in labels and len(labels) >= 5
+        assert all(a["bytes"] > b["bytes"] for a, b in zip(vs, vs[1:]))          # best first, each smaller
+        small = PdfReader(vs[-1]["path"])
+        ob = small.pages[0].images[0].indirect_reference.get_object()
+        assert ob["/Filter"] == "/DCTDecode" and "/SMask" in ob                    # JPEG colour, shadow mask kept
+        out = portfolio.with_letter(letter, "ashby")                               # 50 MB: the full build
+        assert out.name == "with_portfolio_full.pdf" and len(PdfReader(str(out)).pages) == 2
+        pick = vs[3]                                                               # a cap that only fits this one and smaller
+        caps["greenhouse"] = (letter.stat().st_size + pick["bytes"]) / portfolio.HEADROOM / 1e6 + 1e-6
+        assert portfolio.with_letter(letter, "greenhouse").name == f"with_portfolio_{pick['label']}.pdf"
+        caps["icims"] = 0.0001
+        assert portfolio.with_letter(letter, "icims") == letter                    # nothing fits: the letter alone
+        before = portfolio.build()["sig"]
+        time.sleep(1.1)
+        tex.write_text(tex.read_text().replace("width=4in", "width=3in"))         # you edit portfolio.tex
+        assert portfolio.build()["sig"] != before                                  # every size follows
+        portfolio.targets = lambda: {"cover_letter": {}}
+        assert portfolio.variants() == [] and portfolio.with_letter(letter, "ashby") == letter
     finally:
-        letters.targets = real
+        portfolio.targets, portfolio.OUT = real
 
 
 if __name__ == "__main__":

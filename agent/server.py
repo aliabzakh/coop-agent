@@ -306,8 +306,9 @@ def file(job_id: str, kind: str):
     if kind.startswith("resume_") and kind[7:] in tailor.VARIANTS:      # a variant you picked for one form
         path = tailor.master_pdf(kind[7:])
     else:
-        from . import letters
-        path = tailor.resume_for(job_id) if kind == "resume" else letters.upload_pdf(DATA / "resumes" / job_id / "cover" / "resume.pdf")
+        from . import letters        # the letter, then your portfolio at the best size this hiring system takes
+        path = tailor.resume_for(job_id) if kind == "resume" else letters.upload_pdf(
+            DATA / "resumes" / job_id / "cover" / "resume.pdf", (db.get_job(job_id) or {}).get("ats"))
     if not path.exists():
         raise HTTPException(404)
     return FileResponse(path, media_type="application/pdf")
@@ -1472,8 +1473,8 @@ def job_file(job_id: str, kind: str, t: str = "", dl: int = 0):
     name = None
     if kind == "cover":
         from . import letters        # what the forms get: the letter, then your portfolio when it fits
-        path = letters.upload_pdf(DATA / "resumes" / job_id / "cover" / "resume.pdf")
         job = db.get_job(job_id) or {}
+        path = letters.upload_pdf(DATA / "resumes" / job_id / "cover" / "resume.pdf", job.get("ats"))
         name = f"{re.sub(r'[^A-Za-z0-9]+', '_', job.get('company') or 'Company').strip('_')}_Cover_Letter.pdf"
     else:                     # the résumé that was sent with the latest attempt, else what would be sent now
         with db.conn() as c:
@@ -1535,4 +1536,6 @@ def _start():
     threading.Thread(target=lambda: rerank(max_age=0), daemon=True).start()     # current scores from the start
     threading.Thread(target=_background, daemon=True).start()
     threading.Thread(target=selfanswer.worker, daemon=True).start()
+    from . import portfolio
+    threading.Thread(target=portfolio.watch, daemon=True).start()   # every portfolio size follows portfolio.tex
     selfanswer.kick()            # catch up on anything that piled up while the server was off
