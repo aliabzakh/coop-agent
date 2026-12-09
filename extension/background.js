@@ -14,7 +14,7 @@ const DEFAULTS = { server: "http://127.0.0.1:8765", token: "", mode: "blended", 
 // "workday_submit" is Blended that also presses Workday's final Submit once the rules filled every page.
 const modeOf = (m) => (m === "support" ? "support" : "blended");
 const cfg = async () => { const c = await chrome.storage.local.get(DEFAULTS); return { ...c, mode: modeOf(c.mode), noWorkday: c.mode === "no_workday", workdaySubmit: c.mode === "workday_submit" }; };
-const EMPTY = { running: false, current: null, nextAt: 0, windowId: null, reviewWindowId: null, jobsWindowId: null, last: "", activity: "", parked: {}, ww: null };
+const EMPTY = { running: false, current: null, nextAt: 0, windowId: null, reviewWindowId: null, jobsWindowId: null, last: "", activity: "", parked: {}, ww: null, wwSignin: null, boards: null };
 // Kept in local storage (not session) so reloading or updating the extension doesn't forget which
 // tabs it owns; a browser restart clears it in onStartup, since the tabs are gone then.
 const getState = async () => ({ ...EMPTY, ...(await chrome.storage.local.get({ st: EMPTY })).st });
@@ -114,7 +114,6 @@ async function tick() {
   }
   const handedBack = Object.entries(st.parked).filter(([, p]) => p.resumeRequested).sort((a, b) => a[1].resumeRequested - b[1].resumeRequested)[0];
   if (handedBack) return resumeParked(+handedBack[0], s);
-  if (s.waterlooworks === "daily" && Date.now() - ((await cfg()).wwLast || 0) > 20 * 3600e3) importWaterlooWorks().catch(() => {});
   const hold = await holdOff(s);        // not while you're at the keyboard, or outside your hours, if you asked for that
   if (hold) return activity(hold);
   // Stuck tabs are always kept, but they count through the server's waiting_you (which leaves out jobs
@@ -147,28 +146,85 @@ async function holdOff(s) {
 }
 
 // ------------------------------------------------------------------ WaterlooWorks: Employer-Student Direct postings
-// Opens the postings page in the agent's own window (you must be signed in to WaterlooWorks in
-// this Chrome), reads the postings for your program and work term, and hands them to the local
-// agent. Read-only: nothing is applied to, saved or changed on WaterlooWorks.
-async function importWaterlooWorks() {
+// Opens the postings page in the agent's own window, reads the postings for your program and work
+// term, and hands them to the local agent. Read-only: nothing is applied to, saved or changed on
+// WaterlooWorks. Runs by itself every sources.waterlooworks hours (see scheduled()), whether or not the
+// queue is running. When WaterlooWorks has signed you out, it goes through UW's single sign-on, which
+// lets you straight back in while your UW sign-in (adfs.uwaterloo.ca) is still valid. It never types
+// your UW password: when UW asks for it (and Duo), you're notified, and a click opens the sign-in in
+// your own window; once you're through, the postings are read by themselves.
+const WW_SSO = "https://waterlooworks.uwaterloo.ca/waterloo.htm?action=login";
+const WW_HOST = /^https:\/\/waterlooworks\.uwaterloo\.ca(\/|$)/i;
+const WW_OUT = /^https:\/\/waterlooworks\.uwaterloo\.ca\/?(notLoggedIn\.htm|home\.htm|login\/?|index\.htm)?(\?|#|$)/i;
+async function importWaterlooWorks(manual = false) {
   const st = await getState();
   if (st.ww && Date.now() - st.ww.started < 8 * 60e3 && await chrome.tabs.get(st.ww.tabId).catch(() => null)) return { ok: true, already: true };
   const info = await api("/api/waterlooworks/known", { tries: 2 }).catch(() => null);
   if (!info) return { ok: false, error: "local server not reachable" };
   const windowId = await workWindow();
   const tab = await chrome.tabs.create({ windowId, url: info.page, active: false });
-  await setState({ ww: { tabId: tab.id, started: Date.now(), sent: false, opts: { terms: info.terms, title: info.title, known: info.known } } });
+  await setState({ ww: { tabId: tab.id, started: Date.now(), sent: false, sso: 0, toPage: false, manual, page: info.page,
+    opts: { terms: info.terms, title: info.title, known: info.known } } });
   await chrome.storage.local.set({ wwLast: Date.now() });
   activity("WaterlooWorks: opening the Employer-Student Direct postings");
   return { ok: true };
 }
+
+// One step of getting the WaterlooWorks tab to the postings page (called each time it finishes loading).
+async function wwStep(tabId) {
+  const st = await getState();
+  const ww = st.ww;
+  const tab = await chrome.tabs.get(tabId).catch(() => null);
+  const url = tab?.url || "";
+  if (!ww || !tab) return;
+  if (url.startsWith(ww.page)) {                                 // the postings page: read it
+    await setState({ ww: { ...ww, sent: true } });
+    await sleep(2500);
+    await chrome.scripting.executeScript({ target: { tabId }, files: ["waterlooworks.js"] }).catch(() => {});
+    const ok = await chrome.tabs.sendMessage(tabId, { type: "ww_collect", opts: ww.opts }).catch(() => null);
+    if (!ok) await finishWaterlooWorks({ error: "signin" });
+    return;
+  }
+  if (WW_OUT.test(url)) {                                        // signed out of WaterlooWorks
+    if (ww.sso) return finishWaterlooWorks({ error: "signin" });
+    await setState({ ww: { ...ww, sso: Date.now() } });
+    activity("WaterlooWorks: signing in through UW's single sign-on");
+    return chrome.tabs.update(tabId, { url: WW_SSO });
+  }
+  if (WW_HOST.test(url)) {                                       // signed in, somewhere else on WaterlooWorks
+    if (/waterloo\.htm/i.test(url)) return;                      // on its way to UW's sign-on
+    if (ww.toPage) return finishWaterlooWorks({ error: "the postings page didn't open (" + url.split("?")[0] + ")" });
+    await setState({ ww: { ...ww, toPage: true } });
+    return chrome.tabs.update(tabId, { url: ww.page });
+  }
+  // UW's sign-in pages (adfs.uwaterloo.ca, Duo): with a valid UW sign-in they hand straight back to
+  // WaterlooWorks; if the tab is still here after a while, UW wants your password.
+  await sleep(10000);
+  const now = await chrome.tabs.get(tabId).catch(() => null);
+  const cur = await getState();
+  if (now && cur.ww?.tabId === tabId && !cur.ww.sent && !WW_HOST.test(now.url || "")) await finishWaterlooWorks({ error: "signin" });
+}
+
 async function finishWaterlooWorks(result) {
   const st = await getState();
-  const tabId = st.ww?.tabId;
+  const tabId = st.ww?.tabId, manual = !!st.ww?.manual;
   await setState({ ww: null });
   if (tabId) chrome.tabs.remove(tabId).catch(() => {});
+  if (result?.error === "signin") {
+    if (manual) {
+      await openWWSignin();
+      return activity("WaterlooWorks: sign in to UW in the tab that just opened (password + Duo); the postings are read by themselves after");
+    }
+    const { wwNotified } = await chrome.storage.local.get({ wwNotified: 0 });
+    if (Date.now() - wwNotified > 20 * 3600e3) {               // once a day at most, not every run
+      chrome.notifications.create("ww-signin", { type: "basic", iconUrl: "icon.png", priority: 1,
+        title: "WaterlooWorks: UW wants you to sign in", message: "Your UW sign-in expired. Click to sign in (password + Duo); the postings are read by themselves after." });
+      await chrome.storage.local.set({ wwNotified: Date.now() });
+    }
+    return activity("WaterlooWorks: UW wants you to sign in (click the notification, or press WaterlooWorks in the popup)");
+  }
   if (!result || result.error) {
-    const why = result?.error === "signin" ? "Sign in to WaterlooWorks in Chrome, then press WaterlooWorks again" : (result?.error || "no answer from the page");
+    const why = result?.error || "no answer from the page";
     notify("WaterlooWorks: couldn't read the postings", why);
     return activity("WaterlooWorks: " + why);
   }
@@ -178,6 +234,162 @@ async function finishWaterlooWorks(result) {
   if (r.added) notify("WaterlooWorks postings added", line.replace("WaterlooWorks: ", ""));
   activity(line);
 }
+
+// UW's sign-in, in your own window. When the tab gets back to WaterlooWorks, the postings are read.
+async function openWWSignin() {
+  const st = await getState();
+  const win = await liveWindow(st.jobsWindowId);
+  let tab;
+  if (win) { tab = await chrome.tabs.create({ windowId: win, url: WW_SSO, active: true }); await chrome.windows.update(win, { focused: true }); }
+  else { const w = await chrome.windows.create({ url: WW_SSO, focused: true, width: 1100, height: 850, state: "normal" }); tab = w.tabs[0]; }
+  await setState({ wwSignin: { tabId: tab.id, started: Date.now() } });
+  await chrome.storage.local.set({ wwNotified: 0 });
+}
+chrome.notifications.onClicked.addListener((id) => { if (id === "ww-signin") { chrome.notifications.clear(id); openWWSignin(); } });
+
+// WaterlooWorks signs you out after a while without a page load. A light request every 15 minutes
+// (with your Chrome's own WaterlooWorks session) keeps it signed in for the next read.
+async function wwKeepAlive() {
+  try {
+    const ctl = new AbortController();
+    await fetch("https://waterlooworks.uwaterloo.ca/myAccount/dashboard.htm", { credentials: "include", signal: ctl.signal });
+    ctl.abort();
+  } catch (_) { /* offline, or aborted after the headers */ }
+}
+
+// ------------------------------------------------------------------ Indeed and Glassdoor search pages
+// Both block scripts, so the extension reads their search results in your Chrome (no account), at a
+// person's pace, in a background tab of the agent's window. A "Just a moment" check that clears by
+// itself is waited for; one that wants a click is never touched: that site is left for this run and
+// you're told. Indeed's "apply on company site" links are followed to the employer's own page, so
+// Blended can apply there; everything is then looked up on the company's own board by the agent.
+async function importBoards({ auto = false } = {}) {
+  const st = await getState();
+  if (st.boards && Date.now() - st.boards.started < 40 * 60e3) return { ok: true, already: true };
+  const info = await api("/api/boards/searches", { tries: 2 }).catch(() => null);
+  if (!info) return { ok: false, error: "local server not reachable" };
+  if (!info.searches.length) return { ok: false, error: "Indeed and Glassdoor are off (targets.yaml -> sources)" };
+  const { boardsLast } = await chrome.storage.local.get({ boardsLast: 0 });
+  if (auto && Date.now() - boardsLast < info.hours * 3600e3) return { ok: true, notDue: true };
+  await setState({ boards: { started: Date.now() } });
+  await chrome.storage.local.set({ boardsLast: Date.now() });
+  readBoards(info.searches).catch((e) => activity("Indeed / Glassdoor: " + e.message)).finally(() => setState({ boards: null }));
+  return { ok: true };
+}
+
+async function readBoards(searches) {
+  const windowId = await workWindow();
+  const tab = await chrome.tabs.create({ windowId, url: "about:blank", active: false });
+  const blocked = new Set(), totals = { seen: 0, added: 0, queued: 0 };
+  try {
+    for (const s of searches) {
+      if (blocked.has(s.board) || !(await chrome.tabs.get(tab.id).catch(() => null))) continue;
+      const name = s.board === "indeed" ? "Indeed" : "Glassdoor";
+      const what = s.board === "indeed" ? new URL(s.url).searchParams.get("q") : s.url.split("/Job/")[1].split("-jobs-")[0].replace(/-/g, " ");
+      const postings = [];
+      for (let page = 0; page < (s.pages || 1); page++) {
+        activity(`${name}: reading "${what}"${page ? `, page ${page + 1}` : ""}`);
+        const got = await readBoardPage(tab.id, page ? `${s.url}&start=${page * 10}` : s.url, s.board);
+        if (got.challenge) {
+          blocked.add(s.board);
+          notify(`${name} asked for a check`, `Open ${new URL(s.url).hostname} once in Chrome and finish its check; the next read goes through.`);
+          break;
+        }
+        postings.push(...got.rows);
+        if (s.board !== "indeed" || got.rows.length < 10) break;
+        await sleep(3000 + Math.random() * 4000);
+      }
+      if (s.board === "indeed") await indeedTargets(postings, new URL(s.url).origin);
+      if (postings.length) {
+        const r = await api("/api/boards/import", { method: "POST", body: { board: s.board, region: s.region, postings } }).catch((e) => ({ error: e.message }));
+        if (!r.error) { totals.seen += r.seen; totals.added += r.added; totals.queued += r.queued; }
+      }
+      await sleep(4000 + Math.random() * 5000);
+    }
+  } finally {
+    chrome.tabs.remove(tab.id).catch(() => {});
+  }
+  const line = `Indeed / Glassdoor: ${totals.seen} postings read, ${totals.added} new, ${totals.queued} passed your filters`
+    + (blocked.size ? ` (${[...blocked].join(" and ")} asked for a check)` : "");
+  if (totals.queued) notify("New postings from Indeed / Glassdoor", line.replace("Indeed / Glassdoor: ", ""));
+  activity(line);
+}
+
+async function waitLoaded(tabId, ms) {
+  for (const end = Date.now() + ms; Date.now() < end; await sleep(500)) {
+    const t = await chrome.tabs.get(tabId).catch(() => null);
+    if (!t) return false;
+    if (t.status === "complete" && t.url && t.url !== "about:blank") return true;
+  }
+  return false;
+}
+
+async function readBoardPage(tabId, url, board) {
+  await chrome.tabs.update(tabId, { url });
+  await sleep(1000);
+  await waitLoaded(tabId, 30000);
+  await sleep(2500);
+  for (let i = 0; i < 7; i++) {
+    const [res] = await chrome.scripting.executeScript({ target: { tabId }, world: "MAIN", func: board === "indeed" ? readIndeedPage : readGlassdoorPage }).catch(() => [{}]);
+    const r = res?.result || {};
+    if (r.rows?.length || (!r.challenge && i >= 1)) return { rows: r.rows || [] };
+    await sleep(4000);                       // a check that clears by itself, or a slow page
+  }
+  return { rows: [], challenge: true };
+}
+
+// Run inside the page (world MAIN), so they must not use anything from this file.
+function readIndeedPage() {
+  const challenge = /just a moment|security check|attention required|verify|blocked/i.test(document.title)
+    || !!document.querySelector("#challenge-form, iframe[src*='challenges.cloudflare'], [name='cf-turnstile-response']");
+  const res = window.mosaic?.providerData?.["mosaic-provider-jobcards"]?.metaData?.mosaicProviderJobCardsModel?.results;
+  if (!Array.isArray(res)) return { rows: [], challenge };
+  return { rows: res.filter((j) => j.jobkey && !j.expired).map((j) => ({
+    key: j.jobkey, title: j.displayTitle || j.title, company: j.company, location: j.formattedLocation, remote: !!j.remoteLocation,
+    posted: j.pubDate || j.createDate, link: j.link || "", indeedApply: !!j.indeedApplyEnabled,
+    snippet: (j.snippet || "").replace(/<[^>]+>/g, " ").replace(/\s+/g, " ").slice(0, 1500) })) };
+}
+function readGlassdoorPage() {
+  const challenge = /just a moment|security|attention required|verify/i.test(document.title)
+    || !!document.querySelector("#challenge-form, iframe[src*='challenges.cloudflare'], [name='cf-turnstile-response']");
+  const txt = (el) => (el?.innerText || el?.textContent || "").trim();
+  const rows = [...document.querySelectorAll("li[data-test='jobListing']")].map((li) => {
+    const a = li.querySelector("a[data-test='job-title'], a[data-test='job-link']");
+    const emp = li.querySelector("[class*='EmployerProfile_compactEmployerName'], [class*='employerName' i], [class*='EmployerName']");
+    return { id: li.dataset.jobid || "", title: txt(li.querySelector("[data-test='job-title']")), company: txt(emp).split("\n")[0],
+      location: txt(li.querySelector("[data-test='emp-location']")), age: txt(li.querySelector("[data-test='job-age']")),
+      url: a ? location.origin + a.pathname : "", easyApply: /easy apply/i.test(li.innerText || "") };
+  }).filter((r) => r.title && r.url);
+  return { rows, challenge: challenge && !rows.length };
+}
+
+// Indeed's "apply on company site" link is a redirect: follow it (headers only) to the employer's page.
+async function indeedTargets(postings, origin) {
+  for (const p of postings) {
+    if (p.indeedApply || !p.link || !/intern|co-?op|student|stagiaire|trainee|summer 20/i.test(p.title || "")) continue;
+    const ctl = new AbortController();
+    try {
+      const r = await fetch(origin + p.link, { credentials: "include", signal: ctl.signal });
+      const host = new URL(r.url).hostname;
+      if (!/(^|\.)indeed\.com$/i.test(host)) p.url = r.url.split("#")[0];
+    } catch (_) { /* stays on Indeed */ }
+    ctl.abort();
+    await sleep(400 + Math.random() * 600);
+  }
+}
+
+// ------------------------------------------------------------------ the schedule for both (every 15 minutes, queue on or off)
+async function scheduled() {
+  const s = await api("/api/status", { tries: 1 }).catch(() => null);
+  if (!s) return;
+  if (s.ww_hours > 0) {
+    wwKeepAlive();
+    const { wwLast } = await chrome.storage.local.get({ wwLast: 0 });
+    if (Date.now() - wwLast > s.ww_hours * 3600e3) await importWaterlooWorks().catch(() => {});
+  }
+  importBoards({ auto: true }).catch(() => {});
+}
+chrome.alarms.get("sources").then((a) => a || chrome.alarms.create("sources", { periodInMinutes: 15, delayInMinutes: 1 }));
 
 async function liveWindow(id) {
   if (!id) return null;
@@ -265,12 +477,14 @@ chrome.tabs.onUpdated.addListener(async (tabId, info) => {
     else if (cur.phase === "submitted") { await sleep(1500); await inject(tabId); sendBest(tabId, { type: "after_submit", job: cur.job }); }
     return;
   }
-  if (st.ww && st.ww.tabId === tabId && !st.ww.sent) {
-    await setState({ ww: { ...st.ww, sent: true } });
-    await sleep(2500);
-    await chrome.scripting.executeScript({ target: { tabId }, files: ["waterlooworks.js"] }).catch(() => {});
-    const ok = await chrome.tabs.sendMessage(tabId, { type: "ww_collect", opts: st.ww.opts }).catch(() => null);
-    if (!ok) await finishWaterlooWorks({ error: "signin" });      // the page wasn't WaterlooWorks (its sign-in page lives elsewhere)
+  if (st.ww && st.ww.tabId === tabId && !st.ww.sent) return wwStep(tabId);
+  if (st.wwSignin && st.wwSignin.tabId === tabId) {      // you're signing in to UW: read the postings once you're through
+    const tab = await chrome.tabs.get(tabId).catch(() => null);
+    if (tab?.url && WW_HOST.test(tab.url) && !WW_OUT.test(tab.url) && !/waterloo\.htm/i.test(tab.url)) {
+      await setState({ wwSignin: null });
+      activity("WaterlooWorks: you're signed in. Reading the postings in the agent's window");
+      importWaterlooWorks().catch(() => {});
+    }
     return;
   }
   const p = st.parked[tabId];
@@ -706,7 +920,8 @@ chrome.runtime.onMessage.addListener((msg, sender, reply) => {
         return reply(await api("/api/account", { method: "POST", body: { host, action: msg.action || "peek", state: msg.state || "", note: msg.note || "" }, tries: 2 })
           .catch((e) => ({ error: e.message })));
       }
-      case "ww_import": return reply(await importWaterlooWorks());
+      case "ww_import": return reply(await importWaterlooWorks(true));
+      case "boards_import": return reply(await importBoards());
       case "ww_progress": if (st.ww && sender.tab?.id === st.ww.tabId) activity(msg.text); return reply({});
       case "ww_result": if (st.ww && sender.tab?.id === st.ww.tabId) await finishWaterlooWorks(msg.result); return reply({});
       case "notify": notify(msg.title, msg.message); return reply({});
@@ -825,7 +1040,8 @@ chrome.runtime.onMessageExternal.addListener((msg, _sender, reply) => {
       const entry = Object.entries(st.parked).find(([, p]) => p.job.id === msg.job_id);
       return reply(entry ? await resumeParked(+entry[0]) : { ok: false });
     }
-    if (msg.type === "ww_import") return reply(await importWaterlooWorks());
+    if (msg.type === "ww_import") return reply(await importWaterlooWorks(true));
+    if (msg.type === "boards_import") return reply(await importBoards());
     if (msg.type === "start") return reply({ ok: true, running: !!(await startAll()).running });
     if (msg.type === "stop") return reply({ ok: true, running: !!(await stopAll()).running });
     if (msg.type === "fill_tab") return reply(await fillTabAt(msg.url || "", msg.job_id || ""));
@@ -846,7 +1062,7 @@ chrome.runtime.onMessageExternal.addListener((msg, _sender, reply) => {
   return true;
 });
 
-chrome.alarms.onAlarm.addListener((a) => a.name === "tick" && tick());
+chrome.alarms.onAlarm.addListener((a) => { if (a.name === "tick") tick(); else if (a.name === "sources") scheduled(); });
 // After the extension is reloaded or updated, every tab lost its script. Put fresh copies back:
 // the job in progress carries on from its page (keeping what's filled), waiting tabs get their
 // banner back and are watched for your Submit again.

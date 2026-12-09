@@ -1258,6 +1258,110 @@ def test_us_jobs_at_j1_hosts_score_double():
     assert evaluate({**ca, "company": "NVIDIA"}, t)[1] == evaluate({**ca, "company": "Acme"}, t)[1]   # US jobs only
 
 
+def test_hacker_news_posts_become_internships_linked_to_the_company():
+    """Each internship a "Who is hiring?" post offers, with the company's own link; a post that only
+    mentions interns in passing isn't one."""
+    roles = ('SwingVision | Berkeley, CA | Full time + Internships<p>We build tennis AI.<p>'
+             '- Machine Learning Intern: <a href="https:&#x2F;&#x2F;jobs.deel.com&#x2F;sv&#x2F;1">x</a><p>'
+             '- Data Labeling Intern: <a href="https:&#x2F;&#x2F;app.deel.com&#x2F;sv&#x2F;2">x</a>')
+    assert [(t, u) for t, u, _ in sources.hn_post_jobs(roles)] == [
+        ("Machine Learning Intern", "https://jobs.deel.com/sv/1"), ("Data Labeling Intern", "https://app.deel.com/sv/2")]
+    head = ('Affitor | Software Engineer Intern | San Francisco Bay Area | ONSITE | INTERNS | '
+            '<a href="https:&#x2F;&#x2F;affitor.com&#x2F;careers&#x2F;engineer-intern?utm_source=hn">x</a><p>About us')
+    (title, url, places), = sources.hn_post_jobs(head)
+    assert (title, url) == ("Software Engineer Intern", "https://affitor.com/careers/engineer-intern?utm_source=hn")
+    assert countries(places) >= {"United States"}
+    generic = ('ChainSecurity | Blockchain Security Engineer | Full-time | INTERNS , HYBRID/REMOTE, Zurich, Switzerland | '
+               '<a href="https:&#x2F;&#x2F;chainsecurity.com&#x2F;">x</a> <a href="https:&#x2F;&#x2F;www.chainsecurity.com&#x2F;jobs&#x2F;security-engineer&#x2F;">y</a>')
+    assert [(t, u) for t, u, _ in sources.hn_post_jobs(generic)] == [
+        ("Blockchain Security Engineer Intern", "https://www.chainsecurity.com/jobs/security-engineer/")]
+    offer = ('Uncountable | NY, SF &amp; Toronto (CA) | Full-Stack Engineering<p>We build R&amp;D software.<p>'
+             '--&gt; Summer internships and working student positions are also available.<p>'
+             '<a href="https:&#x2F;&#x2F;www.uncountable.com&#x2F;hiring&#x2F;hn">apply</a>')
+    assert [(t, u) for t, u, _ in sources.hn_post_jobs(offer)] == [("Summer Internship", "https://www.uncountable.com/hiring/hn")]
+    passing = ("TransCore | Multiple Roles (SRE / Senior Engineer) | Hybrid (Atlanta) | Full-time<p>We're open to engineers at "
+               "all levels, from those with a couple of years of experience (including co-ops and internships) to seasoned developers.")
+    assert sources.hn_post_jobs(passing) == []
+    assert sources.hn_post_jobs("Prowork | Senior SRE | NYC | Full-time<p>Former interns lead our teams.") == []
+
+
+def test_linkedin_cards_and_indeed_glassdoor_searches():
+    page = """<li><div class="base-card" data-entity-urn="urn:li:jobPosting:4490042596">
+      <h3 class="base-search-card__title">
+        Software Engineer, Intern (Summer)
+      </h3><h4 class="base-search-card__subtitle"><a href="x">
+        Stripe </a></h4><span class="job-search-card__location"> Toronto, Ontario, Canada </span>
+      <time class="job-search-card__listdate" datetime="2026-12-03">6 days ago</time></div></li>
+      <li><div data-entity-urn="urn:li:jobPosting:1"><h3 class="base-search-card__title">ML Intern</h3></div></li>"""
+    cards = sources.linkedin_cards(page)
+    assert cards[0] == {"id": "4490042596", "title": "Software Engineer, Intern (Summer)", "company": "Stripe",
+                        "location": "Toronto, Ontario, Canada", "posted": "2026-12-03"}
+    assert cards[1]["company"] == "" and len(cards) == 2
+    t = {"sources": {"indeed": True, "glassdoor": True}, "job_boards": {"keywords": ["software intern"], "locations": ["Canada", "Mars"]}}
+    found = {s["board"]: s for s in sources.browser_searches(t)}
+    assert found["glassdoor"]["url"].startswith("https://www.glassdoor.ca/Job/canada-software-intern-jobs-SRCH_IL.0,6_IN3_KO7,22.htm")
+    assert found["indeed"]["url"].startswith("https://ca.indeed.com/jobs?q=software+intern&l=Canada&fromage=7")
+    assert len(sources.browser_searches(t)) == 2                       # no Indeed or Glassdoor search for a place it doesn't know
+    assert sources.browser_searches({"job_boards": {}}) == []          # both off unless switched on
+    job = sources.browser_board_job("glassdoor", {"id": "9", "title": "Software Intern", "company": "Helcim", "location": "Calgary",
+                                                  "age": "6d", "url": "https://www.glassdoor.ca/job-listing/x-JV_1.htm"}, "Canada")
+    assert job["locations"] == ["Calgary", "Canada"] and job["source"] == "glassdoor" and job["posted"] < __import__("time").time() - 5 * 86400
+
+
+class _Resp:
+    def __init__(self, code, data):
+        self.status_code, self._data = code, data
+
+    def json(self):
+        return self._data
+
+
+class _Boards:
+    """A fake network with one Greenhouse board (stripe) and nothing else."""
+    def __init__(self):
+        self.calls = []
+
+    def get(self, url, params=None, **kw):
+        self.calls.append(url)
+        if url == "https://boards-api.greenhouse.io/v1/boards/stripe/jobs":
+            return _Resp(200, {"jobs": [{"id": 81, "title": "Software Engineer, Intern (Summer)"}, {"id": 82, "title": "Account Executive"}]})
+        return _Resp(404, {})
+
+
+def test_job_board_postings_are_found_on_the_company_board():
+    """A LinkedIn / Indeed / Glassdoor job is looked up on the company's own Greenhouse / Lever / Ashby board,
+    so Blended can apply there; a company with no board is remembered and not looked up again."""
+    import contextlib, tempfile
+    tmp = pathlib.Path(tempfile.mkdtemp())
+    real = (db.DATA, scrape.BOARD_FILE, scrape._client, scrape._check_new)
+    db.DATA, scrape.BOARD_FILE = tmp, tmp / "board_lookup.json"
+    net = _Boards()
+    scrape._client = lambda: contextlib.nullcontext(net)
+    scrape._check_new = lambda ids, log=None: 0
+    try:
+        mem = {}
+        assert scrape.board_target("Stripe, Inc.", "Software Engineer, Intern (Summer)", net, mem) == \
+            "https://job-boards.greenhouse.io/embed/job_app?for=stripe&token=81"
+        n = len(net.calls)
+        assert scrape.board_target("Stripe", "Software Engineer Intern", net, mem).endswith("token=81")   # a trimmed title
+        assert scrape.board_target("Stripe", "Data Scientist Intern", net, mem) is None          # no such job there
+        assert len(net.calls) == n, "the board is read once per run"
+        assert scrape.board_target("Tiny Startup", "Software Intern", net, mem) is None
+        scrape._save_lookups(mem)
+        n = len(net.calls)
+        assert scrape.board_target("Tiny Startup", "ML Intern", net, {}) is None and len(net.calls) == n, "no board: remembered"
+        got = scrape.import_browser_board("indeed", "Canada", [
+            {"key": "a", "title": "Software Engineer, Intern (Summer)", "company": "Stripe", "location": "Toronto, ON", "posted": int(__import__("time").time() * 1000)},
+            {"key": "b", "title": "Senior Accountant", "company": "Stripe", "location": "Toronto, ON"}])
+        assert got["seen"] == 2 and got["added"] == 1, got
+        with db.conn() as c:
+            row = db.row(c.execute("SELECT url, ats, source, status FROM jobs").fetchone())
+        assert row == {"url": "https://job-boards.greenhouse.io/embed/job_app?for=stripe&token=81", "ats": "greenhouse",
+                       "source": "indeed", "status": "queued"}, row
+    finally:
+        db.DATA, scrape.BOARD_FILE, scrape._client, scrape._check_new = real
+
+
 if __name__ == "__main__":
     for name, fn in list(globals().items()):
         if name.startswith("test_"):

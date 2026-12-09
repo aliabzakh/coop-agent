@@ -2,13 +2,14 @@
 import hashlib
 import json
 import re
+import time
 
 from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
 
 import httpx
 
 from . import db, sources as more
-from .config import targets
+from .config import DATA, targets
 from .score import ats_of, evaluate, needs_review
 from .sources import INTERN, _category, _terms, _ts
 
@@ -244,84 +245,206 @@ def resolve_eightfold(log=print, client=None):
     return moved
 
 
+# ---------------------------------------------------------------- the company's own board for a job-board posting
+# LinkedIn, Indeed and Glassdoor link to themselves; Blended can only apply on the company's own hiring
+# system. Most tech companies post on Greenhouse, Lever or Ashby under a board named after them, so the
+# same title is looked for there. Which board a company has (or that it has none) is remembered in
+# data/board_lookup.json for two weeks, so each company is looked up once.
+BOARD_SOURCES = ("linkedin", "indeed", "glassdoor")
+BOARD_FILE = DATA / "board_lookup.json"
+
+
+def _board_slugs(company):
+    full = (company or "").lower().replace("&", " and ")
+    short = re.sub(r"\b(inc|llc|ltd|corp|corporation|company|co|group|technologies|technology|canada|usa|us)\b\.?", "", full)
+    words = re.findall(r"[a-z0-9]+", short)
+    out = []
+    for name in (full, short):
+        out += [re.sub(r"[^a-z0-9]", "", name), re.sub(r"[^a-z0-9]+", "-", name).strip("-")]
+    if words and len(words[0]) >= 4:
+        out.append(words[0])
+    return [x for x in dict.fromkeys(out) if x][:5]
+
+
+def _board_jobs(ats, slug, client):
+    """[(title, url)] on one company board, or None when there's no such board."""
+    try:
+        if ats == "greenhouse":
+            r = client.get(f"https://boards-api.greenhouse.io/v1/boards/{slug}/jobs", timeout=15)
+            # Greenhouse's own form (the job's absolute_url is often the company's careers site, ?gh_jid=)
+            return [(j["title"], f"https://job-boards.greenhouse.io/embed/job_app?for={slug}&token={j['id']}")
+                    for j in r.json().get("jobs", [])] if r.status_code == 200 else None
+        if ats == "lever":
+            r = client.get(f"https://api.lever.co/v0/postings/{slug}", params={"mode": "json"}, timeout=15)
+            data = r.json() if r.status_code == 200 else None
+            return [(j["text"], j["hostedUrl"]) for j in data] if isinstance(data, list) else None
+        if ats == "ashby":
+            r = client.get(f"https://api.ashbyhq.com/posting-api/job-board/{slug}", timeout=15)
+            return [(j["title"], j["jobUrl"]) for j in r.json().get("jobs", [])] if r.status_code == 200 else None
+    except (httpx.HTTPError, ValueError, KeyError, TypeError):
+        return None
+    return None
+
+
+def board_target(company, title, client, mem):
+    """The same job on the company's Greenhouse / Lever / Ashby board, or None. mem: one run's cache."""
+    from .score import _cname
+    key = _cname(company).replace(" ", "")            # "Stripe, Inc." and "Stripe" are one company
+    want = _same("", title)[1]
+    if not key or not want:
+        return None
+    if "_file" not in mem:
+        try:
+            mem["_file"] = json.loads(BOARD_FILE.read_text())
+        except (OSError, ValueError):
+            mem["_file"] = {}
+    known = mem["_file"].get(key)
+    if known is None or (not known["board"] and time.time() - known["at"] > 14 * 86400):
+        found = ""
+        for slug in _board_slugs(company):
+            for ats in ("greenhouse", "lever", "ashby"):
+                jobs = _board_jobs(ats, slug, client)
+                if jobs:
+                    found = f"{ats}:{slug}"
+                    mem[found] = jobs
+                    break
+            if found:
+                break
+        known = mem["_file"][key] = {"board": found, "at": time.time()}
+        mem["_dirty"] = True
+    if not known["board"]:
+        return None
+    if known["board"] not in mem:
+        mem[known["board"]] = _board_jobs(*known["board"].split(":", 1), client) or []
+    jobs = [(_same("", t)[1], u) for t, u in mem[known["board"]]]
+    exact = [u for t, u in jobs if t == want]
+    if exact:
+        return exact[0]
+    # job boards trim or reword titles a little: one title inside the other, when only one job fits
+    near = [u for t, u in jobs if len(t) > 8 and (want in t or t in want)]
+    return near[0] if len(near) == 1 else None
+
+
+def _save_lookups(mem):
+    if mem.get("_dirty"):
+        try:
+            BOARD_FILE.write_text(json.dumps(mem["_file"]))
+        except OSError:
+            pass
+
+
+def ingest(sources, t, client, log=print):
+    """Add new postings from (name, jobs) pairs: dedupe against everything seen, score, and store.
+    Returns (added, queued, ids of new jobs that passed the filters)."""
+    added = queued = 0
+    INSERT = ("INSERT OR IGNORE INTO jobs(id,company,title,url,ats,locations,terms,category,posted,source,"
+              "score,reasons,jd,status,created,updated) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)")
+    pending, new_ids, lookups = [], [], {}
+
+    def flush():   # short write transactions only: never hold the DB lock across network fetches
+        if pending:
+            with db.conn() as w:
+                w.executemany(INSERT, pending)
+            pending.clear()
+
+    with db.conn() as c:
+        rows = list(c.execute("SELECT url, company, title FROM jobs"))
+    seen_urls = {clean_url(r[0]) for r in rows}
+    seen_jobs = {_same(r[1], r[2]) for r in rows}
+    for name, src in sources:
+        n_added = n_kept = n_board = 0
+        try:
+            for job in src:
+                if not job.get("url") or not job.get("title"):
+                    continue
+                job["url"] = clean_url(job["url"])
+                if job["url"] in seen_urls or _same(job["company"], job["title"]) in seen_jobs:
+                    continue
+                keep, score, reasons = evaluate(job, t)
+                if keep and urlsplit(job["url"]).netloc in SHORTLINKS:
+                    job["url"] = _resolve(client, job["url"])
+                    if job["url"] in seen_urls:
+                        continue
+                if keep and job["source"] in BOARD_SOURCES and ats_of(job["url"]) == "other":
+                    to = board_target(job["company"], job["title"], client, lookups)
+                    if to:
+                        job["url"] = clean_url(to)
+                        n_board += 1
+                        if job["url"] in seen_urls:
+                            continue
+                seen_urls.add(job["url"])
+                seen_jobs.add(_same(job["company"], job["title"]))
+                if keep and needs_review(job, t):
+                    status = "new"
+                    reasons.append("approve first: outside your work-authorized countries")
+                else:
+                    status = ("queued" if t.get("auto_queue", True) else "new") if keep else "filtered"
+                if keep:
+                    new_ids.append(job["id"])
+                pending.append(
+                    (job["id"], job["company"], job["title"], job["url"], ats_of(job["url"]),
+                     json.dumps(job["locations"]), json.dumps(job["terms"]), job["category"],
+                     job["posted"] or db.now(), job["source"], score, ", ".join(reasons),
+                     job.get("jd"), status, db.now(), db.now()))
+                added += 1
+                queued += keep
+                n_added += 1
+                n_kept += keep
+                if len(pending) >= 50:
+                    flush()
+        except Exception as e:  # one bad source shouldn't stop the others
+            log(f"  {name}: failed ({e!r:.200})")
+        flush()
+        log(f"  {name}: {n_added} new, {n_kept} passed your filters"
+            + (f", {n_board} found on the company's own board" if n_board else ""))
+    _save_lookups(lookups)
+    return added, queued, new_ids
+
+
+def _check_new(new_ids, log=print):
+    """Read each new posting's own page now, so ones you can't apply to (Master's / PhD only, 8–16 month
+    terms, upper years, another graduation year, another term, no US sponsorship, closed) never reach the
+    queue, the dashboard or the Support page. Returns how many were ruled out."""
+    if not new_ids:
+        return 0
+    from .chrome_run import check_pages
+    with db.conn() as c:
+        rows = [db.row(r) for r in c.execute(
+            f"SELECT * FROM jobs WHERE status IN ('queued','new') AND id IN ({','.join('?' * len(new_ids))})", new_ids)]
+    out = check_pages(rows, log=lambda *_: None)
+    log(f"  job pages: {len(rows)} read, {len(out)} not open to you")
+    return len(out)
+
+
+def _client():
+    return httpx.Client(follow_redirects=True, timeout=30, headers={"User-Agent": "coop-agent/0.1 (personal use)"})
+
+
 def run(log=print):
     t = targets()
     on = t.get("sources") or {}
-    added = queued = 0
-    with httpx.Client(follow_redirects=True, timeout=30, headers={"User-Agent": "coop-agent/0.1 (personal use)"}) as client:
+    with _client() as client:
         sources = [("Simplify", simplify(client))] if on.get("simplify", True) else []
         sources += more.enabled(client, t)
         watch = t.get("watch_companies") or {}
         if any(watch.get(k) for k in ("greenhouse", "lever", "ashby")):
             sources.append(("company boards", watched(client, watch)))
         sources += more.boards(client, watch)
-        INSERT = ("INSERT OR IGNORE INTO jobs(id,company,title,url,ats,locations,terms,category,posted,source,"
-                  "score,reasons,jd,status,created,updated) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)")
-        pending = []
-        pending_ids = []
-
-        def flush():   # short write transactions only: never hold the DB lock across network fetches
-            if pending:
-                with db.conn() as w:
-                    w.executemany(INSERT, pending)
-                pending.clear()
-
-        with db.conn() as c:
-            rows = list(c.execute("SELECT url, company, title FROM jobs"))
-        if True:
-            seen_urls = {clean_url(r[0]) for r in rows}
-            seen_jobs = {_same(r[1], r[2]) for r in rows}
-            for name, src in sources:
-                n_added = n_kept = 0
-                try:
-                    for job in src:
-                        if not job.get("url") or not job.get("title"):
-                            continue
-                        job["url"] = clean_url(job["url"])
-                        if job["url"] in seen_urls or _same(job["company"], job["title"]) in seen_jobs:
-                            continue
-                        keep, score, reasons = evaluate(job, t)
-                        if keep and urlsplit(job["url"]).netloc in SHORTLINKS:
-                            job["url"] = _resolve(client, job["url"])
-                            if job["url"] in seen_urls:
-                                continue
-                        seen_urls.add(job["url"])
-                        seen_jobs.add(_same(job["company"], job["title"]))
-                        if keep and needs_review(job, t):
-                            status = "new"
-                            reasons.append("approve first: outside your work-authorized countries")
-                        else:
-                            status = ("queued" if t.get("auto_queue", True) else "new") if keep else "filtered"
-                        if keep:
-                            pending_ids.append((job["id"],))
-                        pending.append(
-                            (job["id"], job["company"], job["title"], job["url"], ats_of(job["url"]),
-                             json.dumps(job["locations"]), json.dumps(job["terms"]), job["category"],
-                             job["posted"] or db.now(), job["source"], score, ", ".join(reasons),
-                             job.get("jd"), status, db.now(), db.now()))
-                        added += 1
-                        queued += keep
-                        n_added += 1
-                        n_kept += keep
-                        if len(pending) >= 50:
-                            flush()
-                except Exception as e:  # one bad source shouldn't stop the others
-                    log(f"  {name}: failed ({e!r:.200})")
-                flush()
-                log(f"  {name}: {n_added} new, {n_kept} passed your filters")
+        added, queued, new_ids = ingest(sources, t, client, log)
         resolve_eightfold(log, client)
         resolve_greenhouse(log, client)
-    # Read each new posting's own page now, so ones you can't apply to (Master's / PhD only, 8–16 month terms,
-    # upper years, another graduation year, another term, no US sponsorship, closed) never reach the queue,
-    # the dashboard or the Support page.
-    new_ids = [r[0] for r in pending_ids]
-    if new_ids:
-        from .chrome_run import check_pages
-        with db.conn() as c:
-            rows = [db.row(r) for r in c.execute(
-                f"SELECT * FROM jobs WHERE status IN ('queued','new') AND id IN ({','.join('?' * len(new_ids))})", new_ids)]
-        out = check_pages(rows, log=lambda *_: None)
-        queued -= len(out)
-        log(f"  job pages: {len(rows)} read, {len(out)} not open to you")
+    queued -= _check_new(new_ids, log)
     log(f"scrape: {added} new postings, {queued} passed your filters")
     return added, queued
+
+
+def import_browser_board(board, region, postings, log=lambda *_: None):
+    """Postings the extension read from an Indeed or Glassdoor search page in your Chrome."""
+    t = targets()
+    # internships only: a search with few results is padded with other jobs ("you might also like")
+    wanted = lambda title: INTERN.search(title or "") or re.search(r"\bstudent\b|summer 20\d\d", title or "", re.I)
+    jobs = [more.browser_board_job(board, p, region) for p in postings if wanted(p.get("title"))]
+    with _client() as client:
+        added, queued, new_ids = ingest([(board, iter(jobs))], t, client, log)
+    queued -= _check_new(new_ids, log)
+    return {"seen": len(postings), "added": added, "queued": queued}

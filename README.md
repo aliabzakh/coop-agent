@@ -225,20 +225,29 @@ Switch any source on or off under `sources:` in `config/targets.yaml`. When two 
 | simonesiega/european-tech-opportunities-2027 | Europe (mostly LinkedIn links) |
 | ApplyGuy/2027-Internships | Smaller US list |
 | Arbeitnow API | Germany + Europe, tech titles only |
-| Hacker News "Who is hiring?" | Intern posts in this month's thread |
+| Hacker News "Who is hiring?" | Internships in this month's and last month's threads, each linked to the company's own posting (a post listing several intern roles gives one job per role); posts that only mention interns in passing are left out |
+| LinkedIn (public job search, no account) | Internships posted in the last week for the searches under `job_boards` in `targets.yaml`, read every `job_boards.every_hours` (12) |
+| Indeed and Glassdoor (no account) | The same searches, read by the extension in your Chrome (both block scripts); see below |
 | Adzuna API (needs free key) | UK, Ireland, DE, NL, FR, CH, Canada, Singapore, India, Brazil, Mexico |
 | `watch_companies` | Company boards directly: Greenhouse, Lever, Ashby, Workday, SmartRecruiters, Workable, Recruitee, Personio. Pre-filled with Gulf (Careem, Tamara, Salla, Foodics, Thndr), Asia (IMC, HRT, Jump, Flow Traders, Agoda, Lalamove, Ninja Van, Airwallex...) and Latin America (Nubank, Stone, Clara, QuintoAndar, Kavak...) employers |
 
+### LinkedIn, Indeed and Glassdoor
+One list of searches for all three: `job_boards` in `targets.yaml` (keywords, places, how often). No account is made or used on any of them. They're sign-in providers, like Google, so the agent never touches those accounts (`agent/vault.py`).
+- **LinkedIn** is read by the scraper from LinkedIn's public job search (internships posted in the past week), at most every `job_boards.every_hours`.
+- **Indeed and Glassdoor** block scripts, so the extension reads their search pages in your own Chrome, in a background tab of the agent's window, at a person's pace, every `job_boards.every_hours`, whether or not the queue is running (or now: **Indeed + Glassdoor** in the popup). A "Just a moment" check that clears by itself is waited for; one that wants a click is never touched: that site is skipped for the run and you're notified to open it once yourself. Indeed's "apply on company site" links are followed to the employer's page.
+- **The company's own board.** LinkedIn only shows signed-in people where its Apply button goes, and Indeed's and Glassdoor's links stay on their sites. So each job is looked up on the company's Greenhouse, Lever or Ashby board by title, and when it's there, it's queued at that form and Blended applies. Which board a company has (or that it has none) is remembered for two weeks in `data/board_lookup.json`. The rest (Easy Apply, Workday, iCIMS and other career sites) are listed on the **Support** page.
+- Only internship titles are taken from Indeed and Glassdoor (a thin search is padded with other jobs), and every job goes through the same filters and job-page check as the other sources.
+
 ### WaterlooWorks (Employer-Student Direct)
-These are the WaterlooWorks postings where you apply to the employer yourself, which is what the agent does. Press **WaterlooWorks postings** in the popup (or **WaterlooWorks** in the dashboard) while you're signed in to WaterlooWorks in this Chrome. The extension opens the postings page in its own window, turns on **My Program**, goes through the results, and reads every posting for your work term. WaterlooWorks calls May to August "Spring", so `Spring 2027` and `Summer 2027` in `targets.yaml` both mean its `2027 - Spring`. It only reads: nothing on WaterlooWorks is applied to, saved or changed.
+These are the WaterlooWorks postings where you apply to the employer yourself, which is what the agent does. The extension reads them by itself every `sources.waterlooworks` hours (6), whether or not the queue is running, or right away with **WaterlooWorks postings** in the popup (or **WaterlooWorks** in the dashboard). It opens the postings page in its own window, turns on **My Program**, goes through the results, and reads every posting for your work term. WaterlooWorks calls May to August "Spring", so `Spring 2027` and `Summer 2027` in `targets.yaml` both mean its `2027 - Spring`. It only reads: nothing on WaterlooWorks is applied to, saved or changed.
 
 - "Apply direct by website" postings are queued at the employer's own link, with a score boost (`waterlooworks_boost`), since they're aimed at UW co-op students.
 - "Apply direct by email" postings are listed with an **Email** button and a **Cover letter** button; sending is yours.
 - The application deadline is kept: postings due within a week rank higher, and ones past their deadline drop out. The queue's **WaterlooWorks** filter shows them all with their due dates.
 - Postings that ask only for Intermediate or Senior students are kept but ranked lower (you're in first year); ones that require an 8-month term are filtered out.
 - A posting already in the queue from another list is tagged with its WaterlooWorks deadline instead of being added twice.
-- `sources.waterlooworks` in `targets.yaml`: `manual` (only when you press the button, the default), `daily` (also once a day while the agent runs), or `off`.
-- If you're signed out, it tells you to sign in and try again; it never types your UW password.
+- `sources.waterlooworks` in `targets.yaml`: a number of hours (every that many hours), `daily` (every 20 hours), `manual` (only when you press the button), or `off`.
+- **Signing in.** When WaterlooWorks has signed you out, it goes through UW's single sign-on (`adfs.uwaterloo.ca`), which lets you straight back in while your UW sign-in is still valid. Between runs, a light request every 15 minutes keeps WaterlooWorks from signing you out. When UW asks for your password (and Duo), you get one notification a day: click it (or press the popup's button) and UW's sign-in opens in your window; once you're through, the postings are read by themselves. It never types your UW password: UW also needs Duo on your phone, and that password is your Quest and UW email password too.
 
 The Full-Cycle Service postings (where you apply inside WaterlooWorks itself) aren't covered.
 

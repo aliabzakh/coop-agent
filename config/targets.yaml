@@ -195,11 +195,27 @@ sources:
   europe_simonesiega: true  # simonesiega/european-tech-opportunities-2027 (mostly LinkedIn links)
   applyguy: true            # ApplyGuy/2027-Internships: smaller US list, refreshed often
   arbeitnow: true           # arbeitnow.com public API: Germany + rest of Europe
-  hn_hiring: true           # intern posts in this month's Hacker News "Who is hiring?" thread
-  waterlooworks: daily     # Employer-Student Direct postings for your program and term, read from your signed-in
-                            # WaterlooWorks page by the extension. manual = when you press "WaterlooWorks" in the popup
-                            # or dashboard; daily = also once a day while the agent runs; off = never.
+  hn_hiring: true           # internships in the last two Hacker News "Who is hiring?" threads, linked to the company's own posting
+  linkedin: true            # LinkedIn's public job search (no account), the searches under job_boards below
+  indeed: true              # Indeed search pages, read by the extension in your own Chrome (Indeed blocks scripts)
+  glassdoor: true           # Glassdoor search pages, read the same way
+  waterlooworks: 6          # Employer-Student Direct postings for your program and term, read by the extension from
+                            # WaterlooWorks in your Chrome. A number = every that many hours, whether or not the queue is
+                            # running (it signs in through UW's single sign-on by itself while your UW sign-in is still
+                            # valid, and asks you to sign in when it isn't); daily = every 20 hours; manual = only when
+                            # you press "WaterlooWorks" in the popup or dashboard; off = never.
   adzuna: [gb, ie, de, nl, fr, ch, ca, sg, in, br, mx]  # needs ADZUNA_APP_ID + ADZUNA_APP_KEY in data/.env; [] = off
+
+# LinkedIn, Indeed and Glassdoor: one list of searches for all three (internships posted in the last week).
+# No account is used on any of them. LinkedIn is read every every_hours by the scraper; Indeed and Glassdoor
+# by the extension in your Chrome, at a person's pace (pages: how many result pages per Indeed search).
+# Each job is looked up on the company's own Greenhouse / Lever / Ashby board, so Blended can apply there;
+# the rest (Easy Apply, other career sites) wait on the Support page.
+job_boards:
+  keywords: [software engineer intern, machine learning intern, computer vision intern, embedded software intern, software co-op]
+  locations: [Canada, United States]
+  every_hours: 12
+  pages: 3
 
 # Optional: poll specific companies' job boards directly (public board APIs) to catch
 # postings before they reach the lists. Use the slug from the board URL, e.g.

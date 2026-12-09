@@ -115,7 +115,20 @@ def status():
             "support": {"claude_project": (t.get("support") or {}).get("claude_project", ""), "variant": resume_variant(),
                         "upload_name": tailor.upload_name()},
             "waterlooworks": str((t.get("sources") or {}).get("waterlooworks", "manual")).lower(),
+            "ww_hours": _ww_hours(t),
             "ext_version": _ext_version()}
+
+
+def _ww_hours(t):
+    """How often the extension reads WaterlooWorks by itself: sources.waterlooworks is a number of hours,
+    "daily" (20 h), or manual / off (never)."""
+    v = str((t.get("sources") or {}).get("waterlooworks", "manual")).lower()
+    if v == "daily":
+        return 20.0
+    try:
+        return max(1.0, float(v))
+    except ValueError:
+        return 0.0
 
 
 def _ext_version():
@@ -353,6 +366,28 @@ class WWIn(BaseModel):
 def ww_import(body: WWIn):
     from . import waterlooworks as ww
     return ww.import_postings(body.postings)
+
+
+# ---------------------------------------------------------------- Indeed and Glassdoor (read by the extension in your Chrome)
+@app.get("/api/boards/searches", dependencies=[Depends(auth)])
+def board_searches():
+    from . import sources
+    t = targets()
+    return {"searches": sources.browser_searches(t), "hours": float(sources.board_conf(t)["every_hours"])}
+
+
+class BoardIn(BaseModel):
+    board: str
+    region: str = ""
+    postings: list[dict]
+
+
+@app.post("/api/boards/import", dependencies=[Depends(auth)])
+def board_import(body: BoardIn):
+    from . import scrape
+    if body.board not in ("indeed", "glassdoor"):
+        raise HTTPException(400, "unknown board")
+    return scrape.import_browser_board(body.board, body.region, body.postings)
 
 
 class LearnIn(BaseModel):

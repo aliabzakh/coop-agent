@@ -123,10 +123,10 @@ def _in_europe(locations):
     return locations if countries(locations) - {"Other"} else locations + ["Europe"]
 
 
-def _job(prefix, company, title, url, locations, posted, source, terms=None, category=None, jd=None):
+def _job(prefix, company, title, url, locations, posted, source, terms=None, category=None, jd=None, key=None):
     # A posting with no location at all is treated as "somewhere else" and filtered out.
     locations = [x for x in locations if x] or ["(location not listed)"]
-    return {"id": f"{prefix}-{_hid(url)}", "company": (company or "").strip(), "title": (title or "").strip(),
+    return {"id": f"{prefix}-{_hid(key or url)}", "company": (company or "").strip(), "title": (title or "").strip(),
             "url": url, "locations": locations, "terms": terms or _terms(title),
             "category": category or _category(title), "posted": _ts(posted), "sponsorship": None,
             "source": source, "jd": jd}
@@ -301,24 +301,241 @@ def arbeitnow(client, pages=5):
             break
 
 
-def hn_hiring(client):
-    """Intern posts in this month's Hacker News "Ask HN: Who is hiring?" thread."""
+HN_ATS = re.compile(r"greenhouse\.io|lever\.co|ashbyhq\.com|myworkday(jobs|site)\.com|workable\.com|smartrecruiters\.com|"
+                    r"bamboohr\.com|recruitee\.com|jobvite\.com|icims\.com|dover\.(com|io)|deel\.com|rippling\.com|"
+                    r"wellfound\.com|ycombinator\.com/companies/[^/]+/jobs|workatastartup\.com|personio\.", re.I)
+HN_ROLE = re.compile(r"engineer|developer|scien|research|software|\bml\b|machine learning|\bai\b|data|design|stack|analyst|"
+                     r"robot|vision|embedded|firmware|hardware|devops|\bsre\b|security|product|quant", re.I)
+HN_JOBWORDS = re.compile(r"^(full[- ]?time|part[- ]?time|contract|interns?(hips?)?|co-?ops?|paid|onsite|on-site|remote|hybrid|"
+                         r"in[- ]person|visa|[+&/,()]|and|or|\s|\d|-)+$", re.I)
+HN_OFFER = re.compile(r"hiring|available|open|looking for|accept|welcome|apply|positions?|roles?|program", re.I)
+HN_NOT_OFFER = re.compile(r"experience|background|no (interns|internships)|not (hiring|accepting|looking for)( any)? (interns|internships)|"
+                          r"except for interns|former interns?|started as an? intern", re.I)
+
+
+def _hn_links(raw):
+    out = []
+    for u in re.findall(r'href="([^"]+)"', raw or ""):
+        u = html.unescape(u)
+        if u.startswith("http") and not re.search(r"news\.ycombinator\.com|^mailto:", u) and u not in out:
+            out.append(u)
+    return out
+
+
+def _hn_best_link(links):
+    """The link to apply through: an internship's own page, then a hiring system, then a careers page."""
+    def score(u):
+        return (4 if INTERN.search(re.sub(r"[-_/.?=]+", " ", u)) else 0) + (3 if HN_ATS.search(u) else 0) + \
+            (2 if re.search(r"/(careers?|jobs?|join|hiring|openings?|positions?)\b", u, re.I) else 0)
+    return max(links, key=score) if links else None
+
+
+def _hn_intern_title(phrase):
+    """'Summer internships are also available' -> 'Summer Internship'; 'PhD research interns' -> 'PhD Research Intern'."""
+    m = re.search(r"\b(interns?|internships?|co-?ops?)\b", phrase, re.I)
+    if not m:
+        return "Intern"
+    before = []
+    for w in reversed(phrase[:m.start()].split()[-3:]):
+        if not re.fullmatch(r"[A-Za-z][\w/&+'-]*", w) or w.lower() in ("our", "the", "and", "or", "for", "also", "hiring", "a", "an"):
+            break
+        before.insert(0, w)
+    words = before + [m.group(1)]
+    words = [w if (w.isupper() and len(w) > 1) or re.search(r"\d", w) else w[:1].upper() + w[1:] for w in words]
+    return re.sub(r"\b(Intern|Internship|Co-?op)s\b", r"\1", " ".join(words), flags=re.I)
+
+
+def hn_post_jobs(raw):
+    """[(title, url or None, location parts)] for the internships one "Who is hiring?" post offers.
+    A post is about internships when its first line says so, or a line lists an intern role
+    ("- Machine Learning Intern: <link>"), or a sentence offers them ("Summer internships are also
+    available"); a post that only mentions interns in passing ("experience, including co-ops") isn't."""
+    paras = [p for p in re.split(r"<p>", raw or "") if p.strip()]
+    if not paras:
+        return []
+    head_raw = paras[0]
+    parts = [p.strip() for p in _text(head_raw).split("|") if p.strip()]
+    links = _hn_links(raw)
+    places = [p for p in parts[1:] if not re.search(r"https?://|www\.|\$|£|€|/month|/hr|/year|\bk\b", p, re.I)
+              and not HN_ROLE.search(INTERN.sub("", p)) and not HN_JOBWORDS.match(p)]
+    roles = [p for p in parts[1:] if HN_ROLE.search(p) and not re.search(r"https?://", p)]
+    out = []
+    # 1. one line per intern role, each with its own link
+    for line in re.split(r"<p>|<br\s*/?>|\n", raw):
+        tx = _text(line)
+        if re.match(r"^[-*•]\s*\w", tx) and INTERN.search(tx) and len(tx) < 400:
+            name = re.split(r"\s*[:–—]|\s-\s|https?://", re.sub(r"^[-*•]\s*", "", tx))[0].strip()
+            # a role name ("Machine Learning Intern (Summer)"), not a sentence that mentions interns
+            if len(name) < 70 and re.search(r"\b(interns?|internships?|co-?ops?|trainees?)\b\s*(\([^)]*\))?$", name, re.I):
+                out.append((name, _hn_best_link(_hn_links(line)) or _hn_best_link(links), places))
+    if out:
+        return out
+    # 2. the first line names an internship
+    for p in parts[1:]:
+        if INTERN.search(p):
+            specific = HN_ROLE.search(INTERN.sub("", p)) and not re.search(r"https?://", p)
+            if specific:
+                names = [x.strip() for x in re.split(r",|;| / ", p) if INTERN.search(x)]
+                return [(n, _hn_best_link(links), places) for n in names[:4]]
+            one = roles[0] if roles and not INTERN.search(roles[0]) and "," not in roles[0] and len(roles[0]) < 40 else ""
+            title = f"{one} Intern" if one else "Intern"
+            return [(title, _hn_best_link(links), places)]
+    # 3. a sentence further down offers internships
+    for p in paras[1:]:
+        for sent in re.split(r"(?<=[.!?])\s+", _text(p)):
+            if INTERN.search(sent) and HN_OFFER.search(sent) and not HN_NOT_OFFER.search(sent):
+                return [(_hn_intern_title(sent), _hn_best_link(links), places)]
+    return []
+
+
+def hn_hiring(client, threads=2):
+    """Intern posts in the last two Hacker News "Ask HN: Who is hiring?" threads (this month's, and last
+    month's, which is still being answered early in a month). Each internship links to the company's
+    own posting when the post gives one, else to the HN post."""
     hits = client.get("https://hn.algolia.com/api/v1/search_by_date",
-                      params={"tags": "story,author_whoishiring", "query": "who is hiring", "hitsPerPage": 5}).json()
-    story = next((h for h in hits.get("hits", []) if h["title"].lower().startswith("ask hn: who is hiring")), None)
-    if not story:
-        return
-    thread = client.get(f"https://hn.algolia.com/api/v1/items/{story['objectID']}", timeout=60).json()
-    for c in thread.get("children", []):
-        raw = c.get("text") or ""
-        body = _text(raw)
-        if not body or not INTERN.search(body):
+                      params={"tags": "story,author_whoishiring", "query": "who is hiring", "hitsPerPage": 8}).json()
+    stories = [h for h in hits.get("hits", []) if h["title"].lower().startswith("ask hn: who is hiring")][:threads]
+    seen = set()
+    for story in stories:
+        thread = client.get(f"https://hn.algolia.com/api/v1/items/{story['objectID']}", timeout=60).json()
+        for c in thread.get("children", []):
+            raw = c.get("text") or ""
+            if not INTERN.search(_text(raw)):
+                continue
+            company = _text(re.split(r"<p>", raw, maxsplit=1)[0]).split("|")[0].strip()[:80]
+            for title, url, places in hn_post_jobs(raw):
+                if (company.lower(), title.lower()) in seen:     # the same post in both threads
+                    continue
+                seen.add((company.lower(), title.lower()))
+                yield _job("hn", company, title, url or f"https://news.ycombinator.com/item?id={c['id']}",
+                           places or [], c.get("created_at_i"), "hn-hiring", jd=_text(raw)[:8000], key=f"{c['id']}|{title}")
+
+
+# ---------------------------------------------------------------- LinkedIn, Indeed, Glassdoor
+# One list of searches for all three (targets.yaml -> job_boards). No account is used anywhere:
+# LinkedIn's public job search is read here; Indeed and Glassdoor block scripts, so the extension
+# reads their search pages in your own Chrome (browser_board_job below turns what it read into jobs).
+BOARD_DEFAULTS = {"keywords": ["software engineer intern", "machine learning intern", "computer vision intern",
+                               "embedded software intern", "software co-op"],
+                  "locations": ["Canada", "United States"], "every_hours": 12, "pages": 3}
+BROWSER_UA = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
+
+
+def due(name, hours):
+    """Has it been `hours` since this source last ran to the end? (data/board_runs.json)"""
+    from .config import DATA
+    try:
+        import json
+        last = json.loads((DATA / "board_runs.json").read_text()).get(name, 0)
+    except (OSError, ValueError):
+        last = 0
+    return time.time() - last >= float(hours) * 3600 - 300
+
+
+def ran(name):
+    from .config import DATA
+    import json
+    f = DATA / "board_runs.json"
+    try:
+        runs = json.loads(f.read_text())
+    except (OSError, ValueError):
+        runs = {}
+    runs[name] = time.time()
+    f.write_text(json.dumps(runs))
+
+
+def board_conf(t):
+    return {**BOARD_DEFAULTS, **(t.get("job_boards") or {})}
+
+
+def linkedin_cards(page_html):
+    """Jobs on one page of LinkedIn's public search results."""
+    out = []
+    for card in re.split(r"<li>", page_html)[1:]:
+        jid = re.search(r"urn:li:jobPosting:(\d+)", card)
+        title = re.search(r'base-search-card__title">(.*?)</h3>', card, re.S)
+        if not (jid and title):
             continue
-        first = _text(re.split(r"<p>", raw, maxsplit=1)[0])[:300]
-        parts = [p.strip() for p in first.split("|")]
-        role = next((p for p in parts[1:] if INTERN.search(p)), "Internship (see HN post)")
-        yield _job("hn", parts[0][:80], role, f"https://news.ycombinator.com/item?id={c['id']}", [" | ".join(parts[1:])],
-                   c.get("created_at_i"), "hn-hiring", jd=body[:8000])
+        company = re.search(r'base-search-card__subtitle">(.*?)</h4>', card, re.S)
+        loc = re.search(r'job-search-card__location">(.*?)</span>', card, re.S)
+        when = re.search(r'<time[^>]*datetime="([\d-]+)"', card)
+        out.append({"id": jid.group(1), "title": _text(title.group(1)), "company": _text(company.group(1) if company else ""),
+                    "location": _text(loc.group(1) if loc else ""), "posted": when.group(1) if when else None})
+    return out
+
+
+def linkedin(client, conf, pause=1.5):
+    """LinkedIn's public job search (no account): internships posted in the past week, for each keyword
+    and place in targets.yaml -> job_boards. The scraper then looks each one up on the company's own
+    Greenhouse / Lever / Ashby board, so Blended can apply there; the rest link to LinkedIn and wait on the
+    Support page (LinkedIn only shows signed-in people where its Apply button goes)."""
+    from .score import countries
+    seen = set()
+    for place in conf["locations"]:
+        for kw in conf["keywords"]:
+            for page in range(int(conf.get("pages", 3))):
+                r = None
+                for attempt in range(3):
+                    r = client.get("https://www.linkedin.com/jobs-guest/jobs/api/seeMoreJobPostings/search",
+                                   params={"keywords": kw, "location": place, "f_TPR": "r604800", "f_JT": "I", "start": page * 10},
+                                   headers={"User-Agent": BROWSER_UA, "Accept-Language": "en-US,en;q=0.9"})
+                    if r.status_code != 429:
+                        break
+                    time.sleep(10 * (attempt + 1))        # LinkedIn's "too many requests": back off
+                if r is None or r.status_code != 200:
+                    break
+                cards = linkedin_cards(r.text)
+                for x in cards:
+                    if x["id"] in seen:
+                        continue
+                    seen.add(x["id"])
+                    locs = [x["location"]] + ([] if countries([x["location"]]) - {"Other"} else [place])
+                    yield _job("li", x["company"], x["title"], f"https://www.linkedin.com/jobs/view/{x['id']}", locs,
+                               x["posted"], "linkedin")
+                time.sleep(pause)
+                if len(cards) < 10:
+                    break
+    ran("linkedin")
+
+
+GLASSDOOR = {"canada": ("www.glassdoor.ca", 3), "united states": ("www.glassdoor.com", 1)}
+INDEED = {"canada": "ca.indeed.com", "united states": "www.indeed.com"}
+
+
+def _slug(s):
+    return re.sub(r"[^a-z0-9]+", "-", s.lower()).strip("-")
+
+
+def browser_searches(t):
+    """The Indeed and Glassdoor search pages the extension reads: [{board, url, region}]."""
+    on, conf = t.get("sources") or {}, board_conf(t)
+    from urllib.parse import urlencode
+    out = []
+    for place in conf["locations"]:
+        key = place.lower()
+        for kw in conf["keywords"]:
+            if on.get("indeed") and key in INDEED:
+                q = urlencode({"q": kw, "l": place, "fromage": 7, "sc": "0kf:jt(internship);"})
+                out.append({"board": "indeed", "url": f"https://{INDEED[key]}/jobs?{q}", "region": place,
+                            "pages": int(conf.get("pages", 3))})
+            if on.get("glassdoor") and key in GLASSDOOR:
+                host, code = GLASSDOOR[key]
+                loc, k = _slug(place), _slug(kw)
+                a = len(loc) + 1
+                out.append({"board": "glassdoor", "region": place, "pages": 1,
+                            "url": f"https://{host}/Job/{loc}-{k}-jobs-SRCH_IL.0,{len(loc)}_IN{code}_KO{a},{a + len(k)}.htm?fromAge=7&jobType=internship"})
+    return out
+
+
+def browser_board_job(board, p, region):
+    """One posting the extension read from an Indeed or Glassdoor search page -> a job."""
+    locs = [p.get("location"), region] + (["Remote"] if p.get("remote") else [])
+    if board == "indeed":
+        url = p.get("url") or f"https://{INDEED.get(region.lower(), 'www.indeed.com')}/viewjob?jk={p.get('key')}"
+        return _job("in", p.get("company"), p.get("title"), url, locs, p.get("posted"), "indeed",
+                    jd=_text(p.get("snippet") or "")[:4000] or None, key=f"indeed|{p.get('key')}")
+    return _job("gl", p.get("company"), p.get("title"), p.get("url"), locs, p.get("age"), "glassdoor",
+                key=f"glassdoor|{p.get('id')}")
 
 
 ADZUNA_COUNTRY = {"gb": "United Kingdom", "de": "Germany", "nl": "Netherlands", "fr": "France", "ie": "Ireland",
@@ -447,6 +664,8 @@ def enabled(client, t):
     add("applyguy", "ApplyGuy list", lambda: applyguy(client))
     add("arbeitnow", "Arbeitnow", lambda: arbeitnow(client))
     add("hn_hiring", "HN Who is hiring", lambda: hn_hiring(client))
+    if on.get("linkedin") and due("linkedin", board_conf(t)["every_hours"]):
+        out.append(("LinkedIn (public search)", linkedin(client, board_conf(t))))
     if on.get("adzuna"):
         out.append(("Adzuna", adzuna(client, on["adzuna"])))
     return out

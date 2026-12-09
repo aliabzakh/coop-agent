@@ -48,6 +48,10 @@ $("ww").onclick = async () => {
   const r = await msg({ type: "ww_import" });
   $("now").textContent = r?.ok ? (r.already ? "Already reading WaterlooWorks…" : "Reading WaterlooWorks in the agent's window (a minute or two)") : "WaterlooWorks: " + (r?.error || "couldn't start");
 };
+$("boards").onclick = async () => {
+  const r = await msg({ type: "boards_import" });
+  $("now").textContent = r?.ok ? (r.already ? "Already reading Indeed and Glassdoor…" : "Reading Indeed and Glassdoor in the agent's window (a few minutes)") : "Indeed / Glassdoor: " + (r?.error || "couldn't start");
+};
 $("letter").onclick = async () => {
   $("letter").disabled = true; $("letter").textContent = "Drafting…";
   const r = await msg({ type: "letter_active" });

@@ -13,12 +13,13 @@ function worker(status = {}) {
     storage: { local: { get: async (d) => ({ ...d, ...Object.fromEntries(Object.keys(d).filter((k) => k in store).map((k) => [k, store[k]])) }), set: async (o) => Object.assign(store, JSON.parse(JSON.stringify(o))) } },
     tabs: { get: async (id) => { if (!tabs[id]) throw new Error("no tab"); return tabs[id]; }, remove: async (id) => { calls.push(["remove", id]); delete tabs[id]; },
       create: async (o) => { const t = { id: nextId++, windowId: o.windowId || 7, status: "loading", ...o }; tabs[t.id] = t; calls.push(["create", o]); return t; },
-      update: async () => ({}), move: async () => ({}), query: async () => [], group: async () => 1, ungroup: async () => {}, sendMessage: async (id, m) => { calls.push(["send", id, m.type]); return { started: true }; },
+      update: async (id, o = {}) => { calls.push(["update", id, o]); if (tabs[id] && o.url) Object.assign(tabs[id], { url: o.url, status: "complete" }); return tabs[id] || {}; }, move: async () => ({}), query: async () => [], group: async () => 1, ungroup: async () => {}, sendMessage: async (id, m) => { calls.push(["send", id, m.type]); return { started: true }; },
       onUpdated: on("updated"), onRemoved: on("removed") },
     windows: { get: async (id) => ({ id }), create: async () => ({ id: 9, tabs: [{ id: 99 }] }), update: async (id, o) => { calls.push(["focus", id, o]); } },
     tabGroups: { query: async () => [], update: async () => {} },
     runtime: { id: "ext", getURL: (p) => p, onMessage: on("message"), onMessageExternal: on("external"), onInstalled: on("installed"), onStartup: on("startup") },
-    alarms: { create() {}, clear() {}, onAlarm: on("alarm") }, notifications: { create: (o) => calls.push(["notify", o.title]) },
+    alarms: { create() {}, clear() {}, get: async () => ({ name: "sources" }), onAlarm: on("alarm") },
+    notifications: { create: (a, b) => calls.push(["notify", (b || a).title]), clear() {}, onClicked: on("notification_click") },
     action: { setBadgeText() {}, setBadgeBackgroundColor() {} }, power: { requestKeepAwake() {}, releaseKeepAwake() {} },
     scripting: { executeScript: async (o) => { calls.push(["exec", o.target.tabId, o.func ? String(o.func) : o.files]); return [{ frameId: 0, result: 5 }]; } }, idle: { queryState: async () => "active" },
   };
@@ -28,10 +29,13 @@ function worker(status = {}) {
     if (o.method === "POST") posts.push([path, JSON.parse(o.body || "{}")]);
     const body = path === "/api/waterlooworks/known" ? { terms: ["2027 - Spring"], title: "", known: [], page: "https://waterlooworks.uwaterloo.ca/myAccount/co-op/direct/jobs.htm" }
       : path === "/api/waterlooworks/import" ? { seen: 1, added: 1, queued: 1, email: 0, filtered: 0 }
+      : path === "/api/boards/searches" ? { hours: 12, searches: [{ board: "indeed", url: "https://ca.indeed.com/jobs?q=software+intern&l=Canada", region: "Canada", pages: 3 },
+          { board: "glassdoor", url: "https://www.glassdoor.ca/Job/canada-software-intern-jobs-SRCH_IL.0,6_IN3_KO7,22.htm", region: "Canada", pages: 1 }] }
+      : path === "/api/boards/import" ? { seen: JSON.parse(o.body).postings.length, added: 2, queued: 1 }
       : path === "/api/status" ? { pacing: [0, 0], park_limit: 20, jobs: {}, ...status } : path === "/api/account" ? { email: "me@gmail.com", password: "pw-for-" + JSON.parse(o.body).host } : { ok: true };
     return { ok: true, status: 200, json: async () => body };
   };
-  const ctx = vm.createContext({ chrome, fetch, console, URL, setTimeout: (fn) => setTimeout(fn, 0), clearTimeout });
+  const ctx = vm.createContext({ chrome, fetch, console, URL, AbortController, setTimeout: (fn) => setTimeout(fn, 0), clearTimeout });
   vm.runInContext(fs.readFileSync(ROOT + "/extension/background.js", "utf8"), ctx);
   const run = (code) => vm.runInContext(code, ctx);
   const message = (msg, sender) => new Promise((res) => listeners.message(msg, sender, res));
@@ -194,6 +198,63 @@ const settle = () => new Promise((r) => setTimeout(r, 30));
   w.run(`chrome.tabs.sendMessage = async () => { throw new Error("The message port closed before a response was received.") }`);
   assert.ok((await ext({ type: "account_tab", url: "https://jobs.example.com/apply/42", job: JOBC, v: "new" })).moved);
   assert.ok(w.store.st.chatTabs[1].job.id === "c1", "the tab is one of the agent's own for its account messages");
+  // WaterlooWorks signed you out: UW's single sign-on lets you back in, then the postings page is read
+  const WWP = "https://waterlooworks.uwaterloo.ca/myAccount/co-op/direct/jobs.htm", SSO = "https://waterlooworks.uwaterloo.ca/waterloo.htm?action=login";
+  w = worker({ ww_hours: 6 });
+  await w.run(`scheduled()`);
+  await settle();
+  assert.ok(w.calls.some((c) => c[0] === "create" && c[1].url === WWP), "due: the scheduled run opens WaterlooWorks with the queue off");
+  const wid = +Object.keys(w.tabs).find((k) => w.tabs[k].url === WWP);
+  w.tabs[wid].url = "https://waterlooworks.uwaterloo.ca/notLoggedIn.htm";
+  await w.listeners.updated(wid, { status: "complete" });
+  assert.ok(w.calls.some((c) => c[0] === "update" && c[1] === wid && c[2].url === SSO), "signed out: goes through UW's sign-on");
+  w.tabs[wid].url = "https://waterlooworks.uwaterloo.ca/myAccount/dashboard.htm";
+  await w.listeners.updated(wid, { status: "complete" });
+  assert.equal(w.tabs[wid].url, WWP, "back in: on to the postings page");
+  await w.listeners.updated(wid, { status: "complete" });
+  await settle();
+  assert.ok(w.calls.some((c) => c[0] === "send" && c[1] === wid && c[2] === "ww_collect"), "the postings are read");
+  await w.run(`scheduled()`);
+  await settle();
+  assert.equal(w.calls.filter((c) => c[0] === "create" && c[1].url === WWP).length, 1, "not due again for 6 hours");
+
+  // UW wants your password: you're told once (never typed), and signing in yourself starts the read
+  w = worker({ ww_hours: 6 });
+  await w.run(`importWaterlooWorks()`);
+  const wid2 = +Object.keys(w.tabs).find((k) => w.tabs[k].url === WWP);
+  w.tabs[wid2].url = "https://waterlooworks.uwaterloo.ca/notLoggedIn.htm";
+  await w.listeners.updated(wid2, { status: "complete" });
+  w.tabs[wid2].url = "https://adfs.uwaterloo.ca/adfs/ls/";
+  await w.listeners.updated(wid2, { status: "complete" });
+  await settle();
+  assert.ok(w.calls.some((c) => c[0] === "notify" && /sign in/i.test(c[1])), "told to sign in");
+  assert.ok(!w.tabs[wid2] && !w.store.st.ww, "its tab is closed");
+  assert.ok(!w.calls.some((c) => c[0] === "exec" && c[1] === wid2), "nothing is run on UW's sign-in page");
+  await w.listeners.notification_click("ww-signin");
+  await settle();
+  const signin = w.store.st.wwSignin.tabId;
+  w.tabs[signin] = { id: signin, url: "https://adfs.uwaterloo.ca/adfs/ls/", status: "complete" };
+  await w.listeners.updated(signin, { status: "complete" });
+  assert.ok(w.store.st.wwSignin, "still signing in");
+  w.tabs[signin].url = "https://waterlooworks.uwaterloo.ca/myAccount/dashboard.htm";
+  await w.listeners.updated(signin, { status: "complete" });
+  await settle();
+  assert.ok(!w.store.st.wwSignin && w.calls.filter((c) => c[0] === "create" && c[1].url === WWP).length === 2, "signed in: the read starts by itself");
+
+  // Indeed and Glassdoor: results read in a background tab; a check that wants a click is left alone
+  w = worker();
+  w.run(`chrome.scripting.executeScript = async (o) => [{ result: o.func.name === "readIndeedPage"
+    ? { rows: [{ key: "a", title: "Software Intern", company: "Acme", link: "/rc/clk?jk=a" }, { key: "b", title: "Data Intern", company: "Beta", indeedApply: true }] }
+    : { rows: [], challenge: true } }]`);
+  assert.deepEqual(await w.run(`importBoards()`), { ok: true });
+  for (let i = 0; i < 50 && w.store.st.boards; i++) await settle();
+  const imp = w.posts.filter(([p]) => p === "/api/boards/import");
+  assert.deepEqual(imp.map(([, b]) => [b.board, b.region, b.postings.length]), [["indeed", "Canada", 2]], JSON.stringify(imp));
+  assert.ok(w.calls.some((c) => c[0] === "notify" && /Glassdoor asked for a check/.test(c[1])), "told about Glassdoor's check");
+  assert.ok(!w.calls.some((c) => c[0] === "exec" && /click/.test(String(c[2]))), "nothing is clicked");
+  assert.deepEqual(await w.run(`importBoards({ auto: true })`), { ok: true, notDue: true }, "not again until job_boards.every_hours");
+
+  console.log("ok: worker — WaterlooWorks on its own schedule, through UW's sign-on, asking you only when UW wants your password; Indeed and Glassdoor read in your Chrome, a check left to you");
   console.log("ok: worker — filled tabs are closed and saved, Open refills in your window, passwords only to the agent's own tab, Stop stops the page, Blended look budgets, Workday submit mode, Support runs no queue; an out-of-date copy reloads on the dashboard's call; the account step never hangs");
   process.exit(0);
 })().catch((e) => { console.error(e); process.exit(1); });
