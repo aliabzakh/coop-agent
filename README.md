@@ -58,7 +58,7 @@ Your own internship auto-applier. It runs on your Mac and applies from your own 
 ```bash
 brew install python tectonic          # tectonic compiles your LaTeX résumé (fetches packages itself)
 cd coop-agent
-python3 -m venv .venv && source .venv/bin/activate
+$(brew --prefix)/bin/python3 -m venv .venv && source .venv/bin/activate   # Homebrew's Python, not macOS's 3.9
 pip install -r requirements.txt
 ```
 

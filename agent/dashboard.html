@@ -38,6 +38,7 @@ header.top{position:sticky;top:0;z-index:5;background:color-mix(in srgb,var(--bg
 .brand h1{font-size:14px;font-weight:600;margin:0 6px 0 0;letter-spacing:-.02em}
 .live{flex:1;min-width:240px;display:flex;align-items:center;gap:9px;padding:6px 12px;border:1px solid var(--line);border-radius:var(--r);background:var(--card);font-size:12px;color:var(--ink2);overflow:hidden}
 .live .txt{white-space:nowrap;overflow:hidden;text-overflow:ellipsis;flex:1}
+#scrapeNext{font-size:12px;color:var(--mute);font-variant-numeric:tabular-nums;white-space:nowrap}
 .dot{width:7px;height:7px;border-radius:50%;background:var(--mute);flex:none}
 .dot.on{background:var(--ok);animation:pulse 1.6s ease-in-out infinite}.dot.warn{background:var(--warn)}
 @keyframes pulse{50%{opacity:.3}}
@@ -181,7 +182,7 @@ select.outc{width:auto;max-width:200px;padding:3px 6px;font-size:12px;margin-top
     <button id="waitBtn" onclick="showWin()" hidden></button>
     <button id="runBtn" onclick="runToggle()" hidden title="Start or stop the extension's queue, as in its popup">Start</button>
     <button id="wwBtn" onclick="wwImport()" title="Read the Employer-Student Direct postings for your program and work term from WaterlooWorks. You must be signed in to WaterlooWorks in this Chrome.">WaterlooWorks</button>
-    <button id="scrape">Scrape now</button>
+    <button id="scrape">Scrape now</button><span id="scrapeNext" title="The server scrapes every job source by itself every 2 hours (plus up to 15 min). Scrape now restarts the count."></span>
   </div>
   <nav class="tabs">
     <button data-tab="today" class="on">Today<span class="n" id="tn-today" hidden></span></button>
@@ -562,7 +563,15 @@ window.coop={
   record:(id,status,note="",asks=[])=>api("/api/chrome/record",{method:"POST",body:JSON.stringify({job_id:id,status,note,asks})}),
   release:ids=>api("/api/chrome/release",{method:"POST",body:JSON.stringify({ids})}),
 };
+// The countdown to the server's next background scrape, beside "Scrape now".
+function drawScrapeClock(){
+  const c=ACT.scrape||{};let t="";
+  if(c.running)t="Scraping…";
+  else if(c.next_at>Date.now()){const s=Math.floor((c.next_at-Date.now())/1000),h=Math.floor(s/3600),m=Math.floor(s%3600/60),x=s%60;
+    t=`Next scrape in ${h?h+":"+String(m).padStart(2,"0"):m}:${String(x).padStart(2,"0")}`}
+  scrapeNext.textContent=t;if(!scrape.dataset.busy)scrape.disabled=!!c.running}
 function drawNow(){
+  drawScrapeClock();
   const a=ACT;let t,cls="";
   if(!a.at)t="Extension not connected";
   else if(a.mode==="support")t="Support mode";
@@ -895,7 +904,9 @@ async function saveBlock(i){const g=id=>document.getElementById(id+i).value;cons
 async function delBlock(i){const b=LS.blocks[i];if(!confirm(`Delete "${b.title}" from your library?`))return;
   await api("/api/blocks/"+encodeURIComponent(b.key),{method:"DELETE"});loadLetters()}
 
-scrape.onclick=async()=>{scrape.disabled=true;scrape.textContent="Scraping…";const r=await api("/api/scrape",{method:"POST"});scrape.textContent=`+${r.queued} queued`;scrape.disabled=false;loadToday()};
+scrape.onclick=async()=>{scrape.dataset.busy=1;scrape.disabled=true;scrape.textContent="Scraping…";
+  try{const r=await api("/api/scrape",{method:"POST"});scrape.textContent=`+${r.queued} queued`}catch(e){scrape.textContent="Scrape failed"}
+  delete scrape.dataset.busy;scrape.disabled=false;pollActivity();loadToday();setTimeout(()=>scrape.textContent="Scrape now",8000)};
 // Auto-refresh the Today tab, but never while you're typing or have an unsaved answer in a box.
 const dirty=()=>[...document.querySelectorAll("#tab-today textarea, #tab-today select")].some(el=>el===document.activeElement||(el.tagName==="TEXTAREA"&&el.value.trim()));
 // ---------------------------------------------------------------- essays (written in your Claude project)

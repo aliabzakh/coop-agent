@@ -1,5 +1,6 @@
 """Local server the Chrome extension talks to. Binds to 127.0.0.1 only."""
 import base64
+import contextlib
 import json
 import os
 import pathlib
@@ -16,7 +17,13 @@ from . import answers, db, gmail_codes, outcomes, scrape, selfanswer, tailor
 from .config import DATA, ROOT, blended_ats, claude_settings, looks_for, resume_variant, targets, token
 from .score import countries, evaluate, page_blockers, rerank
 
-app = FastAPI(title="co-op agent")
+@contextlib.asynccontextmanager
+async def _lifespan(_app):
+    _start()                     # defined at the bottom: the background threads
+    yield
+
+
+app = FastAPI(title="co-op agent", lifespan=_lifespan)
 
 
 @app.middleware("http")
@@ -703,7 +710,8 @@ def tabs_open():
 
 @app.get("/api/activity", dependencies=[Depends(auth)])
 def activity_out():
-    return {**ACTIVITY, "stale": db.now() - ACTIVITY.get("at", 0) > 90, "ext_version": _ext_version()}
+    return {**ACTIVITY, "stale": db.now() - ACTIVITY.get("at", 0) > 90, "ext_version": _ext_version(),
+            "scrape": {"next_at": int(SCRAPE_CLOCK["next_at"] * 1000), "running": SCRAPE_CLOCK["running"]}}
 
 
 # ---------------------------------------------------------------- dashboard
@@ -1537,7 +1545,12 @@ def job_file(job_id: str, kind: str, t: str = "", dl: int = 0):
 
 @app.post("/api/scrape", dependencies=[Depends(auth)])
 def scrape_now():
-    added, queued = scrape.run()
+    SCRAPE_CLOCK["running"] = True
+    try:
+        added, queued = scrape.run()
+    finally:
+        SCRAPE_CLOCK["running"] = False
+    _schedule_next()             # you just scraped: the background one waits a full interval from now
     return {"added": added, "queued": queued}
 
 
@@ -1554,13 +1567,24 @@ def dashboard():
 
 
 # ---------------------------------------------------------------- background loop
+SCRAPE_EVERY = 2 * 3600          # seconds between background scrapes (plus up to 15 min, so it isn't on the hour)
+SCRAPE_CLOCK = {"next_at": 0.0, "running": False}   # epoch seconds; the dashboard counts down to next_at
+
+
+def _schedule_next():
+    SCRAPE_CLOCK["next_at"] = time.time() + SCRAPE_EVERY + random.randint(0, 900)
+
+
 def _background():
     while True:
         try:
+            SCRAPE_CLOCK["running"] = True
             try:
                 scrape.run()
             except Exception as e:     # a failed scrape must not leave the queue ranked on old scores
                 print("scrape:", repr(e))
+            finally:
+                SCRAPE_CLOCK["running"] = False
             rerank(max_age=0)
             with db.conn() as c:
                 rows = c.execute("SELECT a.id, a.finished, j.company FROM applications a JOIN jobs j ON j.id=a.job_id "
@@ -1575,10 +1599,14 @@ def _background():
                 print("rejections:", repr(e))
         except Exception as e:
             print("background:", repr(e))
-        time.sleep(2 * 3600 + random.randint(0, 900))
+        if SCRAPE_CLOCK["next_at"] <= time.time():
+            _schedule_next()
+        # wait for the wall clock, not a 2 h sleep: "Scrape now" can push next_at later, and a Mac that
+        # slept through the deadline scrapes right after it wakes (time.sleep doesn't count sleep time)
+        while time.time() < SCRAPE_CLOCK["next_at"]:
+            time.sleep(min(30, max(1, SCRAPE_CLOCK["next_at"] - time.time())))
 
 
-@app.on_event("startup")
 def _start():
     threading.Thread(target=lambda: rerank(max_age=0), daemon=True).start()     # current scores from the start
     threading.Thread(target=_background, daemon=True).start()
