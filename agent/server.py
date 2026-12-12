@@ -1575,6 +1575,17 @@ def _schedule_next():
     SCRAPE_CLOCK["next_at"] = time.time() + SCRAPE_EVERY + random.randint(0, 900)
 
 
+def scrape_clock_text(now=None):
+    """The countdown as the dashboard shows it: "Next scrape in 1:42:08", "Scraping…", or "" before the first."""
+    if SCRAPE_CLOCK["running"]:
+        return "Scraping…"
+    left = int(SCRAPE_CLOCK["next_at"] - (now or time.time()))
+    if left <= 0:
+        return ""
+    h, m, s = left // 3600, left % 3600 // 60, left % 60
+    return f"Next scrape in {h}:{m:02}:{s:02}" if h else f"Next scrape in {m}:{s:02}"
+
+
 def _background():
     while True:
         try:
@@ -1616,4 +1627,6 @@ def _start():
     if os.environ.get("COOP_AGENT_SERVING"):    # `python -m agent serve`: restart in place when agent/*.py changes
         from . import reloader
         threading.Thread(target=reloader.watch, daemon=True).start()
+        from . import statusline
+        threading.Thread(target=statusline.run, args=(scrape_clock_text,), daemon=True).start()   # no-op off a terminal
     selfanswer.kick()            # catch up on anything that piled up while the server was off

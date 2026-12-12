@@ -1362,6 +1362,37 @@ def test_job_board_postings_are_found_on_the_company_board():
         db.DATA, scrape.BOARD_FILE, scrape._client, scrape._check_new = real
 
 
+def test_terminal_countdown_line_never_runs_into_log_output():
+    import io
+    from agent import server, statusline
+
+    class Tty(io.StringIO):
+        def isatty(self):
+            return True
+
+    real = sys.stdout, sys.stderr, dict(server.SCRAPE_CLOCK)
+    out, err = Tty(), Tty()
+    try:
+        server.SCRAPE_CLOCK.update(running=False, next_at=1000 + 2 * 3600 + 5)
+        assert server.scrape_clock_text(now=1000) == "Next scrape in 2:00:05"
+        server.SCRAPE_CLOCK["next_at"] = 1000 + 75
+        assert server.scrape_clock_text(now=1000) == "Next scrape in 1:15"
+        server.SCRAPE_CLOCK["running"] = True
+        assert server.scrape_clock_text(now=1000) == "Scraping…"
+        assert statusline.install(out, err)
+        statusline.draw("Next scrape in 1:15")
+        print("scrape: boom")                       # clears the live line first
+        assert out.getvalue().endswith("Next scrape in 1:15\033[0m\r\033[Kscrape: boom\n"), repr(out.getvalue())
+        sys.stdout.write("half a line")
+        n = len(out.getvalue())
+        statusline.draw("Next scrape in 1:14")      # never draws over half a line
+        assert len(out.getvalue()) == n
+    finally:
+        sys.stdout, sys.stderr = real[0], real[1]
+        server.SCRAPE_CLOCK.update(real[2])
+        statusline._term, statusline._shown, statusline._line_start = None, False, True
+
+
 if __name__ == "__main__":
     for name, fn in list(globals().items()):
         if name.startswith("test_"):
