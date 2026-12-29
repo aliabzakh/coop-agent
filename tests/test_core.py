@@ -1393,6 +1393,39 @@ def test_terminal_countdown_line_never_runs_into_log_output():
         statusline._term, statusline._shown, statusline._line_start = None, False, True
 
 
+def test_db_connections_are_closed():
+    """Short queries while one connection stays referenced (a scrape) used to leave a file open each, until
+    macOS's limit made /api/plan fail with "Too many open files"."""
+    import sqlite3
+    import tempfile
+    real = db.DATA
+    with tempfile.TemporaryDirectory() as d:
+        db.DATA = pathlib.Path(d)
+        try:
+            with db.conn() as held:
+                held.execute("SELECT * FROM jobs").fetchall()
+            before = len(os.listdir("/dev/fd"))
+            for i in range(50):
+                with db.conn() as c:
+                    c.execute("INSERT INTO jobs(id) VALUES(?)", (str(i),))
+            assert len(os.listdir("/dev/fd")) <= before + 2
+            try:
+                held.execute("SELECT 1")
+                raise AssertionError("still open after its block")
+            except sqlite3.ProgrammingError:
+                pass
+            try:                                       # an error inside the block still rolls back
+                with db.conn() as c:
+                    c.execute("INSERT INTO jobs(id) VALUES('bad')")
+                    raise ValueError
+            except ValueError:
+                pass
+            with db.conn() as c:                       # and a normal block still commits
+                assert c.execute("SELECT COUNT(*) FROM jobs").fetchone()[0] == 50
+        finally:
+            db.DATA = real
+
+
 if __name__ == "__main__":
     for name, fn in list(globals().items()):
         if name.startswith("test_"):

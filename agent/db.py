@@ -1,3 +1,4 @@
+import contextlib
 import json
 import sqlite3
 import time
@@ -88,7 +89,19 @@ _COLUMNS = [
 _migrated = set()      # database files already brought up to date in this process
 
 
+@contextlib.contextmanager
 def conn():
+    """`with db.conn() as c:` commits (rolls back on an error) and then closes the connection. sqlite3's own
+    `with` never closes: during a scrape those piled up until every request failed with "Too many open files"."""
+    c = _open()
+    try:
+        with c:
+            yield c
+    finally:
+        c.close()
+
+
+def _open():
     path = DATA / "agent.db"
     c = sqlite3.connect(path, timeout=30)
     c.row_factory = sqlite3.Row
