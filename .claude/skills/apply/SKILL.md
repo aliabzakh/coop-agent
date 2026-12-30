@@ -18,7 +18,7 @@ tools (`mcp__claude-in-chrome__*`, loaded in one ToolSearch call).
 
 ## Before the first job
 1. Check the server: `curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:8765/`. Not 200:
-   stop and ask the user to run `python -m agent serve` (don't start it yourself).
+   stop and ask the user to open the Co-op Agent app (or run `python -m agent serve`) (don't start it yourself).
 2. Regenerate and read the answer rules, which hold every fact you may use (GPA, work term, work
    authorization, what to say for each kind of question):
    `.venv/bin/python -c "from agent import support; support.project_context()"`, then read

@@ -107,8 +107,13 @@ If codes stop arriving, run `gmail-auth` again.
 ### 5. Start the agent
 ```bash
 python -m agent scrape      # first fill of the queue
-python -m agent serve       # prints the dashboard URL and the pairing token; leave this running
+mac/build.sh                # builds Co-op Agent.app into /Applications (needs: xcode-select --install)
 ```
+Open **Co-op Agent** from Applications. It runs the server and shows the dashboard in a Chrome window of its own (the dashboard has to be in Chrome to talk to the extension). Its menu bar icon has the pairing token (**Copy Pairing Token**), the next scrape, the log, Stop / Restart and **Open at Login**. Closing the dashboard window leaves the agent running; **Quit** stops it, and clicking the Dock icon brings the dashboard back.
+
+- macOS asks once whether it may control Chrome (to bring an open dashboard to the front instead of opening another) and, if your résumé is on the Desktop, whether it may read that folder. It may ask again after you rebuild the app.
+- The app runs the code in this folder, so changes to `agent/` need no rebuild. Rebuild after changing `mac/` or moving the folder.
+- `python -m agent serve` in a terminal still works. If one is running, the app uses it and starts its own when that one stops.
 
 ### 6. Load the extension
 1. Open `chrome://extensions` and turn on **Developer mode**.
@@ -146,7 +151,7 @@ python -m agent serve       # prints the dashboard URL and the pairing token; le
 - **3 am Claude in Chrome run (paused).** It's switched off in the Claude app's **Scheduled** sidebar, because the extension now does the same work, including accounts, which that run may never do. If you turn it back on: a second scheduled task ("Co-op Agent: fill top 15 jobs in Chrome") reserves the 15 best queued jobs (`python -m agent top 15`), fills each one in your own Chrome with Claude in Chrome (résumé upload, work-auth answers, saved answers, short written answers from your profile), and leaves the filled forms open as tabs. It never presses Submit, signs in, creates accounts or solves CAPTCHAs; results show in the dashboard. Needs Chrome open with the Claude extension, the Claude app open, and the Mac awake.
 - `python -m agent rescore` re-ranks the queue after you edit `targets.yaml` (`boost_keywords`, `categories`, `canada_boost`, `j1_multiplier`, `title_exclude`).
 - **J-1 hosts** (`config/j1_hosts.yaml`): US employers that take interns on a J-1. A US job at one of them, or one whose posting says it sponsors J-1s, scores `j1_multiplier` (1.25, so +25%) times as much. Add or remove names freely; `not_hosts` lists look-alikes that aren't the same employer.
-- **The server restarts itself** when a file in `agent/` changes (a commit, the nightly fixer, a pull): it waits for the change to compile and for running requests to finish, then re-runs `python -m agent serve` in the same terminal.
+- **The server restarts itself** when a file in `agent/` changes (a commit, the nightly fixer, a pull): it waits for the change to compile and for running requests to finish, then restarts in place (in the app or the terminal it runs in).
 - Caps are 20 per day and 3 per company per 30 days, with a 25–45 second gap between applications (`caps` and `pacing_seconds` in `targets.yaml`).
 
 ## Support mode
@@ -202,6 +207,7 @@ The profile is set to the strictly accurate answer, "Yes". Where a form has a te
 | `resume/master.tex` | fallback copy, used only when those files can't be found (gitignored; `master.example.tex` is the template) |
 | `agent/` | scraper, scoring, answers, work history, accounts vault, learning, Gmail, server, dashboard |
 | `extension/` | the Chrome extension |
+| `mac/` | the Mac app that runs the server (`build.sh` builds and installs it; its log is `~/Library/Logs/Co-op Agent.log`) |
 | `data/` | local database, résumé and cover-letter PDFs, screenshots, tokens (never leaves your Mac) |
 
 ---

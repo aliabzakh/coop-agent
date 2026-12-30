@@ -31,6 +31,20 @@ if sys.prefix == sys.base_prefix and _VENV_PY.exists() and not os.environ.get("C
     os.execv(str(_VENV_PY), [str(_VENV_PY), "-m", "agent", *sys.argv[1:]])
 
 
+def stop_with_app(every=2):
+    """Stop the server when the Mac app that started it is gone (force-quit, crashed), so none is left
+    running with nothing to stop it. A normal Quit stops the server itself."""
+    import signal
+    import threading
+    import time
+
+    def watch():
+        while os.getppid() != 1:       # 1: the app died and launchd adopted this process
+            time.sleep(every)
+        os.kill(os.getpid(), signal.SIGTERM)
+    threading.Thread(target=watch, daemon=True).start()
+
+
 def main():
     cmd = sys.argv[1] if len(sys.argv) > 1 else "help"
     if cmd == "scrape":
@@ -42,8 +56,13 @@ def main():
         os.environ["COOP_AGENT_SERVING"] = "1"     # the server restarts itself when its code changes
         from . import statusline
         statusline.install()                       # the live "Next scrape in" line at the bottom of this terminal
-        print(f"\n  Dashboard:     http://127.0.0.1:8765\n  Pairing token: {token()}\n")
-        uvicorn.run("agent.server:app", host="127.0.0.1", port=8765, log_level="warning")
+        port = int(os.environ.get("COOP_AGENT_PORT") or 8765)     # the extension only talks to 8765; others are for testing
+        if os.environ.get("COOP_AGENT_APP"):       # started by Co-op Agent.app (mac/): output goes to its log file
+            stop_with_app()
+            print(f"  Dashboard: http://127.0.0.1:{port}", flush=True)
+        else:
+            print(f"\n  Dashboard:     http://127.0.0.1:{port}\n  Pairing token: {token()}\n")
+        uvicorn.run("agent.server:app", host="127.0.0.1", port=port, log_level="warning")
     elif cmd == "gmail-auth":
         from .gmail_codes import authorize
         authorize()
